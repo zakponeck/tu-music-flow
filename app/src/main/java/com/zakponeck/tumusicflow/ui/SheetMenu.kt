@@ -1,5 +1,6 @@
 package com.zakponeck.tumusicflow.ui
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
@@ -193,6 +194,8 @@ class SheetMenu(
     }
 
     fun show(): Dialog {
+        val activity = context as? Activity
+        if (activity != null && (activity.isFinishing || activity.isDestroyed)) return dialog
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val r = dp(26).toFloat()
@@ -231,7 +234,7 @@ class SheetMenu(
             setDimAmount(0.55f)
         }
         dialog.setCanceledOnTouchOutside(true)
-        dialog.show()
+        runCatching { dialog.show() }.getOrElse { return dialog }
         // Entrada escalonada de las filas (máximo 10 para no alargar la animación).
         animated.forEachIndexed { i, v ->
             v.alpha = 0f; v.translationY = dp(14).toFloat()

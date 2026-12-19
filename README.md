@@ -185,3 +185,11 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - Inicio y Buscar ya no reconstruyen tarjetas/chips ni recargan portadas en cada paso entre menús; portadas sin decodificaciones duplicadas.
 - Animaciones de píldora/lista se cancelan antes de reiniciar, hojas ejecutan su acción tras cerrarse y la Activity ya no se recrea por cambios de fuente/tema/densidad.
 - Actualización encima con la misma firma consistente; listas, favoritos y ajustes se conservan.
+
+## v0.9.6 — auditoría de errores
+
+- Notificación protegida al arrancar servicio en primer plano, refresh con freno y MediaStyle con sesión explícita.
+- Portadas con clave por URI de pista, vistas en espera atendidas y decodificación reducida por cualquier dimensión.
+- Menús más ligeros: adaptador reutilizable con ViewHolder, resúmenes de categoría sin ordenar cada grupo, más reproducidas con caché y clics ligados a la lista/estado visible.
+- Ecualizador revalida la sesión al mover bandas; hojas no se muestran si la Activity ya cerró.
+- Actualización encima con la misma firma consistente; no desinstalar ni borrar datos.

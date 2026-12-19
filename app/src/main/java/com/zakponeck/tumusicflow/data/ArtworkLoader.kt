@@ -17,7 +17,7 @@ object ArtworkLoader {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private val pool = Executors.newFixedThreadPool(3)
-    private val inFlight = mutableSetOf<String>()
+    private val waiters = mutableMapOf<String, MutableList<ImageView>>()
 
     /** Borra solo portadas en memoria; no toca listas ni ajustes. */
     fun clearCache() { cache.evictAll() }
@@ -25,21 +25,26 @@ object ArtworkLoader {
     fun load(context: Context, track: Track?, view: ImageView, sizePx: Int = 192) {
         view.setImageResource(R.drawable.ic_portada)
         if (track == null || track.isRadio) { view.tag = null; return }
-        val key = track.artworkUri + "@" + sizePx
+        // Clave por URI de pista: artworkUri puede venir vacío y compartir
+        // clave entre canciones mostraba portada ajena o placeholder atorado.
+        val key = track.uri + "@" + sizePx
         view.tag = key
         cache.get(key)?.let { view.setImageBitmap(it); return }
-        // Sin duplicar decodificaciones de la misma portada al pasar entre menús.
-        synchronized(inFlight) { if (!inFlight.add(key)) return }
+        synchronized(waiters) {
+            val existing = waiters[key]
+            if (existing != null) {
+                if (view !in existing) existing += view
+                return
+            }
+            waiters[key] = mutableListOf(view)
+        }
         val app = context.applicationContext
         pool.execute {
-            try {
-                val bmp = runCatching { decode(app, track, sizePx) }.getOrNull()
-                if (bmp != null) {
-                    cache.put(key, bmp)
-                    view.post { if (view.tag == key) view.setImageBitmap(bmp) }
-                }
-            } finally {
-                synchronized(inFlight) { inFlight.remove(key) }
+            val bmp = runCatching { decode(app, track, sizePx) }.getOrNull()
+            if (bmp != null) cache.put(key, bmp)
+            val views = synchronized(waiters) { waiters.remove(key).orEmpty() }
+            if (bmp != null) views.forEach { v ->
+                v.post { if (v.tag == key) v.setImageBitmap(bmp) }
             }
         }
     }
@@ -50,15 +55,20 @@ object ArtworkLoader {
                 return context.contentResolver.loadThumbnail(Uri.parse(track.uri), Size(sizePx, sizePx), null)
             }
         }
-        context.contentResolver.openInputStream(Uri.parse(track.artworkUri))?.use { input ->
-            val bytes = input.readBytes()
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            var sample = 1
-            while (bounds.outWidth / (sample * 2) >= sizePx && bounds.outHeight / (sample * 2) >= sizePx) sample *= 2
-            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
-                BitmapFactory.Options().apply { inSampleSize = sample })
+        val artwork = track.artworkUri.takeIf { it.isNotBlank() } ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(Uri.parse(artwork))?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        } ?: return null
+        var sample = 1
+        // Reducir si CUALQUIER dimensión supera el destino: una panorámica
+        // enorme no debe decodificarse casi completa en memoria.
+        while (bounds.outWidth / (sample * 2) >= sizePx || bounds.outHeight / (sample * 2) >= sizePx) {
+            sample *= 2
+            if (sample > 64) break
         }
-        return null
+        return context.contentResolver.openInputStream(Uri.parse(artwork))?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        }
     }
 }

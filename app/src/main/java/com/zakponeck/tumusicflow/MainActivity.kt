@@ -75,6 +75,10 @@ class MainActivity : AppCompatActivity() {
         COMPOSITORES("Compositores", "✍", true)
     }
     private data class Row(val title: String, val subtitle: String, val track: Track? = null, val key: String? = null)
+    private data class RowState(
+        val tab: Tab, val category: Category?, val categoryValue: String?,
+        val openPlaylist: String?, val visible: List<Track>
+    )
     private data class Palette(val bg: Int, val surface: Int, val text: Int, val soft: Int, val accent: Int)
 
     private lateinit var store: PlaylistStore
@@ -97,6 +101,9 @@ class MainActivity : AppCompatActivity() {
     private var refreshPendiente = false
     private var homeCardsSignature: String? = null
     private var searchChipsSignature: String? = null
+    private var rowAdapter: RowAdapter? = null
+    private var mostPlayedCacheKey: String? = null
+    private var mostPlayedCache: List<Track> = emptyList()
 
     private lateinit var root: View
     private lateinit var panelInicio: View
@@ -366,8 +373,16 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         searchBox.setOnEditorActionListener { _, _, _ -> saveRecentSearch(); false }
-        listView.setOnItemClickListener { _, _, position, _ -> onRowClicked(position) }
-        listView.setOnItemLongClickListener { _, _, position, _ -> onRowLongClicked(position) }
+        listView.setOnItemClickListener { parent, _, position, _ ->
+            val adapter = parent.adapter as? RowAdapter
+            val row = adapter?.rowAt(position)
+            if (adapter != null && row != null) onRowClicked(row, adapter.state)
+        }
+        listView.setOnItemLongClickListener { parent, _, position, _ ->
+            val adapter = parent.adapter as? RowAdapter
+            val row = adapter?.rowAt(position)
+            adapter != null && row != null && onRowLongClicked(row, adapter.state)
+        }
 
         PlayerController.onChanged = { runOnUiThread {
             val cur = PlayerController.current
@@ -450,7 +465,8 @@ class MainActivity : AppCompatActivity() {
         if (newTab == tab && openPlaylist == null && category == null) { refresh(); return }
         val direction = if (newTab.ordinal >= tab.ordinal) 1 else -1
         tab = newTab; openPlaylist = null
-        if (newTab == Tab.CATEGORIAS) { category = null; categoryValue = null }
+        // Sin estado residual de categoría al salir de Biblioteca/Categorías.
+        category = null; categoryValue = null
         refresh(); animateList(direction)
     }
     private fun goCategory(cat: Category) {
@@ -965,10 +981,16 @@ class MainActivity : AppCompatActivity() {
     private fun mostPlayed(): List<Track> {
         val counts = store.playCounts()
         if (counts.isEmpty()) return emptyList()
-        val byUri = (library + store.recents() + store.tracks(PlaylistStore.FAVORITES))
-            .associateBy { it.uri }
-        return counts.entries.sortedByDescending { it.value }
+        val key = counts.hashCode().toString() + "|" + library.size + "|" + store.recents().size
+        if (key == mostPlayedCacheKey) return mostPlayedCache
+        val byUri = HashMap<String, Track>(library.size + 32)
+        library.forEach { byUri[it.uri] = it }
+        store.recents().forEach { byUri.putIfAbsent(it.uri, it) }
+        store.tracks(PlaylistStore.FAVORITES).forEach { byUri.putIfAbsent(it.uri, it) }
+        mostPlayedCache = counts.entries.sortedByDescending { it.value }
             .mapNotNull { byUri[it.key] }
+        mostPlayedCacheKey = key
+        return mostPlayedCache
     }
 
     private fun groupKey(cat: Category, t: Track): String = when (cat) {
@@ -984,11 +1006,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun categoryGroups(cat: Category): List<Pair<String, List<Track>>> =
         library.groupBy { groupKey(cat, it) }.entries
-            .map { it.key to sortedTracks(it.value) }
+            .map { it.key to it.value }
             .sortedWith(
                 if (cat == Category.ANOS) compareByDescending { it.first.toIntOrNull() ?: 0 }
                 else compareBy { it.first.lowercase() }
             )
+
+    /** Solo nombre, conteo y una portada: sin ordenar todas las canciones de cada grupo. */
+    private fun categorySummaries(cat: Category): List<Triple<String, Int, Track?>> {
+        val counts = LinkedHashMap<String, Pair<Int, Track?>>()
+        for (t in library) {
+            val k = groupKey(cat, t)
+            val old = counts[k]
+            counts[k] = (old?.first ?: 0) + 1 to (old?.second ?: t)
+        }
+        return counts.entries.map { Triple(it.key, it.value.first, it.value.second) }
+            .sortedWith(
+                if (cat == Category.ANOS) compareByDescending { it.first.toIntOrNull() ?: 0 }
+                else compareBy { it.first.lowercase() }
+            )
+    }
 
     private fun categoryTracks(cat: Category, value: String?): List<Track> = when (cat) {
         Category.TODAS -> sortedTracks(library)
@@ -999,7 +1036,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun categoryCount(cat: Category): Int = when {
-        cat.grouped -> categoryGroups(cat).size
+        cat.grouped -> categorySummaries(cat).size
         else -> categoryTracks(cat, null).size
     }
 
@@ -1018,7 +1055,7 @@ class MainActivity : AppCompatActivity() {
     private fun refresh() {
         if (refreshing) { refreshPendiente = true; return }
         refreshing = true
-        try { refreshInternal() } catch (e: Exception) {
+        try { refreshInternal() } catch (e: Throwable) {
             runCatching {
                 prefs.edit().putString("ultimo_crash", e.stackTraceToString().take(3000)).apply()
             }
@@ -1106,9 +1143,8 @@ class MainActivity : AppCompatActivity() {
                 val cat = category!!
                 rutaText = "🗂 Categorías › ${cat.icon} ${cat.label}"
                 emptyText = "Sin datos en esta categoría todavía.\nSi falta género/año, es que tus archivos no traen ese dato."
-                categoryGroups(cat).map { (value, tracks) ->
-                    val cover = tracks.firstOrNull()
-                    Row(value, "${tracks.size} canciones · toca para ver", cover, key = value)
+                categorySummaries(cat).map { (value, count, cover) ->
+                    Row(value, "$count canciones · toca para ver", cover, key = value)
                 }
             }
             else -> {
@@ -1140,44 +1176,51 @@ class MainActivity : AppCompatActivity() {
             .filter { row -> tab != Tab.CATEGORIAS || categoryValue != null || category?.grouped != true }
         // En la lista de grupos la portada es solo ilustrativa: no es cola de reproducción.
         if (tab == Tab.CATEGORIAS && category?.grouped == true && categoryValue == null) visible = emptyList()
-        listView.adapter = RowAdapter(rows)
+        val state = RowState(tab, category, categoryValue, openPlaylist, visible)
+        val existing = rowAdapter
+        if (existing == null || listView.adapter !== existing) {
+            rowAdapter = RowAdapter(rows, state)
+            listView.adapter = rowAdapter
+        } else {
+            existing.update(rows, state)
+        }
         emptyView.text = emptyText
         emptyView.visibility = if (rows.isEmpty() && tab != Tab.AJUSTES && !(tab == Tab.CATEGORIAS && category == null)) View.VISIBLE else View.GONE
     }
 
-    private fun onRowClicked(position: Int) {
-        val row = rows.getOrNull(position) ?: return
-        if (tab == Tab.BUSCAR) saveRecentSearch()
+    private fun onRowClicked(row: Row, state: RowState) {
+        if (state.tab == Tab.BUSCAR) saveRecentSearch()
         when {
-            openPlaylist != null -> playRow(row)
-            tab == Tab.LISTAS -> { openPlaylist = row.key; refresh(); animateList(1) }
-            tab == Tab.CATEGORIAS && category == null -> {
+            state.openPlaylist != null -> playRow(row, state.visible)
+            state.tab == Tab.LISTAS -> { tab = Tab.LISTAS; openPlaylist = row.key; refresh(); animateList(1) }
+            state.tab == Tab.CATEGORIAS && state.category == null -> {
+                tab = Tab.CATEGORIAS
                 category = Category.values().firstOrNull { it.name == row.key }
                 categoryValue = null; refresh(); animateList(1)
             }
-            tab == Tab.CATEGORIAS && category?.grouped == true && categoryValue == null -> {
+            state.tab == Tab.CATEGORIAS && state.category?.grouped == true && state.categoryValue == null -> {
+                tab = Tab.CATEGORIAS; category = state.category
                 categoryValue = row.key; refresh(); animateList(1)
             }
-            tab == Tab.BUSCAR && row.key?.contains(":") == true -> {
+            state.tab == Tab.BUSCAR && row.key?.contains(":") == true -> {
                 val catName = row.key!!.substringBefore(":"); val value = row.key!!.substringAfter(":")
                 category = Category.values().firstOrNull { it.name == catName }; categoryValue = value
                 tab = Tab.CATEGORIAS; refresh(); animateList(1)
             }
-            else -> playRow(row)
+            else -> playRow(row, state.visible)
         }
     }
 
-    private fun playRow(row: Row) {
+    private fun playRow(row: Row, queueVisible: List<Track>) {
         val track = row.track ?: return
-        val index = visible.indexOfFirst { it.uri == track.uri }
-        if (index >= 0) playAndOpen( visible, index)
-        else playAndOpen( listOf(track), 0)
+        val index = queueVisible.indexOfFirst { it.uri == track.uri }
+        if (index >= 0) playAndOpen(queueVisible, index)
+        else playAndOpen(listOf(track), 0)
     }
 
-    private fun onRowLongClicked(position: Int): Boolean {
-        val row = rows.getOrNull(position) ?: return false
+    private fun onRowLongClicked(row: Row, state: RowState): Boolean {
         // Lista propia: renombrar o borrar la lista (Favoritos no).
-        if (openPlaylist == null && tab == Tab.LISTAS) {
+        if (state.openPlaylist == null && state.tab == Tab.LISTAS) {
             val name = row.key ?: return false
             if (name == PlaylistStore.FAVORITES) {
                 toast("Favoritos no se renombra ni se borra ⭐"); return true
@@ -1188,8 +1231,8 @@ class MainActivity : AppCompatActivity() {
                 .show()
             return true
         }
-        if (openPlaylist == null && tab == Tab.CATEGORIAS &&
-            (category == null || (category?.grouped == true && categoryValue == null))) return false
+        if (state.openPlaylist == null && state.tab == Tab.CATEGORIAS &&
+            (state.category == null || (state.category.grouped && state.categoryValue == null))) return false
         val track = row.track ?: return false
         val sh = sheet().trackHeader(track)
         if (store.isFavorite(track)) {
@@ -1202,7 +1245,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         sh.item("➕", "Agregar a una lista…") { askAddToPlaylist(track) }
-        val currentList = openPlaylist
+        val currentList = state.openPlaylist
         if (currentList != null && currentList != PlaylistStore.FAVORITES) {
             sh.item("➖", "Quitar de esta lista") {
                 store.removeFrom(currentList, track.uri); toast("Quitada de $currentList"); refresh()
@@ -1491,8 +1534,9 @@ class MainActivity : AppCompatActivity() {
             btnOnOff.backgroundTintList = ColorStateList.valueOf(if (on) p.accent else p.surface)
             val nombre = prefs.getString("eq_own_preset", null)
                 ?: if (!prefs.getString("eq_bands", null).isNullOrBlank()) "Manual" else "Plano"
-            estado.text = if (eq == null) "Tu teléfono no expuso ecualizador para esta sesión."
-                else "Preset: $nombre · ${eq.numberOfBands} bandas · se escucha al mover y se guarda solo."
+            val actual = PlayerController.equalizer()
+            estado.text = if (actual == null) "Tu teléfono no expuso ecualizador para esta sesión."
+                else "Preset: $nombre · ${runCatching { actual.numberOfBands }.getOrDefault(0)} bandas · se escucha al mover y se guarda solo."
         }
         btnOnOff.setOnClickListener {
             prefs.edit().putBoolean("eq_enabled", !prefs.getBoolean("eq_enabled", false)).apply()
@@ -1551,9 +1595,14 @@ class MainActivity : AppCompatActivity() {
                         override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                             if (!fromUser) return
                             val level = (progress + min).toShort()
-                            runCatching { eq.setBandLevel(band.toShort(), level); eq.enabled = true }
+                            // Revalidar sesión: crossfade puede liberar el EQ capturado.
+                            val actual = PlayerController.equalizer() ?: return
+                            runCatching { actual.setBandLevel(band.toShort(), level); actual.enabled = true }
                             valor.text = "%.1f dB".format(level / 100.0)
-                            val levels = (0 until eq.numberOfBands).map { eq.getBandLevel(it.toShort()).toString() }
+                            val levels = runCatching {
+                                (0 until actual.numberOfBands).map { actual.getBandLevel(it.toShort()).toString() }
+                            }.getOrDefault(emptyList())
+                            if (levels.isEmpty()) return
                             prefs.edit().putBoolean("eq_enabled", true)
                                 .putString("eq_bands", levels.joinToString(","))
                                 .remove("eq_own_preset").remove("eq_preset").apply()
@@ -1908,7 +1957,9 @@ class MainActivity : AppCompatActivity() {
             goBack(); return
         }
         val order = listOf(Tab.INICIO, Tab.CATEGORIAS, Tab.BUSCAR, Tab.AJUSTES)
-        val next = (order.indexOf(tab) + direction).coerceIn(0, order.lastIndex)
+        val current = order.indexOf(tab)
+        if (current < 0) return
+        val next = (current + direction).coerceIn(0, order.lastIndex)
         if (order[next] != tab) go(order[next])
     }
 
@@ -2004,9 +2055,9 @@ class MainActivity : AppCompatActivity() {
             prefs.getString("tema", "oscuro"), prefs.getBoolean("inicio_continuar", true),
             prefs.getBoolean("inicio_albumes", true), prefs.getBoolean("inicio_recientes", true),
             prefs.getBoolean("inicio_mas", true), library.size,
-            PlayerController.current?.uri, store.recents().joinToString("|") { it.uri },
-            mostPlayed().take(6).joinToString("|") { it.uri },
-            library.distinctBy { it.album.lowercase() }.take(6).joinToString("|") { it.album }
+            PlayerController.current?.uri, store.recents().take(6).joinToString("|") { it.uri },
+            store.playCounts().hashCode(),
+            library.take(40).joinToString("|") { it.album }
         ).joinToString("#")
         if (signature == homeCardsSignature && box.childCount > 0) return
         homeCardsSignature = signature
@@ -2039,10 +2090,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (prefs.getBoolean("inicio_recientes", true)) {
-            store.recents().take(6).forEach { t -> card(t.title, "🕘 Reciente", t) { playAndOpen( store.recents(), store.recents().indexOf(t).coerceAtLeast(0)) } }
+            val recientes = store.recents()
+            recientes.take(6).forEach { t -> card(t.title, "🕘 Reciente", t) { playAndOpen(recientes, recientes.indexOf(t).coerceAtLeast(0)) } }
         }
         if (prefs.getBoolean("inicio_mas", true)) {
-            mostPlayed().take(6).forEach { t -> card(t.title, "🔥 Más reproducida", t) { playAndOpen( mostPlayed(), mostPlayed().indexOf(t).coerceAtLeast(0)) } }
+            val mas = mostPlayed()
+            mas.take(6).forEach { t -> card(t.title, "🔥 Más reproducida", t) { playAndOpen(mas, mas.indexOf(t).coerceAtLeast(0)) } }
         }
         if (box.childCount == 0) card("🎵 Tu biblioteca", "${library.size} canciones", library.firstOrNull()) { go(Tab.BIBLIOTECA) }
     }
@@ -2104,12 +2157,12 @@ class MainActivity : AppCompatActivity() {
             .any { sinAcentos(it).contains(q) }
         return when (searchFilter) {
             "Pistas" -> library.filter(::match).map { trackRow(it) }
-            "Álbumes" -> categoryGroups(Category.ALBUMES).filter { sinAcentos(it.first).contains(q) }
-                .map { Row("💿 ${it.first}", "${it.second.size} canciones", it.second.firstOrNull(), key = "ALBUMES:${it.first}") }
-            "Artistas" -> categoryGroups(Category.ARTISTAS).filter { sinAcentos(it.first).contains(q) }
-                .map { Row("🎤 ${it.first}", "${it.second.size} canciones", it.second.firstOrNull(), key = "ARTISTAS:${it.first}") }
-            "Géneros" -> categoryGroups(Category.GENEROS).filter { sinAcentos(it.first).contains(q) }
-                .map { Row("🎸 ${it.first}", "${it.second.size} canciones", it.second.firstOrNull(), key = "GENEROS:${it.first}") }
+            "Álbumes" -> categorySummaries(Category.ALBUMES).filter { sinAcentos(it.first).contains(q) }
+                .map { Row("💿 ${it.first}", "${it.second} canciones", it.third, key = "ALBUMES:${it.first}") }
+            "Artistas" -> categorySummaries(Category.ARTISTAS).filter { sinAcentos(it.first).contains(q) }
+                .map { Row("🎤 ${it.first}", "${it.second} canciones", it.third, key = "ARTISTAS:${it.first}") }
+            "Géneros" -> categorySummaries(Category.GENEROS).filter { sinAcentos(it.first).contains(q) }
+                .map { Row("🎸 ${it.first}", "${it.second} canciones", it.third, key = "GENEROS:${it.first}") }
             "Radios" -> radio.filter(::match).map { trackRow(it) }
             "Videos" -> videos.filter(::match).map { trackRow(it) }
             else -> (library.filter(::match) + radio.filter(::match) + videos.filter(::match)).map { trackRow(it) }
@@ -2134,7 +2187,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cerrar", null).show()
     }
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v0.9.5")
+        dlg().setTitle("Tu Music Flow v0.9.6")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
@@ -2243,29 +2296,54 @@ class MainActivity : AppCompatActivity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     private inner class RowAdapter(
-        private val rows: List<Row>
+        initialRows: List<Row>,
+        initialState: RowState
     ) : BaseAdapter() {
-        override fun getCount() = rows.size
-        override fun getItem(position: Int) = rows[position]
+        private var items: List<Row> = initialRows
+        var state: RowState = initialState
+            private set
+
+        fun update(newRows: List<Row>, newState: RowState) {
+            items = newRows
+            state = newState
+            notifyDataSetChanged()
+        }
+        fun rowAt(position: Int): Row? = items.getOrNull(position)
+        override fun getCount() = items.size
+        override fun getItem(position: Int) = items[position]
         override fun getItemId(position: Int) = position.toLong()
+
+        private class Holder(view: View) {
+            val titulo: TextView = view.findViewById(R.id.itemTitulo)
+            val subtitulo: TextView = view.findViewById(R.id.itemSubtitulo)
+            val dato: TextView = view.findViewById(R.id.itemDato)
+            val portada: ImageView = view.findViewById(R.id.itemPortada)
+        }
+
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val view = convertView ?: LayoutInflater.from(this@MainActivity).inflate(R.layout.item_track, parent, false)
+            val view = convertView ?: LayoutInflater.from(this@MainActivity)
+                .inflate(R.layout.item_track, parent, false).also { it.tag = Holder(it) }
+            val holder = view.tag as? Holder ?: Holder(view).also { view.tag = it }
+            val row = items[position]
             val p = palette()
-            view.findViewById<TextView>(R.id.itemTitulo).apply { text = rows[position].title; setTextColor(p.text) }
-            view.findViewById<TextView>(R.id.itemSubtitulo).apply { text = rows[position].subtitle; setTextColor(p.soft) }
-            val track = rows[position].track
-            view.findViewById<TextView>(R.id.itemDato).apply {
+            holder.titulo.apply { text = row.title; setTextColor(p.text) }
+            holder.subtitulo.apply { text = row.subtitle; setTextColor(p.soft) }
+            val track = row.track
+            holder.dato.apply {
                 setTextColor(p.soft)
-                val esGrupo = tab == Tab.CATEGORIAS && category?.grouped == true && categoryValue == null
+                val esGrupo = state.tab == Tab.CATEGORIAS && state.category?.grouped == true &&
+                    state.categoryValue == null
                 text = if (esGrupo) "›" else track?.let {
                     listOf(if (it.durationMs > 0) formatTime(it.durationMs) else "", it.formatLabel)
-                        .filter { s -> s.isNotBlank() && s != "Audio" }.joinToString("\n")
+                        .filter { v -> v.isNotBlank() && v != "Audio" }.joinToString("\n")
                 }.orEmpty()
             }
-            val art = view.findViewById<ImageView>(R.id.itemPortada)
-            art.visibility = if (prefs.getBoolean("portadas", true)) View.VISIBLE else View.GONE
-            if (art.visibility == View.VISIBLE) ArtworkLoader.load(this@MainActivity, track, art, 144)
+            holder.portada.visibility = if (prefs.getBoolean("portadas", true)) View.VISIBLE else View.GONE
+            if (holder.portada.visibility == View.VISIBLE) {
+                ArtworkLoader.load(this@MainActivity, track, holder.portada, 144)
+            }
             return view
         }
     }
+
 }

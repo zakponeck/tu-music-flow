@@ -218,15 +218,9 @@ class PlaybackService : Service() {
             .addAction(android.R.drawable.ic_media_next, "Siguiente", actionIntent(ACTION_NEXT, 3))
             .setStyle(
                 androidx.media.app.NotificationCompat.MediaStyle()
+                    .setMediaSession(mediaSession?.sessionToken)
                     .setShowActionsInCompactView(0, 1, 2)
             )
-        // Token de la MediaSession en extras (lo que hace MediaStyle por dentro):
-        // así SystemUI muestra controles de medios con progreso y portada.
-        mediaSession?.sessionToken?.token?.let { token ->
-            builder.addExtras(android.os.Bundle().apply {
-                putParcelable("android.mediaSession", token as android.os.Parcelable)
-            })
-        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         }
@@ -248,14 +242,24 @@ class PlaybackService : Service() {
         const val ACTION_NEXT = "com.zakponeck.tumusicflow.NEXT"
         const val ACTION_PREVIOUS = "com.zakponeck.tumusicflow.PREVIOUS"
 
+        @Volatile private var lastRefreshKey: String? = null
+        @Volatile private var lastRefreshMs: Long = 0L
+
         fun start(context: Context, track: Track) {
             val intent = Intent(context, PlaybackService::class.java)
                 .putExtra(EXTRA_TITLE, track.title).putExtra(EXTRA_SUBTITLE, track.subtitle)
                 .putExtra(EXTRA_URI, if (track.isRadio) null else track.uri)
-            ContextCompat.startForegroundService(context, intent)
+            // Android 12+ puede lanzar ForegroundServiceStartNotAllowedException
+            // si se intenta desde segundo plano; nunca debe tumbar la app.
+            runCatching { ContextCompat.startForegroundService(context.applicationContext, intent) }
         }
         fun refresh(context: Context) {
-            PlayerController.current?.let { start(context, it) }
+            val track = PlayerController.current ?: return
+            val key = track.uri + "|" + PlayerController.isPlaying + "|" + track.artist
+            val now = System.currentTimeMillis()
+            if (key == lastRefreshKey && now - lastRefreshMs < 700) return
+            lastRefreshKey = key; lastRefreshMs = now
+            start(context, track)
         }
     }
 }
