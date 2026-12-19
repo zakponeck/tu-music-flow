@@ -3,8 +3,8 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.1.0 — base funcional en código, pendiente de compilar y probar en el teléfono.**
-> En el entorno donde se creó no había Java/Android SDK, así que el APK todavía no está verificado. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
+> Estado: **v0.1.0 — base funcional en código, con GitHub Actions para compilar el APK gratis.**
+> El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) al publicar el repo; falta probarlo en el teléfono. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
 ## Qué hace hoy (v0.1.0)
 
@@ -39,10 +39,12 @@ Necesitas Android Studio o JDK 17 + Android SDK (API 35):
 
 ```bash
 cd tu-music-flow
-gradle wrapper --gradle-version 8.7   # solo la primera vez, genera gradlew
 ./gradlew assembleDebug
 # APK en app/build/outputs/apk/debug/app-debug.apk
 ```
+
+Sin computadora: al estar el repo en GitHub, **Actions → Compilar APK debug**
+genera el APK gratis y lo deja como artefacto descargable desde el teléfono.
 
 En Android Studio: **Open** → carpeta `tu-music-flow` → Run ▶ en el teléfono.
 

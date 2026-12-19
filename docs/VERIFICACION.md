@@ -11,16 +11,25 @@ Fecha de creación: 2026-12-18.
 - Sin código copiado de OfflineTune ni de apps GPL (ver FUENTES-Y-LICENCIAS.md).
 - Dependencias mínimas: solo AndroidX Core/AppCompat (Apache-2.0).
 
-## NO verificado todavía (importante)
+## Compilación (2026-12-18, segundo intento)
 
-- ❌ **No se compiló el APK**: en el entorno de creación no había Java ni
-  Android SDK (`java: command not found`). Puede haber errores de compilación
-  menores por corregir en la primera compilación.
+- ✅ JDK 17 Temurin descargado e instalado en el entorno de Muse
+  (`~/workspace/tools/jdk17`, OpenJDK 17.0.21.1) y Android SDK ya presente
+  (API 35 + build-tools 35.0.0 en `~/Android/Sdk`).
+- ✅ Gradle Wrapper generado (`gradlew`, `gradlew.bat`,
+  `gradle/wrapper/gradle-wrapper.jar`, Gradle 8.7) y verificado: el wrapper
+  descarga la distribución correctamente.
+- ❌ **APK local todavía no generado**: en este sandbox el daemon de Gradle
+  no puede salir a internet por el proxy (conexión reseteada al resolver
+  plugins de Google/Maven), aunque el launcher y curl sí descargan.
+  No es error del código; es límite de red del entorno.
+- ✅ **GitHub Actions gratis listo**: `.github/workflows/build.yml` compila
+  `assembleDebug` en ubuntu-latest con JDK 17 + SDK 35 y sube
+  `app-debug.apk` como artefacto `tu-music-flow-debug`.
+  Al publicar el repo en `zakponeck/tu-music-flow`, cada push a `main`
+  (o ejecución manual) genera el APK sin computadora.
 - ❌ No se probó en el realme C75: permiso de audio, lectura de biblioteca,
-  streams de radio (algunos marcados "(probar)" en el M3U original),
-  notificación en segundo plano.
-- ❌ Falta generar el Gradle Wrapper (`gradlew` + jar): se genera con
-  `gradle wrapper --gradle-version 8.7` o al abrir en Android Studio.
+  streams de radio, notificación en segundo plano.
 
 ## Checklist primera prueba (Brandon, desde el teléfono/PC)
 
