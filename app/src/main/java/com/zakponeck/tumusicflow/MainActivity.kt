@@ -758,41 +758,29 @@ class MainActivity : AppCompatActivity() {
         val modo = prefs.getString("video_modo", "AJUSTAR")
         val ratio = prefs.getString("video_ratio", "ORIGINAL")
         val zoom = prefs.getFloat("video_zoom", 1f)
-        fun mark(on: Boolean) = if (on) "✓ " else ""
-        val options = arrayOf(
-            if (pantallaCompleta) "⛶ Salir de pantalla completa" else "⛶ Pantalla completa",
-            "${mark(modo == "AJUSTAR")}Ajustar (se ve todo, con franjas)",
-            "${mark(modo == "LLENAR")}Llenar / recortar (sin franjas)",
-            "${mark(modo == "ESTIRAR")}Estirar (deforma la imagen)",
-            "🔍 Zoom +  (ahora ${"%.2f".format(zoom)}x)",
-            "🔍 Zoom −",
-            "🔍 Zoom 1.00x (quitar)",
-            "${mark(ratio == "ORIGINAL")}Relación: original del video",
-            "${mark(ratio == "16:9")}Relación: 16:9",
-            "${mark(ratio == "4:3")}Relación: 4:3",
-            "${mark(ratio == "21:9")}Relación: 21:9 cine",
-            "${mark(ratio == "1:1")}Relación: 1:1 cuadrado"
-        )
-        dlg().setTitle("⛶ Pantalla del video").setItems(options) { _, which ->
-            when (which) {
-                0 -> toggleFullscreen()
-                1 -> prefs.edit().putString("video_modo", "AJUSTAR").apply()
-                2 -> prefs.edit().putString("video_modo", "LLENAR").apply()
-                3 -> prefs.edit().putString("video_modo", "ESTIRAR").apply()
-                4 -> prefs.edit().putFloat("video_zoom", (zoom + 0.25f).coerceAtMost(2.5f)).apply()
-                5 -> prefs.edit().putFloat("video_zoom", (zoom - 0.25f).coerceAtLeast(1f)).apply()
-                6 -> prefs.edit().putFloat("video_zoom", 1f).apply()
-                7 -> prefs.edit().putString("video_ratio", "ORIGINAL").apply()
-                8 -> prefs.edit().putString("video_ratio", "16:9").apply()
-                9 -> prefs.edit().putString("video_ratio", "4:3").apply()
-                10 -> prefs.edit().putString("video_ratio", "21:9").apply()
-                11 -> prefs.edit().putString("video_ratio", "1:1").apply()
-            }
-            if (which != 0) {
-                applyVideoScreenMode()
-                toast("Pantalla: ${options[which].removePrefix("✓ ")}")
-            }
-        }.setNegativeButton("Cerrar", null).show()
+        fun pick(key: String, value: String, label: String) {
+            prefs.edit().putString(key, value).apply(); applyVideoScreenMode(); toast("Pantalla: $label"); showVideoScreenOptions()
+        }
+        fun zoomTo(value: Float) {
+            prefs.edit().putFloat("video_zoom", value.coerceIn(1f, 2.5f)).apply(); applyVideoScreenMode(); showVideoScreenOptions()
+        }
+        sheet().title("Pantalla del video", "Modo ${modo?.lowercase()} · zoom ${"%.2f".format(zoom)}x · relación $ratio")
+            .item("⛶", if (pantallaCompleta) "Salir de pantalla completa" else "Pantalla completa") { toggleFullscreen() }
+            .section("Modo")
+            .item(if (modo == "AJUSTAR") "✓" else "○", "Ajustar", "Se ve todo, con franjas") { pick("video_modo", "AJUSTAR", "Ajustar") }
+            .item(if (modo == "LLENAR") "✓" else "○", "Llenar / recortar", "Sin franjas") { pick("video_modo", "LLENAR", "Llenar / recortar") }
+            .item(if (modo == "ESTIRAR") "✓" else "○", "Estirar", "Deforma la imagen") { pick("video_modo", "ESTIRAR", "Estirar") }
+            .section("Zoom")
+            .item("＋", "Acercar", null, trailing = "${"%.2f".format(zoom)}x") { zoomTo(zoom + 0.25f) }
+            .item("−", "Alejar") { zoomTo(zoom - 0.25f) }
+            .item("1×", "Quitar zoom") { zoomTo(1f) }
+            .section("Relación de aspecto")
+            .item(if (ratio == "ORIGINAL") "✓" else "○", "Original del video") { pick("video_ratio", "ORIGINAL", "Original") }
+            .item(if (ratio == "16:9") "✓" else "○", "16:9") { pick("video_ratio", "16:9", "16:9") }
+            .item(if (ratio == "4:3") "✓" else "○", "4:3") { pick("video_ratio", "4:3", "4:3") }
+            .item(if (ratio == "21:9") "✓" else "○", "21:9 cine") { pick("video_ratio", "21:9", "21:9") }
+            .item(if (ratio == "1:1") "✓" else "○", "1:1 cuadrado") { pick("video_ratio", "1:1", "1:1") }
+            .show()
     }
 
     private fun showVideoTracksMenu() {
@@ -800,15 +788,15 @@ class MainActivity : AppCompatActivity() {
         if (player == null || PlayerController.current?.isVideo != true) {
             toast("Reproduce un video primero 🎬"); return
         }
-        dlg().setTitle("Pistas del video")
-            .setItems(arrayOf("🎧 Pista de audio…", "💬 Subtítulos…")) { _, which ->
-                showTrackPicker(if (which == 0) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT)
-            }.setNegativeButton("Cerrar", null).show()
+        sheet().title("Pistas del video")
+            .item("🎧", "Pista de audio", "Idioma o comentario") { showTrackPicker(C.TRACK_TYPE_AUDIO) }
+            .item("💬", "Subtítulos", "Incrustados en el archivo") { showTrackPicker(C.TRACK_TYPE_TEXT) }
+            .show()
     }
 
     private fun showTrackPicker(type: Int) {
         val player = PlayerController.exoPlayer ?: return
-        data class Choice(val label: String, val groupIndex: Int, val trackIndex: Int)
+        data class Choice(val label: String, val groupIndex: Int, val trackIndex: Int, val selected: Boolean = false)
         val choices = mutableListOf<Choice>()
         val groups = player.currentTracks.groups
         for (gi in groups.indices) {
@@ -825,7 +813,7 @@ class MainActivity : AppCompatActivity() {
                 ).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Pista ${choices.size + 1}" }
                 val selected = group.isTrackSelected(ti)
                 val supported = group.isTrackSupported(ti)
-                choices += Choice((if (selected) "✓ " else "") + name + if (supported) "" else " (no compatible)", gi, ti)
+                choices += Choice(name + if (supported) "" else " (no compatible)", gi, ti, selected)
             }
         }
         val title = if (type == C.TRACK_TYPE_AUDIO) "🎧 Pista de audio" else "💬 Subtítulos"
@@ -834,23 +822,26 @@ class MainActivity : AppCompatActivity() {
                   else "Este video no trae subtítulos incrustados")
             return
         }
-        val labels = (if (type == C.TRACK_TYPE_TEXT) listOf("Sin subtítulos") else emptyList()) +
-            choices.map { it.label }
-        dlg().setTitle(title).setItems(labels.toTypedArray()) { _, which ->
-            val builder = player.trackSelectionParameters.buildUpon()
-            if (type == C.TRACK_TYPE_TEXT && which == 0) {
-                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        val sh = sheet().title(title)
+        if (type == C.TRACK_TYPE_TEXT) {
+            val off = choices.none { it.selected }
+            sh.item(if (off) "✓" else "○", "Sin subtítulos") {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                 toast("Subtítulos apagados")
-            } else {
-                val choice = choices[which - (if (type == C.TRACK_TYPE_TEXT) 1 else 0)]
-                builder.setTrackTypeDisabled(type, false)
-                builder.setOverrideForType(
-                    TrackSelectionOverride(groups[choice.groupIndex].mediaTrackGroup, choice.trackIndex)
-                )
-                toast("Pista elegida: ${choice.label.removePrefix("✓ ")}")
             }
-            player.trackSelectionParameters = builder.build()
-        }.setNegativeButton("Cerrar", null).show()
+        }
+        choices.forEach { choice ->
+            sh.item(if (choice.selected) "✓" else "○", choice.label) {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(type, false)
+                    .setOverrideForType(
+                        TrackSelectionOverride(groups[choice.groupIndex].mediaTrackGroup, choice.trackIndex)
+                    ).build()
+                toast("Pista elegida: ${choice.label}")
+            }
+        }
+        sh.show()
     }
 
     private fun goBack(): Boolean {
@@ -1291,10 +1282,12 @@ class MainActivity : AppCompatActivity() {
         val base = if (track.isVideo) listOf("Movies", "Movies/TuMusicFlow", "DCIM", "Download")
                    else listOf("Music", "Music/TuMusicFlow", "Download", "Podcasts", "Audiobooks")
         val existing = (library + videos).map { it.folder }.filter { it.isNotBlank() }.distinct().sorted()
-        val folders = (base + existing).distinct().filter { it != track.folder }.toTypedArray()
-        dlg().setTitle("📁 Mover “${track.title}” a…")
-            .setItems(folders) { _, i -> requestWrite(track, "mover", folders[i]) }
-            .setNegativeButton("Cancelar", null).show()
+        val folders = (base + existing).distinct().filter { it != track.folder }
+        val sh = sheet().trackHeader(track).section("Mover a carpeta")
+        folders.forEach { folder ->
+            sh.item("📁", folder) { requestWrite(track, "mover", folder) }
+        }
+        sh.show()
     }
 
     private fun requestWrite(track: Track, accion: String, valor: String) {
@@ -1351,10 +1344,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun askAddToPlaylist(track: Track) {
-        val names = store.names().toTypedArray()
-        dlg().setTitle("Agregar a…").setItems(names) { _, i ->
-            toast(if (store.add(names[i], track)) "Agregada a ${names[i]}" else "Ya estaba en ${names[i]}")
-        }.show()
+        val sh = sheet().trackHeader(track).section("Agregar a una lista")
+        store.names().forEach { name ->
+            sh.item(if (name == PlaylistStore.FAVORITES) "⭐" else "🎵", name,
+                "${store.tracks(name).size} canciones") {
+                toast(if (store.add(name, track)) "Agregada a $name" else "Ya estaba en $name")
+                refresh(); updatePlayerUi()
+            }
+        }
+        sh.item("➕", "Nueva lista…") { askNewPlaylist() }
+        sh.show()
     }
 
     // ---------- Ecualizador propio Tu Music Flow ----------
@@ -1998,13 +1997,19 @@ class MainActivity : AppCompatActivity() {
         if (box.childCount == 0) card("🎵 Tu biblioteca", "${library.size} canciones", library.firstOrNull()) { go(Tab.BIBLIOTECA) }
     }
     private fun showHomeCustomize() {
-        val keys = listOf("inicio_continuar" to "▶ Continuar escuchando", "inicio_albumes" to "💿 Álbumes recientes",
-            "inicio_recientes" to "🕘 Recientes", "inicio_mas" to "🔥 Más reproducidas")
-        val labels = keys.map { (k, l) -> "$l: ${if (prefs.getBoolean(k, true)) "sí" else "no"}" }.toTypedArray()
-        dlg().setTitle("Personalizar inicio").setItems(labels) { _, i ->
-            val k = keys[i].first
-            prefs.edit().putBoolean(k, !prefs.getBoolean(k, true)).apply(); refresh(); showHomeCustomize()
-        }.setNegativeButton("Cerrar", null).show()
+        val keys = listOf(
+            "inicio_continuar" to ("▶" to "Continuar escuchando"),
+            "inicio_albumes" to ("💿" to "Álbumes recientes"),
+            "inicio_recientes" to ("🕘" to "Recientes"),
+            "inicio_mas" to ("🔥" to "Más reproducidas")
+        )
+        val sh = sheet().title("Personalizar inicio", "Elige qué secciones se ven")
+        keys.forEach { (key, iconLabel) ->
+            sh.toggle(iconLabel.first, iconLabel.second, null, checked = prefs.getBoolean(key, true)) { on ->
+                prefs.edit().putBoolean(key, on).apply(); refresh()
+            }
+        }
+        sh.show()
     }
     private fun recentSearches(): List<String> =
         prefs.getString("busquedas_recientes", "").orEmpty().split("\n").filter { it.isNotBlank() }
@@ -2075,7 +2080,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cerrar", null).show()
     }
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v0.9.1")
+        dlg().setTitle("Tu Music Flow v0.9.3")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }

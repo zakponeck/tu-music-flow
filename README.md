@@ -3,7 +3,7 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.9.1 — copia que re-vincula tus canciones, servicio que se cierra solo y dos bugs de fundido/aleatorio.**
+> Estado: **v0.9.3 — menús como hojas inferiores suaves en toda la app, navegación con píldora y arreglos v0.9.1.**
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) en cada push a `main` o a mano (Actions → Compilar APK debug → Run workflow, también sobre otra rama). Pendiente probar v0.9.x en el realme C75. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
 ## Qué hace (base v0.5.1; los cambios posteriores están en el historial al final)
@@ -164,3 +164,10 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - **Servicio y notificación:** al pausar, la notificación ya se puede descartar deslizando; si no hay nada que reproducir (cola vaciada o proceso reciclado) el servicio se cierra solo en vez de dejar una notificación vacía.
 - **Temporizador de sueño:** cancelarlo durante el fundido final devuelve el volumen.
 - **Crossfade con aleatorio:** el segundo reproductor copia el orden aleatorio del actual, ya no sortea otro.
+
+## v0.9.2–v0.9.3 — menús como hojas inferiores
+
+- Menú principal, canción/lista, Reproducción y Personalización como hojas inferiores propias: suben desde abajo, iconos en círculo, secciones, interruptores que no cierran la hoja, entrada escalonada y navegación inferior con píldora suave y rebote.
+- v0.9.3 completa los que faltaban: pantalla del video (ajustar/llenar/estirar, zoom y relación, reabriendo para seguir ajustando), pistas de audio/subtítulos, mover a carpeta, agregar a lista y personalizar inicio con interruptores.
+- La hoja respeta las teclas de navegación de 3 botones (inset inferior), filas e interruptores con descripción de accesibilidad y asa tocable para cerrar.
+- Actualización encima con la misma firma consistente; listas, favoritos y ajustes se conservan.

@@ -127,6 +127,8 @@ class SheetMenu(
                 setBackgroundResource(tv.resourceId)
             }
             isClickable = true
+            isFocusable = true
+            contentDescription = listOf(title, subtitle).filter { !it.isNullOrBlank() }.joinToString(". ")
             minimumHeight = dp(56)
         }
         val tint = if (danger) Color.parseColor("#EF5350") else cAccent
@@ -172,6 +174,7 @@ class SheetMenu(
         val row = rowBase(icon, title, subtitle, false)
         val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
         val sw = SwitchCompat(context).apply {
+            contentDescription = title
             isChecked = checked
             thumbTintList = ColorStateList(states, intArrayOf(cAccent, cSoft))
             trackTintList = ColorStateList(states, intArrayOf(withAlpha(cAccent, 0x66), withAlpha(cSoft, 0x44)))
@@ -197,8 +200,17 @@ class SheetMenu(
                 setColor(cSurface); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
             setPadding(0, dp(10), 0, dp(16))
+            // Que las teclas de navegación de 3 botones no tapen la última fila.
+            setOnApplyWindowInsetsListener { v, insets ->
+                v.setPadding(0, dp(10), 0, dp(16) + insets.systemWindowInsetBottom)
+                insets
+            }
         }
         root.addView(View(context).apply {
+            contentDescription = "Cerrar menú"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { dialog.dismiss() }
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10)
             }

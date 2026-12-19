@@ -66,3 +66,7 @@ Fecha de creación: 2026-12-18.
 - Sin compilar localmente (sin SDK en el entorno de edición): pendiente correr Actions sobre
   la rama `fix/v0.9.1` y probar en el realme C75 (importar copia, pausar y deslizar la notificación,
   crossfade con aleatorio).
+
+## v0.9.2–v0.9.3 (2026-12-19)
+- Ramas `fix/v0.9.1` y `feat/menu-hojas` compiladas en Actions (workflow_dispatch) y fusionadas a `main`; v0.9.3 sube versionCode a 15 porque la rama de menús no había subido la versión.
+- Pendiente prueba en realme C75: hojas de menú/canción/Reproducción/Personalización/video, interruptores sin cerrar, última fila libre de las teclas de navegación, píldora de navegación y actualización encima conservando listas.
