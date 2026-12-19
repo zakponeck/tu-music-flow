@@ -12,6 +12,8 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -51,6 +53,7 @@ import com.zakponeck.tumusicflow.data.PlaylistStore
 import com.zakponeck.tumusicflow.data.Track
 import com.zakponeck.tumusicflow.player.PlaybackService
 import com.zakponeck.tumusicflow.player.PlayerController
+import com.zakponeck.tumusicflow.ui.SheetMenu
 import com.zakponeck.tumusicflow.ui.VisualizerView
 import android.view.animation.DecelerateInterpolator
 import java.util.Calendar
@@ -1151,37 +1154,40 @@ class MainActivity : AppCompatActivity() {
             if (name == PlaylistStore.FAVORITES) {
                 toast("Favoritos no se renombra ni se borra ⭐"); return true
             }
-            dlg().setTitle(name).setItems(arrayOf("✏ Renombrar lista…", "🗑 Borrar lista…")) { _, which ->
-                if (which == 0) askRenamePlaylist(name) else askDeletePlaylist(name)
-            }.show()
+            sheet().title(name, "${store.tracks(name).size} canciones")
+                .item("✏", "Renombrar lista…") { askRenamePlaylist(name) }
+                .item("🗑", "Borrar lista…", "Las canciones no se borran", danger = true) { askDeletePlaylist(name) }
+                .show()
             return true
         }
         if (openPlaylist == null && tab == Tab.CATEGORIAS &&
             (category == null || (category?.grouped == true && categoryValue == null))) return false
         val track = row.track ?: return false
-        val labels = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
+        val sh = sheet().trackHeader(track)
         if (store.isFavorite(track)) {
-            labels += "💔 Quitar de Favoritos"
-            actions += { store.removeFrom(PlaylistStore.FAVORITES, track.uri); toast("Quitada de Favoritos"); refresh(); updatePlayerUi() }
+            sh.item("💔", "Quitar de Favoritos") {
+                store.removeFrom(PlaylistStore.FAVORITES, track.uri); toast("Quitada de Favoritos"); refresh(); updatePlayerUi()
+            }
         } else {
-            labels += "⭐ Agregar a Favoritos"
-            actions += { store.addFavorite(track); toast(getString(R.string.agregada_favoritos)); refresh(); updatePlayerUi() }
+            sh.item("⭐", "Agregar a Favoritos") {
+                store.addFavorite(track); toast(getString(R.string.agregada_favoritos)); refresh(); updatePlayerUi()
+            }
         }
-        labels += "➕ Agregar a una lista…"; actions += { askAddToPlaylist(track) }
+        sh.item("➕", "Agregar a una lista…") { askAddToPlaylist(track) }
         val currentList = openPlaylist
         if (currentList != null && currentList != PlaylistStore.FAVORITES) {
-            labels += "➖ Quitar de esta lista"
-            actions += { store.removeFrom(currentList, track.uri); toast("Quitada de $currentList"); refresh() }
+            sh.item("➖", "Quitar de esta lista") {
+                store.removeFrom(currentList, track.uri); toast("Quitada de $currentList"); refresh()
+            }
         }
-        labels += if (track.isRadio) "ℹ Ver datos de la canción" else "ℹ Ver datos del archivo"
-        actions += { showTrackData(track) }
+        sh.item("ℹ", if (track.isRadio) "Ver datos de la canción" else "Ver datos del archivo") { showTrackData(track) }
         if (!track.isRadio) {
-            labels += "✏ Renombrar archivo…"; actions += { askRenameFile(track) }
-            labels += "📁 Mover a carpeta…"; actions += { askMoveFile(track) }
-            labels += "🗑 Borrar archivo…"; actions += { askDeleteFile(track) }
+            sh.divider()
+            sh.item("✏", "Renombrar archivo…") { askRenameFile(track) }
+            sh.item("📁", "Mover a carpeta…") { askMoveFile(track) }
+            sh.item("🗑", "Borrar archivo…", "Android te pedirá confirmar", danger = true) { askDeleteFile(track) }
         }
-        dlg().setTitle(track.title).setItems(labels.toTypedArray()) { _, which -> actions[which]() }.show()
+        sh.show()
         return true
     }
 
@@ -1663,79 +1669,65 @@ class MainActivity : AppCompatActivity() {
     /** Ajustes de reproducción (ideas tipo Symfonium, código propio). */
     private fun showPlaybackSettings() {
         val crossfade = prefs.getInt("crossfade_sec", 0)
-        val fade = prefs.getBoolean("fade_play_pause", true)
         val speed = prefs.getFloat("speed", 1f)
-        val normalize = prefs.getBoolean("normalize", false)
         val sleepMin = (PlayerController.sleepRemainingMs / 60000).toInt()
-        val options = arrayOf(
-            "🔀 Crossfade entre canciones: ${if (crossfade == 0) "apagado (gapless)" else "$crossfade s"}",
-            "🎚 Fundido al pausar/reproducir: ${if (fade) "sí" else "no"}",
-            "⏩ Velocidad: ${speed}x",
-            "🔊 Normalización de volumen: ${if (normalize) "sí (aprox. +3 dB)" else "no"}",
-            "🌙 Temporizador de sueño: ${if (sleepMin > 0) "quedan ~$sleepMin min" else "apagado"}",
-            "🖥 Abrir reproductor grande al reproducir: ${if (prefs.getBoolean("abrir_reproductor_auto", true)) "sí" else "no"}",
-            "🔔 Notificación del reproductor: ${if (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) "activada" else "bloqueada, tocar para activar"}",
-            "🎼 Tono (pitch): ${"%.2f".format(prefs.getFloat("pitch", 1f))}x",
-            "🖥 Inmersivo sin teclas de navegación: ${if (prefs.getBoolean("barras_siempre_visibles", false)) "no, barras siempre visibles" else "sí, desliza del borde para verlas"}",
-            "ℹ Gapless: siempre activo con crossfade apagado"
-        )
-        dlg().setTitle("Ajustes de reproducción")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> {
-                        val secs = intArrayOf(0, 2, 3, 5, 8, 10, 12)
-                        val labels = secs.map { if (it == 0) "Apagado (gapless)" else "$it segundos" }.toTypedArray()
-                        dlg().setTitle("Crossfade").setItems(labels) { _, i ->
-                            prefs.edit().putInt("crossfade_sec", secs[i]).apply()
-                            applyPlaybackSettings(); showPlaybackSettings()
-                        }.show()
-                    }
-                    1 -> {
-                        prefs.edit().putBoolean("fade_play_pause", !fade).apply()
-                        applyPlaybackSettings(); showPlaybackSettings()
-                    }
-                    2 -> {
-                        val speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
-                        val labels = speeds.map { "${it}x" }.toTypedArray()
-                        dlg().setTitle("Velocidad").setItems(labels) { _, i ->
-                            prefs.edit().putFloat("speed", speeds[i]).apply()
-                            applyPlaybackSettings(); showPlaybackSettings()
-                        }.show()
-                    }
-                    3 -> {
-                        prefs.edit().putBoolean("normalize", !normalize).apply()
-                        applyPlaybackSettings()
-                        toast("Normalización aproximada del sistema; puede saturar pistas ya altas")
-                        showPlaybackSettings()
-                    }
-                    4 -> showSleepTimer()
-                    5 -> {
-                        prefs.edit().putBoolean("abrir_reproductor_auto",
-                            !prefs.getBoolean("abrir_reproductor_auto", true)).apply()
-                        showPlaybackSettings()
-                    }
-                    6 -> { prefs.edit().putBoolean("notif_aviso_mostrado", false).apply(); ensureNotificationPermission() }
-                    7 -> showEqualizer()
-                    8 -> {
-                        prefs.edit().putBoolean("barras_siempre_visibles",
-                            !prefs.getBoolean("barras_siempre_visibles", false)).apply()
-                        if (::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE) applyImmersive()
-                        showPlaybackSettings()
-                    }
-                    9 -> toast("Gapless activo: deja crossfade apagado para paso sin hueco 🎵")
+        val notifOk = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        sheet().title("Reproducción", "Transiciones, sonido y sesión")
+            .section("Transición")
+            .item("🔀", "Crossfade entre canciones",
+                if (crossfade == 0) "Apagado: paso sin hueco (gapless)" else "Se mezclan $crossfade s al final de cada canción",
+                trailing = if (crossfade == 0) "Apagado" else "$crossfade s") {
+                val secs = listOf(0, 2, 3, 5, 8, 10, 12)
+                showChoiceSheet("Crossfade", "Con Apagado queda gapless",
+                    secs.map { if (it == 0) "Apagado (gapless)" else "$it segundos" }, secs.indexOf(crossfade)) { i ->
+                    prefs.edit().putInt("crossfade_sec", secs[i]).apply(); applyPlaybackSettings(); showPlaybackSettings()
                 }
-            }.setNegativeButton("Cerrar", null).show()
+            }
+            .toggle("🎚", "Fundido al pausar y reproducir", null, checked = prefs.getBoolean("fade_play_pause", true)) { on ->
+                prefs.edit().putBoolean("fade_play_pause", on).apply(); applyPlaybackSettings()
+            }
+            .section("Sonido")
+            .item("⏩", "Velocidad", null, trailing = "${speed}x") {
+                val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+                showChoiceSheet("Velocidad", null, speeds.map { "${it}x" },
+                    speeds.indexOfFirst { kotlin.math.abs(it - speed) < 0.01f }) { i ->
+                    prefs.edit().putFloat("speed", speeds[i]).apply(); applyPlaybackSettings(); showPlaybackSettings()
+                }
+            }
+            .item("🎼", "Tono (pitch)", "Se ajusta en Ecualizador y efectos",
+                trailing = "${"%.2f".format(prefs.getFloat("pitch", 1f))}x") { showEqualizer() }
+            .toggle("🔊", "Normalización de volumen", "Aprox. +3 dB; puede saturar pistas ya altas",
+                checked = prefs.getBoolean("normalize", false)) { on ->
+                prefs.edit().putBoolean("normalize", on).apply(); applyPlaybackSettings()
+            }
+            .section("Sesión")
+            .item("🌙", "Temporizador de sueño", if (sleepMin > 0) "Quedan ~$sleepMin min" else "Apagado", trailing = "›") {
+                showSleepTimer()
+            }
+            .toggle("🖥", "Abrir reproductor grande al reproducir", null,
+                checked = prefs.getBoolean("abrir_reproductor_auto", true)) { on ->
+                prefs.edit().putBoolean("abrir_reproductor_auto", on).apply()
+            }
+            .toggle("📱", "Inmersivo sin teclas de navegación", "Desliza desde el borde para verlas",
+                checked = !prefs.getBoolean("barras_siempre_visibles", false)) { on ->
+                prefs.edit().putBoolean("barras_siempre_visibles", !on).apply()
+                if (::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE) applyImmersive()
+            }
+            .item("🔔", "Notificación del reproductor",
+                if (notifOk) "Activada" else "Bloqueada: toca para activar", trailing = if (notifOk) "✓" else "!") {
+                prefs.edit().putBoolean("notif_aviso_mostrado", false).apply(); ensureNotificationPermission()
+            }
+            .show()
     }
 
     private fun showSleepTimer() {
-        val mins = intArrayOf(0, 5, 10, 15, 30, 45, 60, 90)
-        val labels = mins.map { if (it == 0) "Apagado" else "$it minutos" }.toTypedArray()
-        dlg().setTitle("Temporizador de sueño 🌙")
-            .setMessage("Al terminar baja el volumen suave y pausa. No se guarda si cierras la app.")
-            .setItems(labels) { _, i ->
-                PlayerController.setSleepTimer(mins[i])
-                toast(if (mins[i] == 0) "Temporizador apagado" else "Se pausará en ${mins[i]} minutos 🌙")
-            }.show()
+        val mins = listOf(0, 5, 10, 15, 30, 45, 60, 90)
+        showChoiceSheet("Temporizador de sueño 🌙", "Al terminar baja el volumen suave y pausa. No se guarda si cierras la app.",
+            mins.map { if (it == 0) "Apagado" else "$it minutos" }, -1) { i ->
+            PlayerController.setSleepTimer(mins[i])
+            toast(if (mins[i] == 0) "Temporizador apagado" else "Se pausará en ${mins[i]} minutos 🌙")
+        }
     }
 
     private fun showTrackData(t: Track) {
@@ -1828,9 +1820,18 @@ class MainActivity : AppCompatActivity() {
                 Tab.CATEGORIAS -> tab in listOf(Tab.BIBLIOTECA, Tab.CATEGORIAS, Tab.LISTAS, Tab.RADIO, Tab.VIDEOS)
                 else -> t == tab
             }
-            b.backgroundTintList = ColorStateList.valueOf(if (active) p.accent else p.surface)
-            b.setTextColor(if (active) Color.WHITE else p.text)
-            b.alpha = if (active) 1f else 0.75f
+            // Píldora suave en la pestaña activa (no un botón relleno) y un pequeño rebote.
+            b.stateListAnimator = null
+            b.backgroundTintList = null
+            b.background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(if (active) (p.accent and 0x00FFFFFF) or 0x38000000 else Color.TRANSPARENT)
+            }
+            b.setTextColor(if (active) p.accent else p.soft)
+            b.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            b.alpha = 1f
+            b.animate().scaleX(if (active) 1.06f else 1f).scaleY(if (active) 1.06f else 1f)
+                .setDuration(160).start()
         }
     }
 
@@ -1876,29 +1877,50 @@ class MainActivity : AppCompatActivity() {
 
     /** Menú principal estilo reproductores clásicos: todo en un toque. */
     private fun showMainMenu() {
-        val options = arrayOf("🏠 Inicio", "🎵 Música (todas)", "🗂 Categorías", "🎸 Géneros",
-            "🎤 Artistas", "💿 Álbumes", "📁 Carpetas", "🔥 Más reproducidas",
-            "⭐ Listas", "📻 Radio", "🎬 Videos", "➕ Nueva lista", "📥 Importar M3U",
-            "🎚 Ecualizador", "▶ Ajustes de reproducción", "🌙 Temporizador de sueño", "ℹ Datos de la canción actual", "⚙ Personalización")
-        dlg().setTitle("Tu Music Flow").setItems(options) { _, which ->
-            when (which) {
-                0 -> go(Tab.INICIO); 1 -> go(Tab.BIBLIOTECA); 2 -> go(Tab.CATEGORIAS)
-                3 -> goCategory(Category.GENEROS); 4 -> goCategory(Category.ARTISTAS)
-                5 -> goCategory(Category.ALBUMES); 6 -> goCategory(Category.CARPETAS)
-                7 -> goCategory(Category.MAS); 8 -> go(Tab.LISTAS); 9 -> go(Tab.RADIO)
-                10 -> go(Tab.VIDEOS)
-                11 -> askNewPlaylist()
-                12 -> importM3u.launch(arrayOf("*/*"))
-                13 -> showEqualizer()
-                14 -> showPlaybackSettings()
-                15 -> showSleepTimer()
-                16 -> PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
-                17 -> showSettings()
+        sheet().title("Tu Music Flow", "${library.size} canciones · ${videos.size} videos · ${radio.size} radios")
+            .section("Navegar")
+            .item("🏠", "Inicio") { go(Tab.INICIO) }
+            .item("🎵", "Música", "Todas tus canciones") { go(Tab.BIBLIOTECA) }
+            .item("🗂", "Categorías") { go(Tab.CATEGORIAS) }
+            .item("⭐", "Listas", "Favoritos y tus listas") { go(Tab.LISTAS) }
+            .item("📻", "Radio") { go(Tab.RADIO) }
+            .item("🎬", "Videos") { go(Tab.VIDEOS) }
+            .section("Explorar")
+            .item("🎸", "Géneros") { goCategory(Category.GENEROS) }
+            .item("🎤", "Artistas") { goCategory(Category.ARTISTAS) }
+            .item("💿", "Álbumes") { goCategory(Category.ALBUMES) }
+            .item("📁", "Carpetas") { goCategory(Category.CARPETAS) }
+            .item("🔥", "Más reproducidas") { goCategory(Category.MAS) }
+            .section("Herramientas")
+            .item("➕", "Nueva lista") { askNewPlaylist() }
+            .item("📥", "Importar M3U", "Agrega estaciones de radio") { importM3u.launch(arrayOf("*/*")) }
+            .item("🎚", "Ecualizador y efectos") { showEqualizer() }
+            .item("▶", "Reproducción", "Crossfade, velocidad, fundidos") { showPlaybackSettings() }
+            .item("🌙", "Temporizador de sueño") { showSleepTimer() }
+            .item("ℹ", "Datos de la canción actual") {
+                PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
             }
-        }.setNegativeButton("Cerrar", null).show()
+            .section("App")
+            .item("⚙", "Personalización", "Tema, inicio, caché") { showSettings() }
+            .show()
     }
 
+    /** Hoja inferior propia con los colores del tema actual. */
+    private fun sheet(): SheetMenu {
+        val p = palette()
+        return SheetMenu(this, p.surface, p.text, p.soft, p.accent)
+    }
 
+    /** Hoja con una lista de opciones; marca la elegida con ✓. */
+    private fun showChoiceSheet(
+        title: String, subtitle: String?, labels: List<String>, selected: Int, onPick: (Int) -> Unit
+    ) {
+        val sh = sheet().title(title, subtitle)
+        labels.forEachIndexed { i, label ->
+            sh.item(if (i == selected) "✓" else "○", label) { onPick(i) }
+        }
+        sh.show()
+    }
 
     /** Diálogo propio Tu Music Flow: oscuro redondeado, no el gris del sistema. */
     private fun dlg(): AlertDialog.Builder =
@@ -2059,48 +2081,48 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettings() {
-        val tema = prefs.getString("tema", "oscuro")
-        val portadas = prefs.getBoolean("portadas", true)
-        val grande = prefs.getBoolean("letra_grande", false)
-        val inicial = prefs.getString("pantalla_inicial", "INICIO")
-        val options = arrayOf(
-            "🎨 Tema: $tema", "🖼 Portadas en lista: ${if (portadas) "sí" else "no"}",
-            "🔠 Letra grande: ${if (grande) "sí" else "no"}", "🏠 Pantalla inicial: $inicial",
-            "👋 Nombre del saludo: ${prefs.getString("nombre", "Brandon")}",
-            "🎚 Ecualizador: ${if (prefs.getBoolean("eq_enabled", false)) "activado" else "apagado"}",
-            "🧹 Borrar caché (sin borrar listas)",
-            "🔄 Refrescar biblioteca",
-            "▶ Ajustes de reproducción (crossfade, velocidad…)"
-        )
-        dlg().setTitle("Personalización").setItems(options) { _, which ->
-            when (which) {
-                0 -> {
-                    val temas = arrayOf("oscuro", "claro", "morado", "verde", "naranja")
-                    dlg().setTitle("Tema").setItems(temas) { _, i ->
-                        prefs.edit().putString("tema", temas[i]).apply(); applyTheme(); refresh()
-                    }.show()
-                }
-                1 -> { prefs.edit().putBoolean("portadas", !portadas).apply(); refresh(); showSettings() }
-                2 -> { prefs.edit().putBoolean("letra_grande", !grande).apply(); recreate() }
-                3 -> {
-                    val pantallas = arrayOf("INICIO", "CATEGORIAS", "BUSCAR", "AJUSTES")
-                    dlg().setTitle("Pantalla inicial").setItems(pantallas) { _, i ->
-                        prefs.edit().putString("pantalla_inicial", pantallas[i]).apply(); toast("Queda para la próxima vez que abras la app")
-                    }.show()
-                }
-                5 -> showEqualizer()
-                6 -> askClearCache()
-                7 -> { loadLibrary(); toast("Refrescando biblioteca 🔄") }
-                8 -> showPlaybackSettings()
-                4 -> {
-                    val input = EditText(this).apply { setText(prefs.getString("nombre", "Brandon")); hint = "Tu nombre" }
-                    dlg().setTitle("Nombre del saludo").setView(input)
-                        .setPositiveButton("Guardar") { _, _ ->
-                            prefs.edit().putString("nombre", input.text.toString().trim()).apply(); refresh()
-                        }.setNegativeButton("Cancelar", null).show()
+        val tema = prefs.getString("tema", "oscuro") ?: "oscuro"
+        val inicial = prefs.getString("pantalla_inicial", "INICIO") ?: "INICIO"
+        val nombre = prefs.getString("nombre", "Brandon").orEmpty()
+        sheet().title("Personalización", "Tema, inicio y mantenimiento")
+            .section("Apariencia")
+            .item("🎨", "Tema", null, trailing = tema.replaceFirstChar { it.uppercase() }) {
+                val temas = listOf("oscuro", "claro", "morado", "verde", "naranja")
+                showChoiceSheet("Tema", null, temas.map { it.replaceFirstChar { c -> c.uppercase() } }, temas.indexOf(tema)) { i ->
+                    prefs.edit().putString("tema", temas[i]).apply(); applyTheme(); refresh()
                 }
             }
-        }.setNegativeButton("Cerrar", null).show()
+            .toggle("🖼", "Portadas en la lista", null, checked = prefs.getBoolean("portadas", true)) { on ->
+                prefs.edit().putBoolean("portadas", on).apply(); refresh()
+            }
+            .item("🔠", "Letra grande", "La pantalla se reinicia para aplicarla",
+                trailing = if (prefs.getBoolean("letra_grande", false)) "Sí" else "No") {
+                prefs.edit().putBoolean("letra_grande", !prefs.getBoolean("letra_grande", false)).apply(); recreate()
+            }
+            .section("Inicio")
+            .item("🏠", "Pantalla inicial", "Queda para la próxima vez que abras la app", trailing = inicial.lowercase()) {
+                val pantallas = listOf("INICIO", "CATEGORIAS", "BUSCAR", "AJUSTES")
+                showChoiceSheet("Pantalla inicial", "Queda para la próxima vez que abras la app",
+                    pantallas.map { it.lowercase().replaceFirstChar { c -> c.uppercase() } }, pantallas.indexOf(inicial)) { i ->
+                    prefs.edit().putString("pantalla_inicial", pantallas[i]).apply()
+                    toast("Queda para la próxima vez que abras la app")
+                }
+            }
+            .item("👋", "Nombre del saludo", null, trailing = nombre) {
+                val input = EditText(this).apply { setText(nombre); hint = "Tu nombre" }
+                dlg().setTitle("Nombre del saludo").setView(input)
+                    .setPositiveButton("Guardar") { _, _ ->
+                        prefs.edit().putString("nombre", input.text.toString().trim()).apply(); refresh()
+                    }.setNegativeButton("Cancelar", null).show()
+            }
+            .section("Sonido")
+            .item("🎚", "Ecualizador y efectos", null,
+                trailing = if (prefs.getBoolean("eq_enabled", false)) "Activado" else "Apagado") { showEqualizer() }
+            .item("▶", "Reproducción", "Crossfade, velocidad, fundidos") { showPlaybackSettings() }
+            .section("Mantenimiento")
+            .item("🔄", "Refrescar biblioteca") { loadLibrary(); toast("Refrescando biblioteca 🔄") }
+            .item("🧹", "Borrar caché", "Tus listas, favoritos y ajustes no se borran") { askClearCache() }
+            .show()
     }
 
     private fun updatePlayerUi() {

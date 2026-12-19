@@ -26,4 +26,15 @@
         <item name="android:textStyle">bold</item>
         <item name="android:background">@drawable/bg_chip</item>
     </style>
+    <!-- Hojas inferiores propias (menús): suben desde abajo, fondo transparente para las esquinas redondeadas -->
+    <style name="Anim_TuMusicFlow_Sheet">
+        <item name="android:windowEnterAnimation">@anim/sheet_in</item>
+        <item name="android:windowExitAnimation">@anim/sheet_out</item>
+    </style>
+    <style name="Theme_TuMusicFlow_Sheet" parent="Theme.AppCompat.Dialog">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@style/Anim_TuMusicFlow_Sheet</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
 </resources>
