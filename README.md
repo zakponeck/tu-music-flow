@@ -3,7 +3,7 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.5.1 — categorías, video, ecualizador, crossfade/gapless y ajustes de reproducción.**
+> Estado: **v0.7.0 — video suave con gestos, pantalla/zoom, pistas y gestión de archivos.**
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) al publicar el repo; falta probarlo en el teléfono. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
 ## Qué hace hoy (v0.5.1)
@@ -120,3 +120,12 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - **Ecualizador propio:** panel dentro del reproductor grande (ya no un diálogo del sistema que ocultaba opciones), presets propios Plano/Graves+/Rock/Pop/Vocal/Electrónica/Jazz/Clásica/Metal/Suave, bandas manuales audibles al mover, graves extra (BassBoost) y espacial (Virtualizer), todo guardado. Las bandas reales dependen del teléfono.
 - **Visualizador de barras propio** en el reproductor grande (permiso de micrófono solo para capturar la salida de la app; sin permiso queda en reposo).
 - **Diseño suave:** paneles y botones redondeados, mini reproductor compacto con play circular, botones sin partir texto (Favorito/A lista/Pantalla/Ecualiz.), animaciones al abrir/cerrar y al cambiar portada. Ideas de JetAudio/Poweramp/Symfonium, diseño y código originales.
+
+## v0.7.0 — video suave y gestión de archivos
+
+- **Gestos en el video** (reproductor grande): deslizar vertical a la izquierda = brillo de la ventana (se restaura al cerrar), a la derecha = volumen multimedia, deslizar horizontal = buscar con vista previa (salta al soltar), doble toque izquierda/derecha = −10 s/+10 s, toque = play/pausa. Indicador grande y suave en pantalla; el gesto no pelea con el desplazamiento de la página.
+- **Pantalla y zoom** (botón ⛶ Pantalla y zoom, también el botón Pantalla en video): pantalla completa, **Ajustar** (se ve todo con franjas), **Llenar/recortar** (sin franjas), **Estirar** (deforma), zoom 1.00x–2.50x por pasos y relación de aspecto original/16:9/4:3/21:9/1:1. Todo guardado en el teléfono.
+- **Pistas del video** (🎧 Audio · 💬 Subtítulos): elige pista de audio o subtítulos incrustados si el archivo los trae (MKV/MP4 con varias pistas), con idioma/códec/canales y opción "Sin subtítulos". Subtítulos externos (.srt sueltos) todavía no.
+- **Borrar / renombrar / mover archivos** (mantén presionada una canción o video): confirmación propia con tamaño y carpeta, y después el **diálogo de permiso de Android** vía MediaStore (`createDeleteRequest`/`createWriteRequest` en Android 11+). Al borrar se quita de listas, favoritos, recientes y conteos; si era lo que sonaba, la reproducción se detiene. Renombrar conserva la extensión; mover ofrece carpetas existentes y comunes (Music/Movies/Download…). Según el teléfono, lo borrado puede ir a la papelera del sistema o borrarse definitivo.
+- **Sin accesibilidad a propósito:** no se agregó permiso de accesibilidad ni "acceso a todos los archivos". La accesibilidad puede leer el contenido de la pantalla y tocar por ti en cualquier app: es un permiso muy amplio y riesgoso (y Play lo restringe) para una app de música. Para leer tu biblioteca basta `READ_MEDIA_AUDIO`/`READ_MEDIA_VIDEO`, y para borrar/renombrar/mover Android ya da su propio diálogo de permiso por archivo vía MediaStore, que es justo el camino seguro. Si un archivo está fuera de MediaStore (carpeta rara no indexada), Android puede bloquear el cambio y la app lo avisa sin inventar.
+- Actualización encima de v0.6.0 con la misma firma consistente; listas, favoritos y ajustes se conservan.

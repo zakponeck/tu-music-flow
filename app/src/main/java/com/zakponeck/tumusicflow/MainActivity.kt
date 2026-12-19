@@ -1,7 +1,11 @@
 package com.zakponeck.tumusicflow
 
 import android.Manifest
+import android.app.RecoverableSecurityException
+import android.content.ContentValues
 import android.content.Context
+import android.media.AudioManager
+import android.provider.MediaStore
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -26,6 +30,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.ScrollView
 import android.widget.Toast
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -33,6 +38,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.zakponeck.tumusicflow.data.ArtworkLoader
 import com.zakponeck.tumusicflow.data.M3uParser
@@ -110,7 +118,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnRepeatGrande: Button
     private lateinit var btnFavoritoGrande: Button
     private lateinit var grandeVideo: PlayerView
+    private lateinit var marcoVideo: View
+    private lateinit var indicadorVideo: TextView
+    private lateinit var filaVideoOpciones: View
     private lateinit var visualizador: VisualizerView
+    // Gestos de video y operaciones de archivo pendientes de permiso del sistema
+    private var gestoX = 0f; private var gestoY = 0f; private var gestoModo = 0
+    private var gestoVolumenInicial = 0; private var gestoBrilloInicial = 0.5f
+    private var gestoPosInicial = 0; private var gestoObjetivo = 0
+    private var ultimoToqueVideo = 0L; private var ultimoToqueX = 0f
+    private var brilloOriginal: Float? = null
+    private var pendienteArchivo: Track? = null
+    private var pendienteAccion: String = ""
+    private var pendienteValor: String = ""
     private var ultimoUriPortada: String? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -160,6 +180,20 @@ class MainActivity : AppCompatActivity() {
         else toast("Esa copia no es válida de Tu Music Flow")
     }
 
+    // Borrar con permiso del sistema (Android 11+): el usuario confirma en el diálogo de Android.
+    private val deleteRequest = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val track = pendienteArchivo; pendienteArchivo = null
+        if (result.resultCode == RESULT_OK && track != null) onArchivoBorrado(track)
+        else if (track != null) toast("No se borró el archivo")
+    }
+    // Renombrar/mover con permiso de escritura del sistema (Android 11+).
+    private val writeRequest = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val track = pendienteArchivo; val accion = pendienteAccion; val valor = pendienteValor
+        pendienteArchivo = null; pendienteAccion = ""; pendienteValor = ""
+        if (result.resultCode == RESULT_OK && track != null) aplicarRenombrarOMover(track, accion, valor)
+        else if (track != null) toast("Android no dio permiso para modificar el archivo")
+    }
+
     override fun attachBaseContext(newBase: Context) {
         val p = newBase.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
         if (p.getBoolean("letra_grande", false)) {
@@ -194,7 +228,10 @@ class MainActivity : AppCompatActivity() {
         grandeSeek = findViewById(R.id.grandeProgreso)
         grandeTiempoActual = findViewById(R.id.grandeTiempoActual); grandeTiempoTotal = findViewById(R.id.grandeTiempoTotal)
         btnPlayGrande = findViewById(R.id.btnPlayGrande); btnShuffleGrande = findViewById(R.id.btnAleatorioGrande)
-        btnRepeatGrande = findViewById(R.id.btnRepetirGrande); btnFavoritoGrande = findViewById(R.id.btnFavoritoGrande); grandeVideo = findViewById(R.id.grandeVideo); visualizador = findViewById(R.id.visualizador)
+        btnRepeatGrande = findViewById(R.id.btnRepetirGrande); btnFavoritoGrande = findViewById(R.id.btnFavoritoGrande); grandeVideo = findViewById(R.id.grandeVideo)
+        marcoVideo = findViewById(R.id.marcoVideo); indicadorVideo = findViewById(R.id.indicadorVideo)
+        filaVideoOpciones = findViewById(R.id.filaVideoOpciones); visualizador = findViewById(R.id.visualizador)
+        setupVideoGestures()
         radio = runCatching { MusicRepository.loadBundledRadio(this) }.getOrDefault(emptyList())
 
         findViewById<Button>(R.id.navInicio).setOnClickListener { go(Tab.INICIO) }
@@ -240,7 +277,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnRadioInicio).setOnClickListener { go(Tab.RADIO) }
         panelReproductor.setOnClickListener { openFullPlayer() }
         findViewById<Button>(R.id.btnCerrarGrande).setOnClickListener { closeFullPlayer() }
-        findViewById<Button>(R.id.btnPantallaCompleta).setOnClickListener { toggleFullscreen() }
+        findViewById<Button>(R.id.btnPantallaCompleta).setOnClickListener {
+            if (PlayerController.current?.isVideo == true) showVideoScreenOptions() else toggleFullscreen()
+        }
+        findViewById<Button>(R.id.btnVideoPantalla).setOnClickListener { showVideoScreenOptions() }
+        findViewById<Button>(R.id.btnVideoPistas).setOnClickListener { showVideoTracksMenu() }
         findViewById<Button>(R.id.btnEcualizadorGrande).setOnClickListener { showEqualizer() }
         findViewById<Button>(R.id.btnDatosGrande).setOnClickListener {
             PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
@@ -378,6 +419,8 @@ class MainActivity : AppCompatActivity() {
     /** Atrás por niveles: reproductor grande → grupo → categorías → lista. */
     private fun closeFullPlayer() {
         if (pantallaCompleta) toggleFullscreen()
+        brilloOriginal?.let { window.attributes = window.attributes.apply { screenBrightness = it } }
+        brilloOriginal = null
         if (::grandeVideo.isInitialized) grandeVideo.player = null
         visualizador.release()
         panelGrande.animate().alpha(0f).translationY(70f).scaleX(0.98f).scaleY(0.98f)
@@ -392,18 +435,246 @@ class MainActivity : AppCompatActivity() {
         if (pantallaCompleta) {
             controller.hide(WindowInsetsCompat.Type.systemBars())
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            grandeVideo.layoutParams = grandeVideo.layoutParams.apply {
+            marcoVideo.layoutParams = marcoVideo.layoutParams.apply {
                 height = (resources.displayMetrics.heightPixels * 0.62f).toInt()
             }
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            grandeVideo.layoutParams = grandeVideo.layoutParams.apply {
-                height = (240 * resources.displayMetrics.density).toInt()
+            marcoVideo.layoutParams = marcoVideo.layoutParams.apply {
+                height = videoHeightForRatio()
             }
         }
-        grandeVideo.requestLayout()
+        marcoVideo.requestLayout(); applyVideoScreenMode()
     }
+
+    // ---------- Video suave: gestos, pantalla/zoom y pistas ----------
+    private fun showVideoIndicator(text: String) {
+        indicadorVideo.text = text
+        indicadorVideo.visibility = View.VISIBLE
+        indicadorVideo.alpha = 1f
+        indicadorVideo.animate().cancel()
+        indicadorVideo.animate().alpha(0f).setStartDelay(650).setDuration(350)
+            .withEndAction { indicadorVideo.visibility = View.GONE; indicadorVideo.alpha = 1f }.start()
+    }
+
+    @Suppress("ClickableViewAccessibility")
+    private fun setupVideoGestures() {
+        val listener = View.OnTouchListener { view, event ->
+            if (PlayerController.current?.isVideo != true) return@OnTouchListener false
+            view.parent?.requestDisallowInterceptTouchEvent(true)
+            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    gestoX = event.x; gestoY = event.y; gestoModo = 0
+                    gestoVolumenInicial = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    if (brilloOriginal == null) brilloOriginal = window.attributes.screenBrightness
+                    gestoBrilloInicial = window.attributes.screenBrightness.takeIf { it >= 0f } ?: 0.5f
+                    gestoPosInicial = PlayerController.positionMs; gestoObjetivo = gestoPosInicial
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - gestoX; val dy = event.y - gestoY
+                    if (gestoModo == 0 && (kotlin.math.abs(dx) > 24 || kotlin.math.abs(dy) > 24)) {
+                        gestoModo = if (kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.4f) 3
+                                    else if (gestoX < view.width / 2f) 1 else 2
+                    }
+                    when (gestoModo) {
+                        1 -> { // izquierda: brillo de esta ventana
+                            val b = (gestoBrilloInicial - dy / view.height.coerceAtLeast(1)).coerceIn(0.01f, 1f)
+                            window.attributes = window.attributes.apply { screenBrightness = b }
+                            showVideoIndicator("☀ ${(b * 100).toInt()}%")
+                        }
+                        2 -> { // derecha: volumen multimedia
+                            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                            val v = (gestoVolumenInicial - dy / view.height.coerceAtLeast(1) * max)
+                                .toInt().coerceIn(0, max)
+                            audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0)
+                            showVideoIndicator("🔊 ${v * 100 / max}%")
+                        }
+                        3 -> { // horizontal: buscar con vista previa, salta al soltar
+                            val dur = PlayerController.durationMs
+                            if (dur > 0) {
+                                val delta = (dx / view.width.coerceAtLeast(1) * dur * 0.5f).toInt()
+                                gestoObjetivo = (gestoPosInicial + delta).coerceIn(0, dur)
+                                showVideoIndicator("${if (delta >= 0) "⏩" else "⏪"} ${formatTime(gestoObjetivo.toLong())} / ${formatTime(dur.toLong())}")
+                            }
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                    when (gestoModo) {
+                        3 -> PlayerController.seekTo(gestoObjetivo)
+                        0 -> {
+                            val now = System.currentTimeMillis()
+                            if (now - ultimoToqueVideo < 320) {
+                                ultimoToqueVideo = 0L
+                                if (event.x < view.width * 0.4f) {
+                                    PlayerController.seekBy(-10_000); showVideoIndicator("⏪ -10 s")
+                                } else if (event.x > view.width * 0.6f) {
+                                    PlayerController.seekBy(10_000); showVideoIndicator("⏩ +10 s")
+                                } else {
+                                    PlayerController.toggle()
+                                    showVideoIndicator(if (PlayerController.isPlaying) "▶" else "⏸")
+                                }
+                            } else {
+                                ultimoToqueVideo = now; ultimoToqueX = event.x
+                                // Toque simple: espera por si viene el segundo; si no, play/pausa.
+                                handler.postDelayed({
+                                    if (ultimoToqueVideo == now && PlayerController.current?.isVideo == true &&
+                                        panelGrande.visibility == View.VISIBLE) {
+                                        PlayerController.toggle()
+                                        showVideoIndicator(if (PlayerController.isPlaying) "▶" else "⏸")
+                                    }
+                                }, 330)
+                            }
+                        }
+                    }
+                    gestoModo = 0
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(false); gestoModo = 0; true
+                }
+                else -> false
+            }
+        }
+        marcoVideo.setOnTouchListener(listener)
+        grandeVideo.setOnTouchListener(listener)
+    }
+
+    private fun videoHeightForRatio(): Int {
+        val width = resources.displayMetrics.widthPixels - dp(36)
+        val track = PlayerController.current
+        val ratio = when (prefs.getString("video_ratio", "ORIGINAL")) {
+            "16:9" -> 16f / 9f
+            "4:3" -> 4f / 3f
+            "21:9" -> 21f / 9f
+            "1:1" -> 1f
+            else -> if (track != null && track.width > 0 && track.height > 0)
+                track.width.toFloat() / track.height else 16f / 9f
+        }
+        return (width / ratio).toInt().coerceIn(dp(180), (resources.displayMetrics.heightPixels * 0.62f).toInt())
+    }
+
+    /** Ajustar / llenar-recortar / estirar + zoom + relación de aspecto guardados. */
+    private fun applyVideoScreenMode() {
+        if (!::grandeVideo.isInitialized) return
+        grandeVideo.resizeMode = when (prefs.getString("video_modo", "AJUSTAR")) {
+            "LLENAR" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            "ESTIRAR" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+        val zoom = prefs.getFloat("video_zoom", 1f).coerceIn(1f, 2.5f)
+        grandeVideo.scaleX = zoom; grandeVideo.scaleY = zoom
+        if (!pantallaCompleta && ::marcoVideo.isInitialized) {
+            marcoVideo.layoutParams = marcoVideo.layoutParams.apply { height = videoHeightForRatio() }
+            marcoVideo.requestLayout()
+        }
+    }
+
+    private fun showVideoScreenOptions() {
+        if (PlayerController.current?.isVideo != true) { toggleFullscreen(); return }
+        val modo = prefs.getString("video_modo", "AJUSTAR")
+        val ratio = prefs.getString("video_ratio", "ORIGINAL")
+        val zoom = prefs.getFloat("video_zoom", 1f)
+        fun mark(on: Boolean) = if (on) "✓ " else ""
+        val options = arrayOf(
+            if (pantallaCompleta) "⛶ Salir de pantalla completa" else "⛶ Pantalla completa",
+            "${mark(modo == "AJUSTAR")}Ajustar (se ve todo, con franjas)",
+            "${mark(modo == "LLENAR")}Llenar / recortar (sin franjas)",
+            "${mark(modo == "ESTIRAR")}Estirar (deforma la imagen)",
+            "🔍 Zoom +  (ahora ${"%.2f".format(zoom)}x)",
+            "🔍 Zoom −",
+            "🔍 Zoom 1.00x (quitar)",
+            "${mark(ratio == "ORIGINAL")}Relación: original del video",
+            "${mark(ratio == "16:9")}Relación: 16:9",
+            "${mark(ratio == "4:3")}Relación: 4:3",
+            "${mark(ratio == "21:9")}Relación: 21:9 cine",
+            "${mark(ratio == "1:1")}Relación: 1:1 cuadrado"
+        )
+        AlertDialog.Builder(this).setTitle("⛶ Pantalla del video").setItems(options) { _, which ->
+            when (which) {
+                0 -> toggleFullscreen()
+                1 -> prefs.edit().putString("video_modo", "AJUSTAR").apply()
+                2 -> prefs.edit().putString("video_modo", "LLENAR").apply()
+                3 -> prefs.edit().putString("video_modo", "ESTIRAR").apply()
+                4 -> prefs.edit().putFloat("video_zoom", (zoom + 0.25f).coerceAtMost(2.5f)).apply()
+                5 -> prefs.edit().putFloat("video_zoom", (zoom - 0.25f).coerceAtLeast(1f)).apply()
+                6 -> prefs.edit().putFloat("video_zoom", 1f).apply()
+                7 -> prefs.edit().putString("video_ratio", "ORIGINAL").apply()
+                8 -> prefs.edit().putString("video_ratio", "16:9").apply()
+                9 -> prefs.edit().putString("video_ratio", "4:3").apply()
+                10 -> prefs.edit().putString("video_ratio", "21:9").apply()
+                11 -> prefs.edit().putString("video_ratio", "1:1").apply()
+            }
+            if (which != 0) {
+                applyVideoScreenMode()
+                toast("Pantalla: ${options[which].removePrefix("✓ ")}")
+            }
+        }.setNegativeButton("Cerrar", null).show()
+    }
+
+    private fun showVideoTracksMenu() {
+        val player = PlayerController.exoPlayer
+        if (player == null || PlayerController.current?.isVideo != true) {
+            toast("Reproduce un video primero 🎬"); return
+        }
+        AlertDialog.Builder(this).setTitle("Pistas del video")
+            .setItems(arrayOf("🎧 Pista de audio…", "💬 Subtítulos…")) { _, which ->
+                showTrackPicker(if (which == 0) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT)
+            }.setNegativeButton("Cerrar", null).show()
+    }
+
+    private fun showTrackPicker(type: Int) {
+        val player = PlayerController.exoPlayer ?: return
+        data class Choice(val label: String, val groupIndex: Int, val trackIndex: Int)
+        val choices = mutableListOf<Choice>()
+        val groups = player.currentTracks.groups
+        for (gi in groups.indices) {
+            val group = groups[gi]
+            if (group.type != type) continue
+            for (ti in 0 until group.length) {
+                val f = group.getTrackFormat(ti)
+                val name = listOf(
+                    f.label.orEmpty(),
+                    f.language?.let { java.util.Locale(it).getDisplayLanguage(java.util.Locale("es")) }.orEmpty(),
+                    f.codecs.orEmpty(),
+                    if (type == C.TRACK_TYPE_AUDIO && f.channelCount > 0) "${f.channelCount} canales" else "",
+                    if (type == C.TRACK_TYPE_AUDIO && f.sampleRate > 0) "${f.sampleRate / 1000} kHz" else ""
+                ).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Pista ${choices.size + 1}" }
+                val selected = group.isTrackSelected(ti)
+                val supported = group.isTrackSupported(ti)
+                choices += Choice((if (selected) "✓ " else "") + name + if (supported) "" else " (no compatible)", gi, ti)
+            }
+        }
+        val title = if (type == C.TRACK_TYPE_AUDIO) "🎧 Pista de audio" else "💬 Subtítulos"
+        if (choices.isEmpty()) {
+            toast(if (type == C.TRACK_TYPE_AUDIO) "Este video no trae pistas de audio elegibles"
+                  else "Este video no trae subtítulos incrustados")
+            return
+        }
+        val labels = (if (type == C.TRACK_TYPE_TEXT) listOf("Sin subtítulos") else emptyList()) +
+            choices.map { it.label }
+        AlertDialog.Builder(this).setTitle(title).setItems(labels.toTypedArray()) { _, which ->
+            val builder = player.trackSelectionParameters.buildUpon()
+            if (type == C.TRACK_TYPE_TEXT && which == 0) {
+                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                toast("Subtítulos apagados")
+            } else {
+                val choice = choices[which - (if (type == C.TRACK_TYPE_TEXT) 1 else 0)]
+                builder.setTrackTypeDisabled(type, false)
+                builder.setOverrideForType(
+                    TrackSelectionOverride(groups[choice.groupIndex].mediaTrackGroup, choice.trackIndex)
+                )
+                toast("Pista elegida: ${choice.label.removePrefix("✓ ")}")
+            }
+            player.trackSelectionParameters = builder.build()
+        }.setNegativeButton("Cerrar", null).show()
+    }
+
     private fun goBack(): Boolean {
         return when {
             pantallaCompleta -> { toggleFullscreen(); true }
@@ -689,15 +960,161 @@ class MainActivity : AppCompatActivity() {
         if (openPlaylist == null && (tab == Tab.LISTAS ||
             (tab == Tab.CATEGORIAS && (category == null || (category?.grouped == true && categoryValue == null))))) return false
         val track = row.track ?: return false
-        val options = arrayOf("⭐ Agregar a Favoritos", "➕ Agregar a una lista…", "ℹ Ver datos de la canción")
+        val options = if (track.isRadio)
+            arrayOf("⭐ Agregar a Favoritos", "➕ Agregar a una lista…", "ℹ Ver datos de la canción")
+        else arrayOf("⭐ Agregar a Favoritos", "➕ Agregar a una lista…", "ℹ Ver datos del archivo",
+            "✏ Renombrar archivo…", "📁 Mover a carpeta…", "🗑 Borrar archivo…")
         AlertDialog.Builder(this).setTitle(track.title).setItems(options) { _, which ->
             when (which) {
                 0 -> toast(if (store.addFavorite(track)) getString(R.string.agregada_favoritos) else "Ya estaba en Favoritos ⭐")
                 1 -> askAddToPlaylist(track)
                 2 -> showTrackData(track)
+                3 -> askRenameFile(track)
+                4 -> askMoveFile(track)
+                5 -> askDeleteFile(track)
             }
         }.show()
         return true
+    }
+
+
+    // ---------- Archivos: borrar / renombrar / mover con MediaStore ----------
+    // Sin accesibilidad ni "acceso a todos los archivos": Android muestra su propio
+    // diálogo de permiso para borrar o modificar archivos que la app no creó.
+    private fun askDeleteFile(track: Track) {
+        val sizeMb = track.sizeBytes / 1048576.0
+        AlertDialog.Builder(this).setTitle("🗑 Borrar archivo")
+            .setMessage("¿Borrar “${track.title}” de tu teléfono?\n\n" +
+                "📁 ${track.folder.ifBlank { "Sin carpeta" }} · ${"%.1f".format(sizeMb)} MB · ${track.formatLabel}\n\n" +
+                "Se quitará también de listas, favoritos y recientes de Tu Music Flow. " +
+                "Android te pedirá confirmarlo en su propio diálogo; según tu teléfono puede ir a la papelera del sistema o borrarse definitivo.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Borrar") { _, _ -> deleteFile(track) }
+            .show()
+    }
+
+    private fun deleteFile(track: Track) {
+        val uri = Uri.parse(track.uri)
+        if (Build.VERSION.SDK_INT >= 30) {
+            pendienteArchivo = track
+            runCatching {
+                val sender = MediaStore.createDeleteRequest(contentResolver, listOf(uri)).intentSender
+                deleteRequest.launch(IntentSenderRequest.Builder(sender).build())
+            }.onFailure { pendienteArchivo = null; toast("Android no permitió pedir el borrado") }
+            return
+        }
+        // Android 10 y anteriores: borrado directo o permiso recuperable del sistema.
+        runCatching { contentResolver.delete(uri, null, null) }
+            .onSuccess { if (it > 0) onArchivoBorrado(track) else toast("No se encontró el archivo") }
+            .onFailure { e ->
+                if (Build.VERSION.SDK_INT >= 29 && e is RecoverableSecurityException) {
+                    pendienteArchivo = track
+                    runCatching {
+                        deleteRequest.launch(IntentSenderRequest.Builder(e.userAction.actionIntent.intentSender).build())
+                    }.onFailure { pendienteArchivo = null; toast("Android no permitió pedir el borrado") }
+                } else toast("No se pudo borrar: Android lo bloqueó")
+            }
+    }
+
+    private fun onArchivoBorrado(track: Track) {
+        store.removeTrack(track.uri)
+        library = library.filter { it.uri != track.uri }
+        videos = videos.filter { it.uri != track.uri }
+        visible = visible.filter { it.uri != track.uri }
+        if (PlayerController.current?.uri == track.uri) {
+            PlayerController.stopAndClear()
+            if (panelGrande.visibility == View.VISIBLE) closeFullPlayer()
+        }
+        toast("Archivo borrado 🗑")
+        loadLibrary(); refresh(); updatePlayerUi()
+    }
+
+    private fun extensionOf(track: Track): String {
+        val fromMime = when (track.mimeType.lowercase()) {
+            "audio/mpeg" -> "mp3"; "audio/flac", "audio/x-flac" -> "flac"; "audio/mp4" -> "m4a"
+            "audio/ogg" -> "ogg"; "audio/wav", "audio/x-wav" -> "wav"; "audio/opus" -> "opus"
+            "video/mp4" -> "mp4"; "video/x-matroska" -> "mkv"; "video/webm" -> "webm"
+            "video/quicktime" -> "mov"; "video/3gpp" -> "3gp"; else -> ""
+        }
+        return fromMime
+    }
+
+    private fun askRenameFile(track: Track) {
+        val ext = extensionOf(track)
+        val input = EditText(this).apply {
+            setText(track.title); setSelection(text.length); hint = "Nuevo nombre"
+        }
+        AlertDialog.Builder(this).setTitle("✏ Renombrar archivo").setView(input)
+            .setMessage(if (ext.isNotBlank()) "La extensión .$ext se conserva sola." else null)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Renombrar") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isBlank()) toast("Escribe un nombre primero")
+                else requestWrite(track, "renombrar", name)
+            }.show()
+    }
+
+    private fun askMoveFile(track: Track) {
+        val base = if (track.isVideo) listOf("Movies", "Movies/TuMusicFlow", "DCIM", "Download")
+                   else listOf("Music", "Music/TuMusicFlow", "Download", "Podcasts", "Audiobooks")
+        val existing = (library + videos).map { it.folder }.filter { it.isNotBlank() }.distinct().sorted()
+        val folders = (base + existing).distinct().filter { it != track.folder }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("📁 Mover “${track.title}” a…")
+            .setItems(folders) { _, i -> requestWrite(track, "mover", folders[i]) }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun requestWrite(track: Track, accion: String, valor: String) {
+        val uri = Uri.parse(track.uri)
+        if (Build.VERSION.SDK_INT >= 30) {
+            pendienteArchivo = track; pendienteAccion = accion; pendienteValor = valor
+            runCatching {
+                val sender = MediaStore.createWriteRequest(contentResolver, listOf(uri)).intentSender
+                writeRequest.launch(IntentSenderRequest.Builder(sender).build())
+            }.onFailure {
+                pendienteArchivo = null; pendienteAccion = ""; pendienteValor = ""
+                toast("Android no permitió pedir permiso de escritura")
+            }
+            return
+        }
+        aplicarRenombrarOMover(track, accion, valor)
+    }
+
+    private fun aplicarRenombrarOMover(track: Track, accion: String, valor: String) {
+        val uri = Uri.parse(track.uri)
+        val values = ContentValues()
+        var updated = track
+        when (accion) {
+            "renombrar" -> {
+                val ext = extensionOf(track)
+                val display = if (ext.isNotBlank() && !valor.lowercase().endsWith(".$ext")) "$valor.$ext" else valor
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, display)
+                values.put(MediaStore.MediaColumns.TITLE, valor.removeSuffix(".$ext"))
+                updated = track.copy(title = valor.removeSuffix(".$ext"))
+            }
+            "mover" -> {
+                if (Build.VERSION.SDK_INT < 29) { toast("Mover carpetas necesita Android 10 o más nuevo"); return }
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, valor.trim('/') + "/")
+                updated = track.copy(folder = valor.trim('/'))
+            }
+            else -> return
+        }
+        runCatching { contentResolver.update(uri, values, null, null) }
+            .onSuccess { rows ->
+                if (rows > 0) {
+                    store.updateTrack(updated); PlayerController.replaceTrack(updated)
+                    toast(if (accion == "renombrar") "Archivo renombrado ✏" else "Archivo movido a ${updated.folder} 📁")
+                    loadLibrary(); refresh(); updatePlayerUi()
+                } else toast("Android no aplicó el cambio")
+            }
+            .onFailure { e ->
+                if (Build.VERSION.SDK_INT >= 29 && Build.VERSION.SDK_INT < 30 && e is RecoverableSecurityException) {
+                    pendienteArchivo = track; pendienteAccion = accion; pendienteValor = valor
+                    runCatching {
+                        writeRequest.launch(IntentSenderRequest.Builder(e.userAction.actionIntent.intentSender).build())
+                    }.onFailure { pendienteArchivo = null; toast("Android no permitió pedir permiso de escritura") }
+                } else toast("No se pudo modificar: Android lo bloqueó")
+            }
     }
 
     private fun askAddToPlaylist(track: Track) {
@@ -1264,8 +1681,8 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cerrar", null).show()
     }
     private fun showAbout() {
-        AlertDialog.Builder(this).setTitle("Tu Music Flow v0.5.2")
-            .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow")
+        AlertDialog.Builder(this).setTitle("Tu Music Flow v0.7.0")
+            .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
 
@@ -1337,10 +1754,12 @@ class MainActivity : AppCompatActivity() {
                     .filter { s -> s.isNotBlank() }.joinToString(" · ")
             }.orEmpty()
             val esVideo = track?.isVideo == true
-            grandeVideo.visibility = if (esVideo) View.VISIBLE else View.GONE
+            marcoVideo.visibility = if (esVideo) View.VISIBLE else View.GONE
+            filaVideoOpciones.visibility = if (esVideo) View.VISIBLE else View.GONE
             grandePortada.visibility = if (esVideo) View.GONE else View.VISIBLE
             if (esVideo) {
                 if (grandeVideo.player !== PlayerController.exoPlayer) grandeVideo.player = PlayerController.exoPlayer
+                applyVideoScreenMode()
             } else if (grandeVideo.player != null) grandeVideo.player = null
             ArtworkLoader.load(this, track, grandePortada, 720)
             btnPlayGrande.text = btnPlay.text

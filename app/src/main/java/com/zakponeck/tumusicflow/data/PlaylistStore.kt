@@ -102,6 +102,43 @@ class PlaylistStore(context: Context) {
 
     fun addFavorite(track: Track): Boolean = add(FAVORITES, track)
 
+    /** Quita un archivo borrado de todas las listas, favoritos y recientes. */
+    fun removeTrack(uri: String) {
+        val map = loadAll()
+        var changed = false
+        for ((_, list) in map) if (list.removeAll { it.uri == uri }) changed = true
+        if (changed) saveAll(map)
+        val rec = recents().filter { it.uri != uri }
+        if (rec.size != recents().size) {
+            val arr = JSONArray()
+            rec.forEach { t ->
+                arr.put(JSONObject().put("id", t.id).put("title", t.title).put("artist", t.artist)
+                    .put("album", t.album).put("durationMs", t.durationMs).put("uri", t.uri)
+                    .put("isRadio", t.isRadio).put("albumId", t.albumId).put("mimeType", t.mimeType)
+                    .put("sizeBytes", t.sizeBytes).put("year", t.year).put("trackNumber", t.trackNumber)
+                    .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder)
+                    .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height).put("composer", t.composer))
+            }
+            prefs.edit().putString(RECENTS_KEY, arr.toString()).apply()
+        }
+        val counts = playCounts().toMutableMap()
+        if (counts.remove(uri) != null) {
+            val obj = JSONObject(); counts.forEach { (k, v) -> obj.put(k, v) }
+            prefs.edit().putString(COUNTS_KEY, obj.toString()).apply()
+        }
+    }
+
+    /** Refresca título/carpeta guardados tras renombrar o mover el archivo. */
+    fun updateTrack(track: Track) {
+        val map = loadAll(); var changed = false
+        for ((name, list) in map) {
+            for (i in list.indices) if (list[i].uri == track.uri) { list[i] = track; changed = true }
+            map[name] = list
+        }
+        if (changed) saveAll(map)
+        if (recents().any { it.uri == track.uri }) addRecent(track)
+    }
+
     // Recientes para la pantalla de inicio (máx. 12, sin duplicar).
 fun addRecent(track: Track) {
     val list = recents().toMutableList()

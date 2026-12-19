@@ -122,9 +122,25 @@
                 <Button android:id="@+id/btnDatosGrande" style="?android:attr/buttonStyleSmall"
                     android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ℹ Datos"/>
             </LinearLayout>
-            <androidx.media3.ui.PlayerView android:id="@+id/grandeVideo" android:layout_width="match_parent" android:layout_height="240dp"
-                android:layout_marginTop="14dp" android:visibility="gone" app:use_controller="false"
-                xmlns:app="http://schemas.android.com/apk/res-auto"/>
+            <FrameLayout android:id="@+id/marcoVideo" android:layout_width="match_parent" android:layout_height="240dp"
+                android:layout_marginTop="14dp" android:background="#000000" android:visibility="gone">
+                <androidx.media3.ui.PlayerView android:id="@+id/grandeVideo" android:layout_width="match_parent" android:layout_height="match_parent"
+                    app:use_controller="false" app:resize_mode="fit"
+                    xmlns:app="http://schemas.android.com/apk/res-auto"/>
+                <TextView android:id="@+id/indicadorVideo" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_gravity="center" android:background="@drawable/bg_panel" android:paddingStart="18dp" android:paddingEnd="18dp"
+                    android:paddingTop="10dp" android:paddingBottom="10dp" android:textColor="#FFFFFF" android:textSize="20sp"
+                    android:textStyle="bold" android:visibility="gone"/>
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginBottom="8dp" android:background="@drawable/bg_panel" android:paddingStart="10dp" android:paddingEnd="10dp"
+                    android:paddingTop="4dp" android:paddingBottom="4dp" android:text="☀ izquierda · 🔊 derecha · doble toque ±10 s · desliza para buscar"
+                    android:textColor="#E8ECF8" android:textSize="11sp"/>
+            </FrameLayout>
+            <LinearLayout android:id="@+id/filaVideoOpciones" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:orientation="horizontal" android:visibility="gone">
+                <Button android:id="@+id/btnVideoPantalla" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⛶ Pantalla y zoom" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="48dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
+                <Button android:id="@+id/btnVideoPistas" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎧 Audio · 💬 Subtítulos" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="48dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
+            </LinearLayout>
             <ImageView android:id="@+id/grandePortada" android:layout_width="320dp" android:layout_height="320dp"
                 android:layout_marginTop="14dp" android:contentDescription="Portada grande de la canción"
                 android:scaleType="centerCrop" android:src="@drawable/ic_portada"/>

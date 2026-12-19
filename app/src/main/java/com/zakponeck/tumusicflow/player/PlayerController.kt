@@ -343,6 +343,28 @@ object PlayerController {
         crossfadeForIndex = -1
         player?.seekTo(ms.toLong())
     }
+    /** Salto relativo para doble toque en video (-10 s / +10 s). */
+    fun seekBy(deltaMs: Int) {
+        if (current?.isRadio == true) return
+        val dur = durationMs
+        val target = (positionMs + deltaMs).coerceAtLeast(0)
+        seekTo(if (dur > 0) target.coerceAtMost(dur) else target)
+    }
+
+    /** Detiene y vacía la cola (p. ej. al borrar el archivo que sonaba). */
+    fun stopAndClear() {
+        cancelCrossfade(restoreVolume = true)
+        runCatching { player?.stop(); player?.clearMediaItems() }
+        queue = emptyList(); index = -1
+        onChanged?.invoke()
+    }
+
+    /** Refresca datos de una pista de la cola tras renombrar/mover. */
+    fun replaceTrack(track: Track) {
+        queue = queue.map { if (it.uri == track.uri) track else it }
+        onChanged?.invoke()
+    }
+
     fun cycleRepeat(): Repeat {
         repeat = when (repeat) { Repeat.OFF -> Repeat.ALL; Repeat.ALL -> Repeat.ONE; Repeat.ONE -> Repeat.OFF }
         return repeat
