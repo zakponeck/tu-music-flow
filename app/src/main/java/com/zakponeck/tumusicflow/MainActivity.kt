@@ -2419,6 +2419,12 @@ class MainActivity : AppCompatActivity() {
     }
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
+    private class Holder(view: View) {
+        val titulo: TextView = view.findViewById(R.id.itemTitulo)
+        val subtitulo: TextView = view.findViewById(R.id.itemSubtitulo)
+        val dato: TextView = view.findViewById(R.id.itemDato)
+        val portada: ImageView = view.findViewById(R.id.itemPortada)
+    }
     private inner class RowAdapter(
         initialRows: List<Row>,
         initialState: RowState
@@ -2436,13 +2442,6 @@ class MainActivity : AppCompatActivity() {
         override fun getCount() = items.size
         override fun getItem(position: Int) = items[position]
         override fun getItemId(position: Int) = position.toLong()
-
-        private class Holder(view: View) {
-            val titulo: TextView = view.findViewById(R.id.itemTitulo)
-            val subtitulo: TextView = view.findViewById(R.id.itemSubtitulo)
-            val dato: TextView = view.findViewById(R.id.itemDato)
-            val portada: ImageView = view.findViewById(R.id.itemPortada)
-        }
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val view = convertView ?: LayoutInflater.from(this@MainActivity)
