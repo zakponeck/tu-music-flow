@@ -175,8 +175,14 @@ class PlaybackService : Service() {
             .setStyle(
                 androidx.media.app.NotificationCompat.MediaStyle()
                     .setShowActionsInCompactView(0, 1, 2)
-                    .apply { mediaSession?.sessionToken?.let { setMediaSession(it) } }
             )
+        // Token de la MediaSession en extras (lo que hace MediaStyle por dentro):
+        // así SystemUI muestra controles de medios con progreso y portada.
+        mediaSession?.sessionToken?.token?.let { token ->
+            builder.addExtras(android.os.Bundle().apply {
+                putParcelable("android.mediaSession", token)
+            })
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         }
