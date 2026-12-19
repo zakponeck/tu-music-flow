@@ -19,6 +19,8 @@ class Eq10View(context: Context, private var cAccent: Int, private var cText: In
     var onChange: ((FloatArray) -> Unit)? = null
     private var anim: ValueAnimator? = null
     private var dragging = -1
+    private val pathReuse = Path()
+    private val areaReuse = Path()
     private val d = resources.displayMetrics.density
 
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = d; color = (cSoft and 0x00FFFFFF) or 0x40000000 }
@@ -78,7 +80,7 @@ class Eq10View(context: Context, private var cAccent: Int, private var cText: In
             c.drawLine(left, y, right, y, grid)
         }
         // curva: respuesta real a 120 puntos logarítmicos
-        val path = Path(); val area = Path()
+        val path = pathReuse.apply { reset() }; val area = areaReuse.apply { reset() }
         val n = 120
         for (k in 0..n) {
             val x = left + (right - left) * k / n
@@ -117,10 +119,14 @@ class Eq10View(context: Context, private var cAccent: Int, private var cText: In
             MotionEvent.ACTION_MOVE -> move(e.y)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 dragging = -1; invalidate(); parent?.requestDisallowInterceptTouchEvent(false)
+                if (e.actionMasked == MotionEvent.ACTION_UP) performClick()
             }
         }
         return true
     }
+
+    override fun performClick(): Boolean { super.performClick(); return true }
+    override fun onDetachedFromWindow() { anim?.cancel(); anim = null; super.onDetachedFromWindow() }
 
     private fun move(y: Float) {
         if (dragging < 0) return

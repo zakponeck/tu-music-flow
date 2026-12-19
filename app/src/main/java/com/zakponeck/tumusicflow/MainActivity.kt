@@ -590,14 +590,17 @@ class MainActivity : AppCompatActivity() {
             fitFullPlayer(); applyImmersive()
         }
     }
-    /** Portada adaptable para que el reproductor grande quepa en una pantalla. */
+    /** Portada adaptable: aprovecha el alto libre para que no quede hueco abajo. */
     private fun fitFullPlayer() {
         if (!::grandePortada.isInitialized) return
         val metrics = resources.displayMetrics
         val landscape = metrics.widthPixels > metrics.heightPixels
+        val panelH = if (::panelGrande.isInitialized && panelGrande.height > 0) panelGrande.height else metrics.heightPixels
         val byWidth = metrics.widthPixels - dp(28)
-        val byHeight = (metrics.heightPixels * if (landscape) 0.30f else 0.34f).toInt()
-        val size = minOf(byWidth, byHeight).coerceIn(dp(150), dp(300))
+        // Alto fijo aprox: cabecera, visualizador, títulos, progreso, controles y acciones.
+        val fixed = dp(if (landscape) 300 else 338)
+        val byHeight = panelH - fixed
+        val size = minOf(byWidth, byHeight).coerceIn(dp(170), byWidth.coerceAtLeast(dp(170)))
         if (grandePortada.layoutParams.width != size) {
             grandePortada.layoutParams = grandePortada.layoutParams.apply {
                 width = size; height = size
@@ -1526,14 +1529,24 @@ class MainActivity : AppCompatActivity() {
     private fun eq10Gains(): FloatArray {
         val g = FloatArray(10)
         prefs.getString("eq10_gains", null)?.split(",")?.forEachIndexed { i, v ->
-            if (i < 10) g[i] = v.toFloatOrNull() ?: 0f
+            if (i < 10) { val f = v.toFloatOrNull() ?: 0f; g[i] = if (f.isFinite()) f.coerceIn(-12f, 12f) else 0f }
         }
         return g
     }
 
     private fun loadEq10() {
-        Eq10.protect = prefs.getBoolean("eq10_protect", true)
+        Eq10.setProtect(prefs.getBoolean("eq10_protect", true))
         Eq10.set(prefs.getBoolean("eq10_on", false), prefs.getFloat("eq10_pre", 0f), eq10Gains())
+    }
+    // Throttle: arrastrar/animar llama decenas de veces por segundo; se aplica y
+    // guarda como máximo cada 90 ms, siempre con el último valor.
+    private val eq10Handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var eq10Pending: Runnable? = null
+    private fun saveEq10Throttled(on: Boolean, pre: Float, g: FloatArray, preset: String?) {
+        eq10Pending?.let { eq10Handler.removeCallbacks(it) }
+        val r = Runnable { saveEq10(on, pre, g, preset) }
+        eq10Pending = r
+        eq10Handler.postDelayed(r, 90)
     }
 
     private fun saveEq10(on: Boolean, pre: Float, g: FloatArray, preset: String?) {
@@ -1584,7 +1597,7 @@ class MainActivity : AppCompatActivity() {
             val copia = g.copyOf()
             val manual = vista.isDragging()
             if (manual && preset != null) { preset = null; paintChips() }
-            saveEq10(on, pre, copia, preset)
+            saveEq10Throttled(on, pre, copia, preset)
         }
         btn.setOnClickListener {
             on = !on; paintBtn(); saveEq10(on, pre, vista.gains.copyOf(), preset)
@@ -1617,7 +1630,7 @@ class MainActivity : AppCompatActivity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
                     if (!fromUser) return
-                    pre = v / 10f - 12f; paintPre(); saveEq10(on, pre, vista.gains.copyOf(), preset)
+                    pre = v / 10f - 12f; paintPre(); saveEq10Throttled(on, pre, vista.gains.copyOf(), preset)
                 }
                 override fun onStartTrackingTouch(s: SeekBar?) {}
                 override fun onStopTrackingTouch(s: SeekBar?) {}
@@ -1631,8 +1644,8 @@ class MainActivity : AppCompatActivity() {
             t()
             setPadding(0, dp(6), 0, dp(6))
             setOnClickListener {
-                Eq10.protect = !Eq10.protect; prefs.edit().putBoolean("eq10_protect", Eq10.protect).apply()
-                Eq10.version++; t()
+                Eq10.setProtect(!Eq10.protect); prefs.edit().putBoolean("eq10_protect", Eq10.protect).apply()
+                t()
             }
         }
         box.addView(prot)

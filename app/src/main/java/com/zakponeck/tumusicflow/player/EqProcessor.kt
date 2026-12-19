@@ -8,37 +8,57 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.tanh
 
-/** Ajustes compartidos del ecualizador de 10 bandas (los leen todos los procesadores). */
+/** Ajustes compartidos del ecualizador de 10 bandas. Publicación atómica: el hilo de audio
+ * siempre lee una foto completa e inmutable, nunca ganancias a medio escribir. */
 object Eq10 {
     val FREQS = floatArrayOf(31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f)
     const val RANGE_DB = 12f
     const val Q = 1.41
 
-    @Volatile var enabled = false
-    @Volatile var preampDb = 0f
-    @Volatile var protect = true
-    val gains = FloatArray(10)
-    @Volatile var version = 0
-
-    fun set(on: Boolean, pre: Float, g: FloatArray) {
-        enabled = on; preampDb = pre
-        for (i in 0 until 10) gains[i] = g.getOrElse(i) { 0f }.coerceIn(-RANGE_DB, RANGE_DB)
-        version++
+    class Snapshot(val enabled: Boolean, val preampDb: Float, val protect: Boolean,
+                   gainsIn: FloatArray, val version: Long) {
+        val gains: FloatArray = FloatArray(10) { i ->
+            val v = gainsIn.getOrElse(i) { 0f }
+            if (v.isFinite()) v.coerceIn(-RANGE_DB, RANGE_DB) else 0f
+        }
+        /** Mayor respuesta real de la cadena (las bandas se solapan: no basta la banda mayor). */
+        val maxResponseDb: Float by lazy {
+            var m = 0.0
+            for (k in 0..240) {
+                val hz = 20.0 * (1000.0).pow(k / 240.0) // 20 Hz .. 20 kHz logarítmico
+                val r = responseDb(hz, gains)
+                if (r > m) m = r
+            }
+            m.toFloat()
+        }
+        /** Con protección se resta la respuesta máxima completa: el neto nunca pasa del preamp. */
+        fun effectivePreDb(): Float = preampDb - if (protect) maxResponseDb else 0f
     }
 
-    /** Preamp efectivo: con protección baja el nivel según el mayor realce, para evitar saturación. */
-    fun effectivePreDb(): Float {
-        val maxBoost = gains.maxOrNull()?.coerceAtLeast(0f) ?: 0f
-        return preampDb - if (protect) maxBoost * 0.5f else 0f
+    private val ref = AtomicReference(Snapshot(false, 0f, true, FloatArray(10), 0L))
+    val snapshot: Snapshot get() = ref.get()
+    val enabled: Boolean get() = snapshot.enabled
+    val protect: Boolean get() = snapshot.protect
+
+    @Synchronized fun set(on: Boolean, pre: Float, g: FloatArray) {
+        val cur = ref.get()
+        val cleanPre = if (pre.isFinite()) pre.coerceIn(-24f, 24f) else 0f
+        ref.set(Snapshot(on, cleanPre, cur.protect, g, cur.version + 1))
+    }
+    @Synchronized fun setProtect(on: Boolean) {
+        val cur = ref.get()
+        ref.set(Snapshot(cur.enabled, cur.preampDb, on, cur.gains, cur.version + 1))
     }
 
-    /** Respuesta en dB de la cadena completa a [hz] (para dibujar la curva real). */
-    fun responseDb(hz: Double, g: FloatArray = gains): Double {
+    fun responseDb(hz: Double, g: FloatArray): Double {
         var total = 0.0
         val fs = 48000.0
         for (i in 0 until 10) {
@@ -52,58 +72,101 @@ object Eq10 {
             val c1 = cos(w); val s1 = sin(w); val c2 = cos(2 * w); val s2 = sin(2 * w)
             val nr = b0 + b1 * c1 + b2 * c2; val ni = -(b1 * s1 + b2 * s2)
             val dr = a0 + a1 * c1 + a2 * c2; val di = -(a1 * s1 + a2 * s2)
-            total += 10 * kotlin.math.log10((nr * nr + ni * ni) / (dr * dr + di * di))
+            total += 10 * log10((nr * nr + ni * ni) / (dr * dr + di * di))
         }
         return total
     }
 }
 
-/** Procesador de audio propio: 10 filtros "peaking" (biquad) + preamp, en PCM 16 bits o float. */
+/** Procesador propio: 10 peaking biquad + preamp + limitador suave.
+ * Soporta PCM 16/24/32 bits y float (FLAC hi-res incluido). */
 class EqProcessor : BaseAudioProcessor() {
     private var channels = 2
-    private var float = false
-    private var seenVersion = -1
+    private var encoding = C.ENCODING_PCM_16BIT
+    private var bytesPerSample = 2
+    private var seenVersion = -1L
+    private var wasEnabled = false
     private var preGain = 1.0
-    // coef[banda] = b0,b1,b2,a1,a2 normalizados; estado z1,z2 por canal y banda
-    private val coef = Array(10) { DoubleArray(5) }
+    private var targetPreGain = 1.0
+    private var protect = true
+    private val coef = Array(10) { DoubleArray(5) }        // coeficientes en uso (con rampa)
+    private val targetCoef = Array(10) { DoubleArray(5) }  // destino
     private var active = BooleanArray(10)
+    private var targetActive = BooleanArray(10)
+    private var ramping = false
     private var z1 = Array(8) { DoubleArray(10) }
     private var z2 = Array(8) { DoubleArray(10) }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT)
+        bytesPerSample = when (inputAudioFormat.encoding) {
+            C.ENCODING_PCM_16BIT -> 2
+            C.ENCODING_PCM_24BIT -> 3
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 4
+            else -> return AudioFormat.NOT_SET
+        }
+        if (inputAudioFormat.channelCount !in 1..8 || inputAudioFormat.sampleRate <= 0)
             return AudioFormat.NOT_SET
-        if (inputAudioFormat.channelCount > 8) return AudioFormat.NOT_SET
-        float = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+        encoding = inputAudioFormat.encoding
         channels = inputAudioFormat.channelCount
-        seenVersion = -1
+        seenVersion = -1L; wasEnabled = false; clearState()
         return inputAudioFormat
     }
 
-    override fun onFlush() {
-        for (c in z1.indices) { z1[c].fill(0.0); z2[c].fill(0.0) }
-        seenVersion = -1
-    }
+    override fun onFlush() { clearState(); seenVersion = -1L; wasEnabled = false }
+    private fun clearState() { for (c in z1.indices) { z1[c].fill(0.0); z2[c].fill(0.0) } }
 
-    private fun rebuild() {
+    private fun rebuild(snap: Eq10.Snapshot, snapToTarget: Boolean) {
         val fs = inputAudioFormat.sampleRate.toDouble()
         for (i in 0 until 10) {
-            val g = Eq10.gains[i]
-            active[i] = g != 0f && Eq10.FREQS[i] < fs / 2.2
-            if (!active[i]) continue
-            val a = 10.0.pow(g / 40.0)
-            val w0 = 2 * PI * Eq10.FREQS[i] / fs
-            val alpha = sin(w0) / (2 * Eq10.Q)
-            val a0 = 1 + alpha / a
-            coef[i][0] = (1 + alpha * a) / a0
-            coef[i][1] = (-2 * cos(w0)) / a0
-            coef[i][2] = (1 - alpha * a) / a0
-            coef[i][3] = (-2 * cos(w0)) / a0
-            coef[i][4] = (1 - alpha / a) / a0
+            val g = snap.gains[i]
+            targetActive[i] = g != 0f && Eq10.FREQS[i] < fs / 2.2
+            if (targetActive[i]) {
+                val a = 10.0.pow(g / 40.0)
+                val w0 = 2 * PI * Eq10.FREQS[i] / fs
+                val alpha = sin(w0) / (2 * Eq10.Q)
+                val a0 = 1 + alpha / a
+                targetCoef[i][0] = (1 + alpha * a) / a0
+                targetCoef[i][1] = (-2 * cos(w0)) / a0
+                targetCoef[i][2] = (1 - alpha * a) / a0
+                targetCoef[i][3] = (-2 * cos(w0)) / a0
+                targetCoef[i][4] = (1 - alpha / a) / a0
+            } else {
+                // Identidad: permite rampa suave al apagar una banda sin click.
+                targetCoef[i][0] = 1.0; targetCoef[i][1] = 0.0; targetCoef[i][2] = 0.0
+                targetCoef[i][3] = 0.0; targetCoef[i][4] = 0.0
+            }
         }
-        preGain = 10.0.pow(Eq10.effectivePreDb() / 20.0)
-        seenVersion = Eq10.version
+        targetPreGain = 10.0.pow(snap.effectivePreDb() / 20.0)
+        protect = snap.protect
+        if (snapToTarget) {
+            for (i in 0 until 10) { targetCoef[i].copyInto(coef[i]); active[i] = targetActive[i] }
+            preGain = targetPreGain; ramping = false
+        } else {
+            for (i in 0 until 10) if (targetActive[i]) active[i] = true
+            ramping = true
+        }
+        seenVersion = snap.version
     }
+
+    /** Un paso de rampa por frame (~5 ms): coeficientes y preamp sin saltos audibles. */
+    private fun rampStep() {
+        if (!ramping) return
+        val k = 0.004
+        var done = true
+        for (i in 0 until 10) for (j in 0 until 5) {
+            val d = targetCoef[i][j] - coef[i][j]
+            if (kotlin.math.abs(d) > 1e-9) { coef[i][j] += d * k; done = false }
+            else coef[i][j] = targetCoef[i][j]
+        }
+        val dp = targetPreGain - preGain
+        if (kotlin.math.abs(dp) > 1e-9) { preGain += dp * k; done = false } else preGain = targetPreGain
+        if (done) {
+            ramping = false
+            for (i in 0 until 10) active[i] = targetActive[i]
+            clearStateIfIdle()
+        }
+    }
+    private fun clearStateIfIdle() { if (active.none { it }) clearState() }
 
     private fun filter(x: Double, ch: Int): Double {
         var v = x * preGain
@@ -115,34 +178,70 @@ class EqProcessor : BaseAudioProcessor() {
             z2[ch][i] = c[2] * v - c[4] * y
             v = y
         }
-        return v
+        return softLimit(v)
+    }
+
+    /** Limitador suave: por encima de -1 dBFS comprime con tanh, nunca recorta duro. */
+    private fun softLimit(v: Double): Double {
+        if (!v.isFinite()) return 0.0
+        if (!protect) return v.coerceIn(-1.0, 1.0)
+        val t = 0.89
+        val a = kotlin.math.abs(v)
+        if (a <= t) return v
+        val over = (a - t) / (1.0 - t)
+        val limited = t + (1.0 - t) * tanh(over)
+        return if (v < 0) -limited else limited
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val size = inputBuffer.remaining()
         if (size == 0) return
         val out = replaceOutputBuffer(size).order(ByteOrder.nativeOrder())
-        if (!Eq10.enabled) {
+        val snap = Eq10.snapshot
+        if (!snap.enabled) {
+            if (wasEnabled) { clearState(); wasEnabled = false; seenVersion = -1L }
             out.put(inputBuffer); out.flip(); return
         }
-        if (seenVersion != Eq10.version) rebuild()
+        if (!wasEnabled) { // reactivación limpia: sin estado de pista/momento anterior
+            clearState(); rebuild(snap, snapToTarget = true); wasEnabled = true
+        } else if (seenVersion != snap.version) rebuild(snap, snapToTarget = false)
+
         val src = inputBuffer.order(ByteOrder.nativeOrder())
+        val frameBytes = bytesPerSample * channels
+        val frames = size / frameBytes
         var pos = src.position()
-        val end = src.limit()
-        var ch = 0
-        if (float) {
-            while (pos + 4 <= end) {
-                out.putFloat(filter(src.getFloat(pos).toDouble(), ch).toFloat())
-                pos += 4; ch = (ch + 1) % channels
-            }
-        } else {
-            while (pos + 2 <= end) {
-                val y = filter(src.getShort(pos).toDouble(), ch)
-                out.putShort(y.coerceIn(-32768.0, 32767.0).toInt().toShort())
-                pos += 2; ch = (ch + 1) % channels
+        val start = pos
+        for (f in 0 until frames) {
+            rampStep()
+            for (ch in 0 until channels) {
+                val x = when (encoding) {
+                    C.ENCODING_PCM_FLOAT -> src.getFloat(pos).toDouble()
+                    C.ENCODING_PCM_16BIT -> src.getShort(pos) / 32768.0
+                    C.ENCODING_PCM_24BIT -> {
+                        var v = (src.get(pos).toInt() and 0xFF) or
+                            ((src.get(pos + 1).toInt() and 0xFF) shl 8) or
+                            (src.get(pos + 2).toInt() shl 16)
+                        v / 8388608.0
+                    }
+                    else -> src.getInt(pos) / 2147483648.0 // PCM 32
+                }
+                val y = filter(x, ch)
+                when (encoding) {
+                    C.ENCODING_PCM_FLOAT -> out.putFloat(y.toFloat())
+                    C.ENCODING_PCM_16BIT -> out.putShort((y * 32767.0).toInt().coerceIn(-32768, 32767).toShort())
+                    C.ENCODING_PCM_24BIT -> {
+                        val v = (y * 8388607.0).toInt().coerceIn(-8388608, 8388607)
+                        out.put((v and 0xFF).toByte()); out.put(((v shr 8) and 0xFF).toByte()); out.put(((v shr 16) and 0xFF).toByte())
+                    }
+                    else -> out.putInt((y * 2147483647.0).toLong().coerceIn(-2147483648L, 2147483647L).toInt())
+                }
+                pos += bytesPerSample
             }
         }
-        src.position(end)
+        // Bytes de frame incompleto: se copian tal cual, no se pierden muestras.
+        val tail = size - frames * frameBytes
+        for (i in 0 until tail) out.put(src.get(start + frames * frameBytes + i))
+        src.position(src.limit())
         out.flip()
     }
 }
