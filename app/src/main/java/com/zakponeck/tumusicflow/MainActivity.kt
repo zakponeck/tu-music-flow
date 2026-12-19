@@ -13,6 +13,7 @@ import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
@@ -27,6 +28,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.zakponeck.tumusicflow.data.ArtworkLoader
 import com.zakponeck.tumusicflow.data.M3uParser
 import com.zakponeck.tumusicflow.data.MusicRepository
@@ -131,7 +134,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnBiblioteca).setOnClickListener { go(Tab.BIBLIOTECA) }
         findViewById<Button>(R.id.btnListas).setOnClickListener { go(Tab.LISTAS) }
         findViewById<Button>(R.id.btnRadio).setOnClickListener { go(Tab.RADIO) }
-        findViewById<Button>(R.id.btnAjustes).setOnClickListener { showSettings() }
+        findViewById<Button>(R.id.btnAjustes).setOnClickListener { showMainMenu() }
         findViewById<Button>(R.id.btnNuevaLista).setOnClickListener { askNewPlaylist() }
         findViewById<Button>(R.id.btnImportar).setOnClickListener { importM3u.launch(arrayOf("*/*")) }
         findViewById<Button>(R.id.btnAleatorioInicio).setOnClickListener {
@@ -195,6 +198,8 @@ class MainActivity : AppCompatActivity() {
         } }
 
         applyTheme()
+        applyWindowInsets()
+        setupSwipeTabs()
         requestAudioIfNeeded()
         refresh(); updatePlayerUi()
     }
@@ -235,6 +240,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh() {
         if (!::listView.isInitialized) return
+        updateTabUi()
         panelInicio.visibility = if (tab == Tab.INICIO && openPlaylist == null) View.VISIBLE else View.GONE
         findViewById<View>(R.id.filaAcciones).visibility = if (tab == Tab.INICIO) View.GONE else View.VISIBLE
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -353,6 +359,75 @@ class MainActivity : AppCompatActivity() {
         walk(root)
         btnPlay.backgroundTintList = ColorStateList.valueOf(p.accent)
         btnPlay.setTextColor(Color.WHITE)
+        updateTabUi()
+    }
+
+    /** Pestaña activa resaltada, idea de navegación tipo Musicolet sin copiar código. */
+    private fun updateTabUi() {
+        if (!::root.isInitialized) return
+        val p = palette()
+        val tabs = listOf(R.id.btnInicio to Tab.INICIO, R.id.btnBiblioteca to Tab.BIBLIOTECA,
+            R.id.btnListas to Tab.LISTAS, R.id.btnRadio to Tab.RADIO)
+        for ((id, t) in tabs) {
+            val b = findViewById<Button>(id) ?: continue
+            val active = t == tab
+            b.backgroundTintList = ColorStateList.valueOf(if (active) p.accent else p.surface)
+            b.setTextColor(if (active) Color.WHITE else p.text)
+            b.alpha = if (active) 1f else 0.75f
+        }
+    }
+
+    /** La barra de navegación Android (3 botones/gestos) no debe tapar el reproductor. */
+    private fun applyWindowInsets() {
+        val base = (14 * resources.displayMetrics.density).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(base, base + bars.top, base, base + bars.bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
+    }
+
+    /** Deslizar izquierda/derecha cambia de pestaña: Inicio ↔ Biblioteca ↔ Listas ↔ Radio. */
+    private fun setupSwipeTabs() {
+        var downX = 0f; var downY = 0f
+        val listener = View.OnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y }
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - downX; val dy = event.y - downY
+                    val threshold = 90 * resources.displayMetrics.density
+                    if (kotlin.math.abs(dx) > threshold && kotlin.math.abs(dy) < threshold * 0.7f) {
+                        swipeTab(if (dx < 0) 1 else -1)
+                    }
+                }
+            }
+            false // no consumir: la lista sigue haciendo scroll y clics
+        }
+        listView.setOnTouchListener(listener)
+        panelInicio.setOnTouchListener(listener)
+    }
+
+    private fun swipeTab(direction: Int) {
+        if (openPlaylist != null && direction < 0) { openPlaylist = null; refresh(); return }
+        val order = listOf(Tab.INICIO, Tab.BIBLIOTECA, Tab.LISTAS, Tab.RADIO)
+        val next = (order.indexOf(tab) + direction).coerceIn(0, order.lastIndex)
+        if (order[next] != tab) go(order[next])
+    }
+
+    /** Menú principal estilo reproductores clásicos: todo en un toque. */
+    private fun showMainMenu() {
+        val options = arrayOf("🏠 Inicio", "🎵 Biblioteca", "⭐ Listas", "📻 Radio",
+            "➕ Nueva lista", "📥 Importar M3U", "ℹ Datos de la canción actual", "⚙ Personalización")
+        AlertDialog.Builder(this).setTitle("Tu Music Flow").setItems(options) { _, which ->
+            when (which) {
+                0 -> go(Tab.INICIO); 1 -> go(Tab.BIBLIOTECA); 2 -> go(Tab.LISTAS); 3 -> go(Tab.RADIO)
+                4 -> askNewPlaylist()
+                5 -> importM3u.launch(arrayOf("*/*"))
+                6 -> PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
+                7 -> showSettings()
+            }
+        }.setNegativeButton("Cerrar", null).show()
     }
 
     private fun showSettings() {

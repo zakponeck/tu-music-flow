@@ -8,6 +8,7 @@ Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra
 
 ## Qué hace hoy (v0.2.0)
 
+- **Navegación**: pestañas Inicio/Biblioteca/Listas/Radio con pestaña activa resaltada, **deslizar izquierda/derecha** para cambiar y menú ☰ (ideas de navegación tipo Musicolet, sin copiar código). La barra de navegación Android ya no tapa el reproductor (insets/padding inferior).
 - **Pantalla de inicio**: saludo, resumen, aleatorio, favoritos, radio y recientes.
 - **Personalización**: temas oscuro/claro/morado/verde/naranja, portadas en lista sí/no, letra grande, pantalla inicial y nombre del saludo.
 - **Portadas y datos**: foto de la canción en lista, reproductor y notificación; ficha con artista, álbum, año, pista, género, formato, duración, tamaño y bitrate aprox. (mantén presionada una canción → Ver datos, o botón ℹ Datos).
