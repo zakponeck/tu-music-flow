@@ -9,6 +9,8 @@ import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -162,7 +164,17 @@ class SheetMenu(
         if (trailing != null) row.addView(TextView(context).apply {
             text = trailing; setTextColor(cSoft); textSize = 14f
         })
-        row.setOnClickListener { dialog.dismiss(); row.post { onClick() } }
+        var clicked = false
+        row.setOnClickListener {
+            if (clicked) return@setOnClickListener
+            clicked = true
+            row.animate().cancel()
+            dialog.dismiss()
+            // No usar row.post: al cerrar el diálogo la fila se desprende de la
+            // ventana y Android puede no ejecutar nunca ese runnable, por lo que
+            // la navegación se perdía. El Handler principal siempre lo entrega.
+            Handler(Looper.getMainLooper()).post { onClick() }
+        }
         body.addView(row); animated += row
         return this
     }
