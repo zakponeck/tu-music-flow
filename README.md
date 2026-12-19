@@ -3,11 +3,15 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.3.0 — categorías completas, reproductor grande y menús más intuitivos.**
+> Estado: **v0.4.0 — categorías, reproductor grande, video, ecualizador y animaciones suaves.**
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) al publicar el repo; falta probarlo en el teléfono. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
-## Qué hace hoy (v0.3.0)
+## Qué hace hoy (v0.4.0)
 
+- **Video**: pestaña 🎬 Videos con tu biblioteca de videos, miniatura, carpeta, duración, formato y resolución; toca un video y se abre en el reproductor grande con controles y botón ⛶ Pantalla completa (horizontal + barras ocultas). Contenedores que Media3/ExoPlayer sabe abrir: MP4, MKV, WebM, MOV, MPEG-TS y streams HLS; códecs según tu teléfono (H.264/H.265/VP9/AV1 y AAC/MP3/Opus/FLAC según hardware). **No es VLC**: no se copió VLC/libVLC (licencia distinta) y los decodificadores por software de Media3 (FFmpeg/AV1/VP9/FLAC/Opus) no se publican en Maven oficial, así que AVI/WMV/RM y códecs raros pueden no reproducir; el aviso dirá que es el archivo, no tu conexión.
+- **Ecualizador**: 🎚 en reproductor grande, menú y Personalización; presets y bandas manuales del ecualizador del sistema Android, guardado en el teléfono. Bandas/presets dependen del fabricante y puede limitarse con Bluetooth.
+- **Caché**: Personalización → 🧹 Borrar caché borra portadas en memoria y temporales, **sin borrar listas, favoritos ni ajustes**.
+- **Animaciones**: transiciones ligeras al cambiar pestaña/categoría y al abrir/cerrar el reproductor grande.
 - **Categorías**: 🗂 pestaña propia con Todas, Géneros, Artistas, Álbumes, Carpetas, Años, Formatos, Favoritos, Recientes y Más reproducidas (conteo local), con ruta visible (Categorías › Géneros › Rock) y botón ← Atrás por niveles.
 - **Reproductor grande**: toca el mini reproductor y se abre en pantalla completa con portada grande, controles, progreso, favorito, agregar a lista y datos; ⌄ Cerrar o Atrás vuelve.
 - **Navegación**: pestañas Inicio/Música/Categorías/Listas/Radio con pestaña activa resaltada, **deslizar izquierda/derecha** para cambiar y menú ☰ (ideas de navegación tipo Musicolet, sin copiar código). La barra de navegación Android ya no tapa el reproductor (insets/padding inferior).
@@ -32,7 +36,7 @@ Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra
 ## Qué NO hace todavía
 
 - No descarga música ni trae servidores de música: es para tu propia biblioteca y tus radios.
-- Sin ecualizador, sin letras sincronizadas, sin Chromecast/DLNA, sin widget (ver [docs/ROADMAP.md](docs/ROADMAP.md)).
+- Sin letras sincronizadas, sin Chromecast/DLNA, sin widget (ver [docs/ROADMAP.md](docs/ROADMAP.md)). Video sin subtítulos externos ni PiP todavía.
 - Controles en la notificación/lockscreen completos (MediaSession) quedan para una versión siguiente.
 
 ## Requisitos

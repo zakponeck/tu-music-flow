@@ -59,6 +59,47 @@ object MusicRepository {
         return result
     }
 
+    /** Videos locales del teléfono (MP4/MKV/WebM/MOV según códecs del equipo). */
+    fun loadLocalVideos(context: Context): List<Track> {
+        val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val projection = mutableListOf(
+            MediaStore.Video.Media._ID, MediaStore.Video.Media.TITLE,
+            MediaStore.Video.Media.DURATION, MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.SIZE, MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT
+        )
+        if (Build.VERSION.SDK_INT >= 29) projection += MediaStore.Video.Media.RELATIVE_PATH
+        val result = mutableListOf<Track>()
+        runCatching {
+            context.contentResolver.query(
+                collection, projection.toTypedArray(), null, null,
+                "${MediaStore.Video.Media.TITLE} COLLATE NOCASE ASC"
+            )?.use { c ->
+                fun col(name: String) = c.getColumnIndex(name)
+                while (c.moveToNext()) {
+                    fun str(name: String): String { val i = col(name); return if (i >= 0) c.getString(i).orEmpty() else "" }
+                    fun lng(name: String): Long { val i = col(name); return if (i >= 0 && !c.isNull(i)) c.getLong(i) else 0L }
+                    fun int(name: String): Int { val i = col(name); return if (i >= 0 && !c.isNull(i)) c.getInt(i) else 0 }
+                    val id = lng(MediaStore.Video.Media._ID)
+                    result += Track(
+                        id = "video-$id",
+                        title = str(MediaStore.Video.Media.TITLE).ifBlank { "Video sin título" },
+                        durationMs = lng(MediaStore.Video.Media.DURATION),
+                        uri = ContentUris.withAppendedId(collection, id).toString(),
+                        mimeType = str(MediaStore.Video.Media.MIME_TYPE),
+                        sizeBytes = lng(MediaStore.Video.Media.SIZE),
+                        folder = (if (Build.VERSION.SDK_INT >= 29) str(MediaStore.Video.Media.RELATIVE_PATH) else "")
+                            .trim().trim('/').ifBlank { str(MediaStore.Video.Media.BUCKET_DISPLAY_NAME) },
+                        isVideo = true,
+                        width = int(MediaStore.Video.Media.WIDTH),
+                        height = int(MediaStore.Video.Media.HEIGHT)
+                    )
+                }
+            }
+        }
+        return result
+    }
+
     fun loadBundledRadio(context: Context): List<Track> =
         context.assets.open("radios-puebla.m3u").bufferedReader().use { M3uParser.parse(it.readText()) }
 }

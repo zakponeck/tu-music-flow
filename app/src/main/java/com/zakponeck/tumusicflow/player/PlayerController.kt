@@ -1,6 +1,7 @@
 package com.zakponeck.tumusicflow.player
 
 import android.content.Context
+import android.media.audiofx.Equalizer
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -28,6 +29,8 @@ object PlayerController {
         } }
 
     val current: Track? get() = queue.getOrNull(index)
+    /** Para conectar la vista de video (Media3 PlayerView) al mismo reproductor. */
+    val exoPlayer: ExoPlayer? get() = player
     val isPlaying: Boolean get() = player?.isPlaying == true
     val positionMs: Int get() = (player?.currentPosition ?: 0L).coerceAtLeast(0L).toInt()
     val durationMs: Int get() {
@@ -40,6 +43,23 @@ object PlayerController {
     var onError: ((Track?) -> Unit)? = null
 
     private var player: ExoPlayer? = null
+    private var equalizer: Equalizer? = null
+    private var eqSession: Int = 0
+
+    /**
+     * Ecualizador del sistema Android sobre la sesión de audio de ExoPlayer.
+     * Devuelve null si aún no hay reproducción o el equipo no lo permite.
+     * Bandas/presets dependen del fabricante (realme puede dar 5 bandas).
+     */
+    fun equalizer(): Equalizer? {
+        val session = player?.audioSessionId ?: return null
+        if (session == 0) return null
+        if (equalizer != null && eqSession == session) return equalizer
+        runCatching { equalizer?.release() }
+        equalizer = runCatching { Equalizer(0, session) }.getOrNull()
+        eqSession = session
+        return equalizer
+    }
     private var appContext: Context? = null
     private var lastErrorUri: String? = null
     private var lastErrorAt: Long = 0L

@@ -41,7 +41,8 @@ class PlaylistStore(context: Context) {
                         albumId = o.optLong("albumId"), mimeType = o.optString("mimeType"),
                         sizeBytes = o.optLong("sizeBytes"), year = o.optInt("year"),
                         trackNumber = o.optInt("trackNumber"), genre = o.optString("genre"),
-                        bitrate = o.optLong("bitrate"), folder = o.optString("folder")
+                        bitrate = o.optLong("bitrate"), folder = o.optString("folder"),
+                        isVideo = o.optBoolean("isVideo"), width = o.optInt("width"), height = o.optInt("height")
                     )
                 }
                 map[name] = list
@@ -65,6 +66,7 @@ class PlaylistStore(context: Context) {
                         .put("mimeType", t.mimeType).put("sizeBytes", t.sizeBytes)
                         .put("year", t.year).put("trackNumber", t.trackNumber)
                         .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder)
+                    .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height)
                 )
             }
             root.put(name, arr)
@@ -111,7 +113,8 @@ fun addRecent(track: Track) {
             .put("album", t.album).put("durationMs", t.durationMs).put("uri", t.uri)
             .put("isRadio", t.isRadio).put("albumId", t.albumId).put("mimeType", t.mimeType)
             .put("sizeBytes", t.sizeBytes).put("year", t.year).put("trackNumber", t.trackNumber)
-            .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder))
+            .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder)
+            .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height))
     }
     prefs.edit().putString(RECENTS_KEY, arr.toString()).apply()
 }
@@ -127,7 +130,8 @@ fun recents(): List<Track> {
                 o.optString("album"), o.optLong("durationMs"), o.optString("uri"),
                 o.optBoolean("isRadio"), o.optLong("albumId"), o.optString("mimeType"),
                 o.optLong("sizeBytes"), o.optInt("year"), o.optInt("trackNumber"),
-                o.optString("genre"), o.optLong("bitrate"), o.optString("folder"))
+                o.optString("genre"), o.optLong("bitrate"), o.optString("folder"),
+                o.optBoolean("isVideo"), o.optInt("width"), o.optInt("height"))
         }
     }
     return out
@@ -135,7 +139,7 @@ fun recents(): List<Track> {
 
     // Conteo local para "Más reproducidas" (solo en el teléfono).
     fun incrementPlay(track: Track) {
-        if (track.isRadio) return
+        if (track.isRadio || track.isVideo) return
         val counts = playCounts().toMutableMap()
         counts[track.uri] = (counts[track.uri] ?: 0) + 1
         val obj = JSONObject()

@@ -19,11 +19,12 @@
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="10dp" android:orientation="horizontal">
-        <Button android:id="@+id/btnInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🏠 Inicio" android:textSize="12sp"/>
-        <Button android:id="@+id/btnBiblioteca" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎵 Música" android:textSize="12sp"/>
-        <Button android:id="@+id/btnCategorias" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🗂 Categorías" android:textSize="12sp"/>
-        <Button android:id="@+id/btnListas" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⭐ Listas" android:textSize="12sp"/>
-        <Button android:id="@+id/btnRadio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="📻 Radio" android:textSize="12sp"/>
+        <Button android:id="@+id/btnInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🏠 Inicio" android:textSize="11sp"/>
+        <Button android:id="@+id/btnBiblioteca" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎵 Música" android:textSize="11sp"/>
+        <Button android:id="@+id/btnCategorias" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🗂 Categorías" android:textSize="11sp"/>
+        <Button android:id="@+id/btnListas" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⭐ Listas" android:textSize="11sp"/>
+        <Button android:id="@+id/btnRadio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="📻 Radio" android:textSize="11sp"/>
+        <Button android:id="@+id/btnVideos" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎬 Videos" android:textSize="11sp"/>
     </LinearLayout>
 
     <LinearLayout android:id="@+id/panelInicio" android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -120,6 +121,9 @@
                 <Button android:id="@+id/btnDatosGrande" style="?android:attr/buttonStyleSmall"
                     android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ℹ Datos"/>
             </LinearLayout>
+            <androidx.media3.ui.PlayerView android:id="@+id/grandeVideo" android:layout_width="match_parent" android:layout_height="240dp"
+                android:layout_marginTop="14dp" android:visibility="gone" app:use_controller="false"
+                xmlns:app="http://schemas.android.com/apk/res-auto"/>
             <ImageView android:id="@+id/grandePortada" android:layout_width="320dp" android:layout_height="320dp"
                 android:layout_marginTop="14dp" android:contentDescription="Portada grande de la canción"
                 android:scaleType="centerCrop" android:src="@drawable/ic_portada"/>
@@ -147,6 +151,8 @@
                 android:layout_marginTop="10dp" android:orientation="horizontal">
                 <Button android:id="@+id/btnFavoritoGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⭐ Favorito"/>
                 <Button android:id="@+id/btnAgregarGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="➕ Agregar a lista"/>
+                <Button android:id="@+id/btnPantallaCompleta" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⛶ Pantalla completa"/>
+                <Button android:id="@+id/btnEcualizadorGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎚 Ecualizador"/>
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

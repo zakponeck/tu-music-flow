@@ -18,6 +18,9 @@ object ArtworkLoader {
     }
     private val pool = Executors.newFixedThreadPool(3)
 
+    /** Borra solo portadas en memoria; no toca listas ni ajustes. */
+    fun clearCache() { cache.evictAll() }
+
     fun load(context: Context, track: Track?, view: ImageView, sizePx: Int = 192) {
         view.setImageResource(R.drawable.ic_portada)
         if (track == null || track.isRadio) { view.tag = null; return }

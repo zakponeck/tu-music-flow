@@ -11,8 +11,8 @@ android {
         applicationId = "com.zakponeck.tumusicflow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.4.0"
     }
 
     buildTypes {
@@ -41,4 +41,6 @@ dependencies {
     // Media3 ExoPlayer (Apache-2.0): mejor FLAC local y radio HLS que MediaPlayer.
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media:media:1.7.0") // estilo media en notificación
+    implementation("androidx.media3:media3-ui:1.5.1") // PlayerView video (Apache-2.0)
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1") // streams HLS (Apache-2.0)
 }

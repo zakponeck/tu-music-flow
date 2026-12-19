@@ -2,6 +2,7 @@ package com.zakponeck.tumusicflow
 
 import android.Manifest
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -23,6 +24,7 @@ import android.widget.ImageView
 import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.ScrollView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -30,6 +32,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.ui.PlayerView
 import com.zakponeck.tumusicflow.data.ArtworkLoader
 import com.zakponeck.tumusicflow.data.M3uParser
 import com.zakponeck.tumusicflow.data.MusicRepository
@@ -40,7 +44,7 @@ import java.util.Calendar
 import kotlin.random.Random
 
 class MainActivity : AppCompatActivity() {
-    private enum class Tab { INICIO, BIBLIOTECA, CATEGORIAS, LISTAS, RADIO }
+    private enum class Tab { INICIO, BIBLIOTECA, CATEGORIAS, LISTAS, RADIO, VIDEOS }
     private enum class Category(val label: String, val icon: String, val grouped: Boolean) {
         TODAS("Todas las canciones", "🎵", false),
         GENEROS("Géneros", "🎸", true),
@@ -61,6 +65,8 @@ class MainActivity : AppCompatActivity() {
     private var tab = Tab.INICIO
     private var library: List<Track> = emptyList()
     private var radio: List<Track> = emptyList()
+    private var videos: List<Track> = emptyList()
+    private var pantallaCompleta = false
     private var visible: List<Track> = emptyList()
     private var openPlaylist: String? = null
     private var category: Category? = null
@@ -103,6 +109,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnShuffleGrande: Button
     private lateinit var btnRepeatGrande: Button
     private lateinit var btnFavoritoGrande: Button
+    private lateinit var grandeVideo: PlayerView
 
     private val handler = Handler(Looper.getMainLooper())
     private var seeking = false
@@ -125,8 +132,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) loadLibrary() else { toast(getString(R.string.permiso_denegado)); refresh() }
+    private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (result.values.any { it }) loadLibrary()
+        else { toast(getString(R.string.permiso_denegado)); refresh() }
     }
     private val importM3u = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
@@ -155,7 +163,7 @@ class MainActivity : AppCompatActivity() {
         store = PlaylistStore(this)
         tab = when (prefs.getString("pantalla_inicial", "INICIO")) {
             "BIBLIOTECA" -> Tab.BIBLIOTECA; "CATEGORIAS" -> Tab.CATEGORIAS
-            "LISTAS" -> Tab.LISTAS; "RADIO" -> Tab.RADIO; else -> Tab.INICIO
+            "LISTAS" -> Tab.LISTAS; "RADIO" -> Tab.RADIO; "VIDEOS" -> Tab.VIDEOS; else -> Tab.INICIO
         }
         root = findViewById(R.id.raiz); panelInicio = findViewById(R.id.panelInicio)
         panelReproductor = findViewById(R.id.panelReproductor)
@@ -176,7 +184,7 @@ class MainActivity : AppCompatActivity() {
         grandeSeek = findViewById(R.id.grandeProgreso)
         grandeTiempoActual = findViewById(R.id.grandeTiempoActual); grandeTiempoTotal = findViewById(R.id.grandeTiempoTotal)
         btnPlayGrande = findViewById(R.id.btnPlayGrande); btnShuffleGrande = findViewById(R.id.btnAleatorioGrande)
-        btnRepeatGrande = findViewById(R.id.btnRepetirGrande); btnFavoritoGrande = findViewById(R.id.btnFavoritoGrande)
+        btnRepeatGrande = findViewById(R.id.btnRepetirGrande); btnFavoritoGrande = findViewById(R.id.btnFavoritoGrande); grandeVideo = findViewById(R.id.grandeVideo)
         radio = runCatching { MusicRepository.loadBundledRadio(this) }.getOrDefault(emptyList())
 
         findViewById<Button>(R.id.btnInicio).setOnClickListener { go(Tab.INICIO) }
@@ -184,6 +192,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnCategorias).setOnClickListener { go(Tab.CATEGORIAS) }
         findViewById<Button>(R.id.btnListas).setOnClickListener { go(Tab.LISTAS) }
         findViewById<Button>(R.id.btnRadio).setOnClickListener { go(Tab.RADIO) }
+        findViewById<Button>(R.id.btnVideos).setOnClickListener { go(Tab.VIDEOS) }
         findViewById<Button>(R.id.btnAjustes).setOnClickListener { showMainMenu() }
         btnAccion1.setOnClickListener { onAction1() }
         btnAccion2.setOnClickListener { onAction2() }
@@ -206,7 +215,9 @@ class MainActivity : AppCompatActivity() {
             PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
         }
         panelReproductor.setOnClickListener { openFullPlayer() }
-        findViewById<Button>(R.id.btnCerrarGrande).setOnClickListener { panelGrande.visibility = View.GONE }
+        findViewById<Button>(R.id.btnCerrarGrande).setOnClickListener { closeFullPlayer() }
+        findViewById<Button>(R.id.btnPantallaCompleta).setOnClickListener { toggleFullscreen() }
+        findViewById<Button>(R.id.btnEcualizadorGrande).setOnClickListener { showEqualizer() }
         findViewById<Button>(R.id.btnDatosGrande).setOnClickListener {
             PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
         }
@@ -267,9 +278,10 @@ class MainActivity : AppCompatActivity() {
         PlayerController.onChanged = { runOnUiThread {
             val cur = PlayerController.current
             if (cur != null && cur.uri != lastRecentUri) {
-                lastRecentUri = cur.uri; store.addRecent(cur); store.incrementPlay(cur)
+                lastRecentUri = cur.uri; if (!cur.isVideo) { store.addRecent(cur); store.incrementPlay(cur) }
                 if (tab == Tab.INICIO) refresh()
             }
+            applyEqualizerSettings()
             updatePlayerUi()
         } }
         PlayerController.onError = { track -> runOnUiThread {
@@ -286,27 +298,68 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() { super.onResume(); handler.post(ticker); updatePlayerUi() }
     override fun onPause() { handler.removeCallbacks(ticker); super.onPause() }
 
+    /** Transición ligera de lista: desvanecer + deslizar suave, sin librerías. */
+    private fun animateList(direction: Int = 1) {
+        if (!::listView.isInitialized) return
+        listView.alpha = 0.35f
+        listView.translationX = 36f * direction
+        listView.animate().alpha(1f).translationX(0f).setDuration(200).start()
+        if (::panelInicio.isInitialized && panelInicio.visibility == View.VISIBLE) {
+            panelInicio.alpha = 0.5f
+            panelInicio.animate().alpha(1f).setDuration(200).start()
+        }
+    }
     private fun go(newTab: Tab) {
+        val direction = if (newTab.ordinal >= tab.ordinal) 1 else -1
         tab = newTab; openPlaylist = null
         if (newTab == Tab.CATEGORIAS) { category = null; categoryValue = null }
-        refresh()
+        refresh(); animateList(direction)
     }
     private fun goCategory(cat: Category) {
-        tab = Tab.CATEGORIAS; openPlaylist = null; category = cat; categoryValue = null; refresh()
+        tab = Tab.CATEGORIAS; openPlaylist = null; category = cat; categoryValue = null
+        refresh(); animateList(1)
     }
     private fun openFullPlayer() {
         if (PlayerController.current == null) { toast("Elige una canción y luego toca el reproductor para abrirlo en grande 🎵"); return }
         panelGrande.visibility = View.VISIBLE; updatePlayerUi()
+        panelGrande.alpha = 0f; panelGrande.translationY = 60f
+        panelGrande.animate().alpha(1f).translationY(0f).setDuration(220).start()
     }
     /** Atrás por niveles: reproductor grande → grupo → categorías → lista. */
+    private fun closeFullPlayer() {
+        if (pantallaCompleta) toggleFullscreen()
+        if (::grandeVideo.isInitialized) grandeVideo.player = null
+        panelGrande.animate().alpha(0f).translationY(40f).setDuration(180).withEndAction {
+            panelGrande.visibility = View.GONE; panelGrande.alpha = 1f; panelGrande.translationY = 0f
+        }.start()
+    }
+    private fun toggleFullscreen() {
+        pantallaCompleta = !pantallaCompleta
+        val controller = WindowInsetsControllerCompat(window, root)
+        if (pantallaCompleta) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            grandeVideo.layoutParams = grandeVideo.layoutParams.apply {
+                height = (resources.displayMetrics.heightPixels * 0.62f).toInt()
+            }
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            grandeVideo.layoutParams = grandeVideo.layoutParams.apply {
+                height = (240 * resources.displayMetrics.density).toInt()
+            }
+        }
+        grandeVideo.requestLayout()
+    }
     private fun goBack(): Boolean {
         return when {
+            pantallaCompleta -> { toggleFullscreen(); true }
             ::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE -> {
-                panelGrande.visibility = View.GONE; true
+                closeFullPlayer(); true
             }
-            categoryValue != null -> { categoryValue = null; refresh(); true }
-            category != null -> { category = null; refresh(); true }
-            openPlaylist != null -> { openPlaylist = null; refresh(); true }
+            categoryValue != null -> { categoryValue = null; refresh(); animateList(-1); true }
+            category != null -> { category = null; refresh(); animateList(-1); true }
+            openPlaylist != null -> { openPlaylist = null; refresh(); animateList(-1); true }
             else -> false
         }
     }
@@ -325,6 +378,7 @@ class MainActivity : AppCompatActivity() {
             Tab.CATEGORIAS -> if (!goBack()) toast("Ya estás en Categorías 🗂")
             Tab.LISTAS -> askNewPlaylist()
             Tab.RADIO -> importM3u.launch(arrayOf("*/*"))
+            Tab.VIDEOS -> toast("${videos.size} videos en tu teléfono 🎬")
             Tab.INICIO -> {}
         }
     }
@@ -342,20 +396,24 @@ class MainActivity : AppCompatActivity() {
                 radio = runCatching { MusicRepository.loadBundledRadio(this) }.getOrDefault(radio)
                 toast("Radios incluidas restauradas: ${radio.size} 📻"); refresh()
             }
+            Tab.VIDEOS -> goCategory(Category.CARPETAS)
             Tab.INICIO -> {}
         }
     }
 
     private fun requestAudioIfNeeded() {
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-            Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
-        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) loadLibrary()
-        else audioPermission.launch(permission)
+        val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            arrayOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VIDEO)
+        else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        if (permissions.any { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED })
+            loadLibrary()
+        else audioPermission.launch(permissions)
     }
     private fun loadLibrary() {
         Thread {
             val loaded = runCatching { MusicRepository.loadLocalMusic(this) }.getOrDefault(emptyList())
-            runOnUiThread { library = loaded; refresh() }
+            val loadedVideos = runCatching { MusicRepository.loadLocalVideos(this) }.getOrDefault(emptyList())
+            runOnUiThread { library = loaded; videos = loadedVideos; refresh() }
         }.start()
     }
 
@@ -437,10 +495,11 @@ class MainActivity : AppCompatActivity() {
         val name = prefs.getString("nombre", "Brandon").orEmpty().ifBlank { "Brandon" }
         saludo.text = "$greet, $name 👋"
         val flac = library.count { it.isFlac }
-        resumen.text = "${library.size} canciones · $flac FLAC · ${store.tracks(PlaylistStore.FAVORITES).size} favoritos · ${radio.size} radios"
+        resumen.text = "${library.size} canciones · $flac FLAC · ${videos.size} videos · ${store.tracks(PlaylistStore.FAVORITES).size} favoritos · ${radio.size} radios"
         searchBox.hint = when (tab) {
             Tab.CATEGORIAS -> "Buscar género, artista, álbum, carpeta…"
             Tab.RADIO -> "Buscar estación…"
+            Tab.VIDEOS -> "Buscar video o carpeta…"
             Tab.LISTAS -> "Buscar lista o canción…"
             else -> "Buscar canción, artista o álbum…"
         }
@@ -452,6 +511,7 @@ class MainActivity : AppCompatActivity() {
             Tab.CATEGORIAS -> { btnAccion1.text = "← Atrás"; btnAccion2.text = "🔀 Reproducir todo" }
             Tab.LISTAS -> { btnAccion1.text = "➕ Nueva lista"; btnAccion2.text = "⭐ Favoritos" }
             Tab.RADIO -> { btnAccion1.text = "📥 Importar M3U"; btnAccion2.text = "📻 Radios incluidas" }
+            Tab.VIDEOS -> { btnAccion1.text = "🎬 ${videos.size} videos"; btnAccion2.text = "📁 Carpetas" }
             Tab.INICIO -> {}
         }
 
@@ -468,6 +528,10 @@ class MainActivity : AppCompatActivity() {
             tab == Tab.RADIO -> {
                 emptyText = "Sin estaciones. Importa un archivo .m3u"
                 radio.map { trackRow(it) }
+            }
+            tab == Tab.VIDEOS -> {
+                emptyText = "Sin videos o falta el permiso de video.\nFormatos según códecs de tu teléfono: MP4, MKV, WebM, MOV…"
+                videos.map { trackRow(it) }
             }
             tab == Tab.LISTAS -> {
                 emptyText = getString(R.string.sin_listas)
@@ -528,13 +592,13 @@ class MainActivity : AppCompatActivity() {
         val row = rows.getOrNull(position) ?: return
         when {
             openPlaylist != null -> playRow(row)
-            tab == Tab.LISTAS -> { openPlaylist = row.key; refresh() }
+            tab == Tab.LISTAS -> { openPlaylist = row.key; refresh(); animateList(1) }
             tab == Tab.CATEGORIAS && category == null -> {
                 category = Category.values().firstOrNull { it.name == row.key }
-                categoryValue = null; refresh()
+                categoryValue = null; refresh(); animateList(1)
             }
             tab == Tab.CATEGORIAS && category?.grouped == true && categoryValue == null -> {
-                categoryValue = row.key; refresh()
+                categoryValue = row.key; refresh(); animateList(1)
             }
             else -> playRow(row)
         }
@@ -545,6 +609,7 @@ class MainActivity : AppCompatActivity() {
         val index = visible.indexOfFirst { it.uri == track.uri }
         if (index >= 0) PlayerController.playQueue(this, visible, index)
         else PlayerController.playQueue(this, listOf(track), 0)
+        if (track.isVideo) openFullPlayer()
     }
 
     private fun onRowLongClicked(position: Int): Boolean {
@@ -571,6 +636,126 @@ class MainActivity : AppCompatActivity() {
         }.show()
     }
 
+    /** Aplica ecualizador guardado (activado, preset o bandas) si hay sesión de audio. */
+    private fun applyEqualizerSettings() {
+        val eq = PlayerController.equalizer() ?: return
+        runCatching {
+            eq.enabled = prefs.getBoolean("eq_enabled", false)
+            if (!eq.enabled) return
+            val bands = prefs.getString("eq_bands", null)
+            val preset = prefs.getInt("eq_preset", -1)
+            if (!bands.isNullOrBlank()) {
+                val levels = bands.split(",").mapNotNull { it.toShortOrNull() }
+                for (i in 0 until minOf(levels.size, eq.numberOfBands.toInt())) {
+                    eq.setBandLevel(i.toShort(), levels[i].coerceIn(eq.bandLevelRange[0], eq.bandLevelRange[1]))
+                }
+            } else if (preset in 0 until eq.numberOfPresets) {
+                eq.usePreset(preset.toShort())
+            }
+        }
+    }
+
+    private fun showEqualizer() {
+        val eq = PlayerController.equalizer()
+        if (eq == null) {
+            toast("Reproduce una canción primero para activar el ecualizador 🎚")
+            return
+        }
+        val estado = if (prefs.getBoolean("eq_enabled", false)) "activado" else "apagado"
+        val options = arrayOf(
+            "🎚 Ecualizador: $estado (toca para cambiar)",
+            "🎛 Presets del teléfono (${eq.numberOfPresets})",
+            "📊 Bandas manuales (${eq.numberOfBands} bandas)",
+            "↩ Restablecer (plano)"
+        )
+        AlertDialog.Builder(this).setTitle("Ecualizador")
+            .setMessage("Ecualizador del sistema Android. Bandas y presets dependen de tu teléfono; algunos equipos lo limitan con audífonos Bluetooth.")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        val nuevo = !prefs.getBoolean("eq_enabled", false)
+                        prefs.edit().putBoolean("eq_enabled", nuevo).apply()
+                        applyEqualizerSettings()
+                        toast(if (nuevo) "Ecualizador activado 🎚" else "Ecualizador apagado")
+                    }
+                    1 -> {
+                        val names = (0 until eq.numberOfPresets).map { eq.getPresetName(it.toShort()) }.toTypedArray()
+                        if (names.isEmpty()) toast("Tu teléfono no trae presets") else
+                            AlertDialog.Builder(this).setTitle("Preset").setItems(names) { _, i ->
+                                prefs.edit().putBoolean("eq_enabled", true)
+                                    .putInt("eq_preset", i).remove("eq_bands").apply()
+                                applyEqualizerSettings(); toast("Preset: ${names[i]} 🎛")
+                            }.show()
+                    }
+                    2 -> showEqualizerBands(eq)
+                    3 -> {
+                        prefs.edit().remove("eq_bands").remove("eq_preset").apply()
+                        runCatching {
+                            for (i in 0 until eq.numberOfBands) eq.setBandLevel(i.toShort(), 0)
+                        }
+                        toast("Ecualizador plano ↩")
+                    }
+                }
+            }.setNegativeButton("Cerrar", null).show()
+    }
+
+    private fun showEqualizerBands(eq: android.media.audiofx.Equalizer) {
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 24)
+        }
+        val min = eq.bandLevelRange[0].toInt(); val max = eq.bandLevelRange[1].toInt()
+        for (band in 0 until eq.numberOfBands) {
+            val freqHz = eq.getCenterFreq(band.toShort()) / 1000
+            val label = TextView(this)
+            fun labelText(level: Int) =
+                if (freqHz >= 1000) "${freqHz / 1000} kHz · ${"%.1f".format(level / 100.0)} dB"
+                else "$freqHz Hz · ${"%.1f".format(level / 100.0)} dB"
+            label.text = labelText(eq.getBandLevel(band.toShort()).toInt())
+            val seekBar = SeekBar(this).apply {
+                this.max = max - min
+                progress = eq.getBandLevel(band.toShort()).toInt() - min
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        val level = (progress + min).toShort()
+                        runCatching { eq.setBandLevel(band.toShort(), level) }
+                        label.text = labelText(level.toInt())
+                        val levels = (0 until eq.numberOfBands).map { eq.getBandLevel(it.toShort()).toString() }
+                        prefs.edit().putBoolean("eq_enabled", true)
+                            .putString("eq_bands", levels.joinToString(",")).remove("eq_preset").apply()
+                        runCatching { eq.enabled = true }
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            }
+            container.addView(label); container.addView(seekBar)
+        }
+        AlertDialog.Builder(this).setTitle("Bandas del ecualizador")
+            .setView(ScrollView(this).apply { addView(container) })
+            .setPositiveButton("Listo", null).show()
+    }
+
+    /** Borra caché de portadas/temporales. NO borra listas, favoritos ni ajustes. */
+    private fun askClearCache() {
+        AlertDialog.Builder(this).setTitle("Borrar caché")
+            .setMessage("Se borran portadas en memoria y archivos temporales de la app.\n\nTus listas, favoritos, recientes y ajustes NO se borran.")
+            .setPositiveButton("Borrar caché") { _, _ ->
+                ArtworkLoader.clearCache()
+                var freed = 0L
+                fun deleteRec(file: java.io.File) {
+                    if (file.isDirectory) file.listFiles()?.forEach { deleteRec(it) }
+                    freed += if (file.isFile) file.length() else 0L
+                    file.delete()
+                }
+                runCatching { cacheDir.listFiles()?.forEach { deleteRec(it) } }
+                runCatching { externalCacheDir?.listFiles()?.forEach { deleteRec(it) } }
+                toast("Caché borrada: ${"%.2f".format(freed / 1048576.0)} MB liberados 🧹")
+                refresh()
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
     private fun showTrackData(t: Track) {
         val bitrateKbps = when {
             t.bitrate > 0 -> t.bitrate / 1000
@@ -585,7 +770,8 @@ class MainActivity : AppCompatActivity() {
         if (t.trackNumber > 0) lines += "Pista: ${t.trackNumber % 1000}"
         if (t.genre.isNotBlank()) lines += "Género: ${t.genre}"
         if (t.folder.isNotBlank()) lines += "Carpeta: ${t.folder}"
-        lines += "Tipo: ${if (t.isRadio) "Radio en vivo" else "Archivo local"}"
+        lines += "Tipo: ${when { t.isRadio -> "Radio en vivo"; t.isVideo -> "Video local"; else -> "Archivo local" }}"
+        if (t.isVideo && t.width > 0 && t.height > 0) lines += "Resolución: ${t.width}x${t.height}"
         lines += "Formato: ${t.formatLabel}" + if (t.mimeType.isNotBlank()) " (${t.mimeType})" else ""
         if (t.isFlac) lines += "FLAC: sí, sin pérdida. Lo reproduce Android/Media3 si el archivo es compatible."
         if (t.durationMs > 0) lines += "Duración: ${formatTime(t.durationMs)}"
@@ -647,7 +833,7 @@ class MainActivity : AppCompatActivity() {
         if (!::root.isInitialized) return
         val p = palette()
         val tabs = listOf(R.id.btnInicio to Tab.INICIO, R.id.btnBiblioteca to Tab.BIBLIOTECA,
-            R.id.btnCategorias to Tab.CATEGORIAS, R.id.btnListas to Tab.LISTAS, R.id.btnRadio to Tab.RADIO)
+            R.id.btnCategorias to Tab.CATEGORIAS, R.id.btnListas to Tab.LISTAS, R.id.btnRadio to Tab.RADIO, R.id.btnVideos to Tab.VIDEOS)
         for ((id, t) in tabs) {
             val b = findViewById<Button>(id) ?: continue
             val active = t == tab
@@ -692,7 +878,7 @@ class MainActivity : AppCompatActivity() {
         if (direction < 0 && (openPlaylist != null || categoryValue != null || category != null)) {
             goBack(); return
         }
-        val order = listOf(Tab.INICIO, Tab.BIBLIOTECA, Tab.CATEGORIAS, Tab.LISTAS, Tab.RADIO)
+        val order = listOf(Tab.INICIO, Tab.BIBLIOTECA, Tab.CATEGORIAS, Tab.LISTAS, Tab.RADIO, Tab.VIDEOS)
         val next = (order.indexOf(tab) + direction).coerceIn(0, order.lastIndex)
         if (order[next] != tab) go(order[next])
     }
@@ -701,18 +887,20 @@ class MainActivity : AppCompatActivity() {
     private fun showMainMenu() {
         val options = arrayOf("🏠 Inicio", "🎵 Música (todas)", "🗂 Categorías", "🎸 Géneros",
             "🎤 Artistas", "💿 Álbumes", "📁 Carpetas", "🔥 Más reproducidas",
-            "⭐ Listas", "📻 Radio", "➕ Nueva lista", "📥 Importar M3U",
-            "ℹ Datos de la canción actual", "⚙ Personalización")
+            "⭐ Listas", "📻 Radio", "🎬 Videos", "➕ Nueva lista", "📥 Importar M3U",
+            "🎚 Ecualizador", "ℹ Datos de la canción actual", "⚙ Personalización")
         AlertDialog.Builder(this).setTitle("Tu Music Flow").setItems(options) { _, which ->
             when (which) {
                 0 -> go(Tab.INICIO); 1 -> go(Tab.BIBLIOTECA); 2 -> go(Tab.CATEGORIAS)
                 3 -> goCategory(Category.GENEROS); 4 -> goCategory(Category.ARTISTAS)
                 5 -> goCategory(Category.ALBUMES); 6 -> goCategory(Category.CARPETAS)
                 7 -> goCategory(Category.MAS); 8 -> go(Tab.LISTAS); 9 -> go(Tab.RADIO)
-                10 -> askNewPlaylist()
-                11 -> importM3u.launch(arrayOf("*/*"))
-                12 -> PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
-                13 -> showSettings()
+                10 -> go(Tab.VIDEOS)
+                11 -> askNewPlaylist()
+                12 -> importM3u.launch(arrayOf("*/*"))
+                13 -> showEqualizer()
+                14 -> PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
+                15 -> showSettings()
             }
         }.setNegativeButton("Cerrar", null).show()
     }
@@ -725,7 +913,9 @@ class MainActivity : AppCompatActivity() {
         val options = arrayOf(
             "🎨 Tema: $tema", "🖼 Portadas en lista: ${if (portadas) "sí" else "no"}",
             "🔠 Letra grande: ${if (grande) "sí" else "no"}", "🏠 Pantalla inicial: $inicial",
-            "👋 Nombre del saludo: ${prefs.getString("nombre", "Brandon")}"
+            "👋 Nombre del saludo: ${prefs.getString("nombre", "Brandon")}",
+            "🎚 Ecualizador: ${if (prefs.getBoolean("eq_enabled", false)) "activado" else "apagado"}",
+            "🧹 Borrar caché (sin borrar listas)"
         )
         AlertDialog.Builder(this).setTitle("Personalización").setItems(options) { _, which ->
             when (which) {
@@ -738,11 +928,13 @@ class MainActivity : AppCompatActivity() {
                 1 -> { prefs.edit().putBoolean("portadas", !portadas).apply(); refresh(); showSettings() }
                 2 -> { prefs.edit().putBoolean("letra_grande", !grande).apply(); recreate() }
                 3 -> {
-                    val pantallas = arrayOf("INICIO", "BIBLIOTECA", "CATEGORIAS", "LISTAS", "RADIO")
+                    val pantallas = arrayOf("INICIO", "BIBLIOTECA", "CATEGORIAS", "LISTAS", "RADIO", "VIDEOS")
                     AlertDialog.Builder(this).setTitle("Pantalla inicial").setItems(pantallas) { _, i ->
                         prefs.edit().putString("pantalla_inicial", pantallas[i]).apply(); toast("Queda para la próxima vez que abras la app")
                     }.show()
                 }
+                5 -> showEqualizer()
+                6 -> askClearCache()
                 4 -> {
                     val input = EditText(this).apply { setText(prefs.getString("nombre", "Brandon")); hint = "Tu nombre" }
                     AlertDialog.Builder(this).setTitle("Nombre del saludo").setView(input)
@@ -774,11 +966,19 @@ class MainActivity : AppCompatActivity() {
             grandeTitulo.text = track?.title ?: getString(R.string.reproduciendo_nada)
             grandeArtista.text = track?.subtitle.orEmpty()
             grandeDatos.text = track?.let {
-                listOf(it.formatLabel, it.genre, if (it.year > 0) it.year.toString() else "",
+                listOf(it.formatLabel, it.genre,
+                    if (it.isVideo && it.width > 0) "${it.width}x${it.height}" else "",
+                    if (it.year > 0) it.year.toString() else "",
                     if (it.durationMs > 0) formatTime(it.durationMs) else "",
                     if (it.folder.isNotBlank()) "📁 ${it.folder}" else "")
                     .filter { s -> s.isNotBlank() }.joinToString(" · ")
             }.orEmpty()
+            val esVideo = track?.isVideo == true
+            grandeVideo.visibility = if (esVideo) View.VISIBLE else View.GONE
+            grandePortada.visibility = if (esVideo) View.GONE else View.VISIBLE
+            if (esVideo) {
+                if (grandeVideo.player !== PlayerController.exoPlayer) grandeVideo.player = PlayerController.exoPlayer
+            } else if (grandeVideo.player != null) grandeVideo.player = null
             ArtworkLoader.load(this, track, grandePortada, 720)
             btnPlayGrande.text = btnPlay.text
             btnShuffleGrande.alpha = btnShuffle.alpha
