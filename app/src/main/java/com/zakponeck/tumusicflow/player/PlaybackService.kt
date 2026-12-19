@@ -180,7 +180,7 @@ class PlaybackService : Service() {
         // así SystemUI muestra controles de medios con progreso y portada.
         mediaSession?.sessionToken?.token?.let { token ->
             builder.addExtras(android.os.Bundle().apply {
-                putParcelable("android.mediaSession", token)
+                putParcelable("android.mediaSession", token as android.os.Parcelable)
             })
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
