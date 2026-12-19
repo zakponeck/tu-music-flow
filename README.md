@@ -112,3 +112,11 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - Buscar con filtros Todo/Pistas/Álbumes/Artistas/Géneros/Radios/Videos y búsquedas recientes.
 - Ajustes por secciones: Interfaz, Reproducción, Caché, Almacenamiento, Copia de seguridad (exportar/importar JSON local) y Acerca de.
 - Mini reproductor compacto encima de la navegación inferior; actualización encima conservando listas y ajustes.
+
+## v0.6.0 — pulido serio y firma consistente
+
+- **Firma consistente (importante):** hasta v0.5.2 cada compilación de GitHub Actions usaba una llave debug efímera distinta, por eso Android rechazaba actualizar encima aunque el paquete y versionCode fueran correctos. Desde v0.6.0 el APK se firma siempre con la llave propia de Tu Music Flow guardada como secreto de Actions (`TMF_KEYSTORE_*`, nunca en el repo). **Esta vez sí hay que desinstalar una vez** la versión anterior (firma distinta) e instalar v0.6.0; antes exporta tu copia en Ajustes → Copia de seguridad para conservar listas/favoritos y restáurala después. De v0.6.0 en adelante las actualizaciones sí van encima.
+- **Reproductor grande automático:** al tocar una canción (o aleatorio/favoritos/recientes) se abre en grande con animación suave; el mini reproductor compacto solo queda al salir con ⌄ o Atrás. Se puede apagar en Ajustes de reproducción.
+- **Ecualizador propio:** panel dentro del reproductor grande (ya no un diálogo del sistema que ocultaba opciones), presets propios Plano/Graves+/Rock/Pop/Vocal/Electrónica/Jazz/Clásica/Metal/Suave, bandas manuales audibles al mover, graves extra (BassBoost) y espacial (Virtualizer), todo guardado. Las bandas reales dependen del teléfono.
+- **Visualizador de barras propio** en el reproductor grande (permiso de micrófono solo para capturar la salida de la app; sin permiso queda en reposo).
+- **Diseño suave:** paneles y botones redondeados, mini reproductor compacto con play circular, botones sin partir texto (Favorito/A lista/Pantalla/Ecualiz.), animaciones al abrir/cerrar y al cambiar portada. Ideas de JetAudio/Poweramp/Symfonium, diseño y código originales.

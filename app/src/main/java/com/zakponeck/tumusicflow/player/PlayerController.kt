@@ -2,7 +2,9 @@ package com.zakponeck.tumusicflow.player
 
 import android.content.Context
 import android.media.audiofx.Equalizer
+import android.media.audiofx.BassBoost
 import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.Virtualizer
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.C
@@ -70,6 +72,12 @@ object PlayerController {
     private var eqSession: Int = 0
     private var loudness: LoudnessEnhancer? = null
     private var loudSession: Int = 0
+    private var bassBoost: BassBoost? = null
+    private var virtualizer: Virtualizer? = null
+    private var fxSession: Int = 0
+    var bassStrength: Short = 0
+    var virtualizerStrength: Short = 0
+    val audioSessionId: Int get() = player?.audioSessionId ?: 0
     private var appContext: Context? = null
     private var lastErrorUri: String? = null
     private var lastErrorAt: Long = 0L
@@ -125,6 +133,24 @@ object PlayerController {
         return equalizer
     }
 
+    /** Graves extra y espacial del ecualizador propio (0..1000). */
+    fun applyAudioFx(bass: Int, espacial: Int) {
+        bassStrength = bass.coerceIn(0, 1000).toShort()
+        virtualizerStrength = espacial.coerceIn(0, 1000).toShort()
+        val session = player?.audioSessionId ?: return
+        if (session == 0) return
+        if (fxSession != session) {
+            runCatching { bassBoost?.release() }; runCatching { virtualizer?.release() }
+            bassBoost = runCatching { BassBoost(0, session) }.getOrNull()
+            virtualizer = runCatching { Virtualizer(0, session) }.getOrNull()
+            fxSession = session
+        }
+        runCatching {
+            bassBoost?.setStrength(bassStrength); bassBoost?.enabled = bassStrength > 0
+            virtualizer?.setStrength(virtualizerStrength); virtualizer?.enabled = virtualizerStrength > 0
+        }
+    }
+
     private fun applyNormalize() {
         val session = player?.audioSessionId ?: return
         if (session == 0) return
@@ -147,7 +173,7 @@ object PlayerController {
             index = exo.currentMediaItemIndex
             crossfadeForIndex = -1
             current?.let { appContext?.let { ctx -> PlaybackService.start(ctx, it) } }
-            applyNormalize()
+            applyNormalize(); applyAudioFx(bassStrength.toInt(), virtualizerStrength.toInt())
             onChanged?.invoke()
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -283,8 +309,8 @@ object PlayerController {
         next.volume = 1f
         runCatching { old?.stop(); old?.release() }
         // La sesión de audio cambió: ecualizador/normalización se recrean.
-        eqSession = 0; loudSession = 0
-        applyNormalize()
+        eqSession = 0; loudSession = 0; fxSession = 0
+        applyNormalize(); applyAudioFx(bassStrength.toInt(), virtualizerStrength.toInt())
         current?.let { appContext?.let { ctx -> PlaybackService.start(ctx, it) } }
         onChanged?.invoke()
     }

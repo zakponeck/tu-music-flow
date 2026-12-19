@@ -40,6 +40,8 @@ import com.zakponeck.tumusicflow.data.MusicRepository
 import com.zakponeck.tumusicflow.data.PlaylistStore
 import com.zakponeck.tumusicflow.data.Track
 import com.zakponeck.tumusicflow.player.PlayerController
+import com.zakponeck.tumusicflow.ui.VisualizerView
+import android.view.animation.DecelerateInterpolator
 import java.util.Calendar
 import kotlin.random.Random
 
@@ -90,11 +92,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var nowData: TextView
     private lateinit var nowArt: ImageView
     private lateinit var seek: SeekBar
-    private lateinit var timeNow: TextView
-    private lateinit var timeTotal: TextView
     private lateinit var btnPlay: Button
-    private lateinit var btnShuffle: Button
-    private lateinit var btnRepeat: Button
     private lateinit var panelGrande: View
     private lateinit var filaRuta: View
     private lateinit var ruta: TextView
@@ -112,6 +110,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnRepeatGrande: Button
     private lateinit var btnFavoritoGrande: Button
     private lateinit var grandeVideo: PlayerView
+    private lateinit var visualizador: VisualizerView
+    private var ultimoUriPortada: String? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var seeking = false
@@ -123,11 +123,9 @@ class MainActivity : AppCompatActivity() {
                     seek.max = dur; seek.progress = PlayerController.positionMs
                     if (::grandeSeek.isInitialized) { grandeSeek.max = dur; grandeSeek.progress = PlayerController.positionMs }
                 }
-                timeNow.text = formatTime(PlayerController.positionMs.toLong())
-                timeTotal.text = if (PlayerController.current?.isRadio == true) "EN VIVO" else formatTime(dur.toLong())
                 if (::grandeTiempoActual.isInitialized) {
-                    grandeTiempoActual.text = timeNow.text
-                    grandeTiempoTotal.text = timeTotal.text
+                    grandeTiempoActual.text = formatTime(PlayerController.positionMs.toLong())
+                    grandeTiempoTotal.text = if (PlayerController.current?.isRadio == true) "EN VIVO" else formatTime(dur.toLong())
                 }
             }
             handler.postDelayed(this, 500)
@@ -187,9 +185,7 @@ class MainActivity : AppCompatActivity() {
         searchBox = findViewById(R.id.buscar); nowTitle = findViewById(R.id.ahoraTitulo)
         nowArtist = findViewById(R.id.ahoraArtista); nowData = findViewById(R.id.ahoraDatos)
         nowArt = findViewById(R.id.ahoraPortada); seek = findViewById(R.id.progreso)
-        timeNow = findViewById(R.id.tiempoActual); timeTotal = findViewById(R.id.tiempoTotal)
-        btnPlay = findViewById(R.id.btnPlay); btnShuffle = findViewById(R.id.btnAleatorio)
-        btnRepeat = findViewById(R.id.btnRepetir)
+        btnPlay = findViewById(R.id.btnPlay)
         panelGrande = findViewById(R.id.panelGrande); filaRuta = findViewById(R.id.filaRuta)
         ruta = findViewById(R.id.ruta)
         btnAccion1 = findViewById(R.id.btnNuevaLista); btnAccion2 = findViewById(R.id.btnImportar)
@@ -198,7 +194,7 @@ class MainActivity : AppCompatActivity() {
         grandeSeek = findViewById(R.id.grandeProgreso)
         grandeTiempoActual = findViewById(R.id.grandeTiempoActual); grandeTiempoTotal = findViewById(R.id.grandeTiempoTotal)
         btnPlayGrande = findViewById(R.id.btnPlayGrande); btnShuffleGrande = findViewById(R.id.btnAleatorioGrande)
-        btnRepeatGrande = findViewById(R.id.btnRepetirGrande); btnFavoritoGrande = findViewById(R.id.btnFavoritoGrande); grandeVideo = findViewById(R.id.grandeVideo)
+        btnRepeatGrande = findViewById(R.id.btnRepetirGrande); btnFavoritoGrande = findViewById(R.id.btnFavoritoGrande); grandeVideo = findViewById(R.id.grandeVideo); visualizador = findViewById(R.id.visualizador)
         radio = runCatching { MusicRepository.loadBundledRadio(this) }.getOrDefault(emptyList())
 
         findViewById<Button>(R.id.navInicio).setOnClickListener { go(Tab.INICIO) }
@@ -234,17 +230,14 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnAleatorioInicio).setOnClickListener {
             if (library.isEmpty()) toast("Todavía no cargó tu biblioteca") else {
                 PlayerController.shuffle = true
-                PlayerController.playQueue(this, library, Random.nextInt(library.size))
+                playAndOpen( library, Random.nextInt(library.size))
             }
         }
         findViewById<Button>(R.id.btnFavoritosInicio).setOnClickListener {
             val favs = store.tracks(PlaylistStore.FAVORITES)
-            if (favs.isEmpty()) toast("Aún no tienes favoritos ⭐") else PlayerController.playQueue(this, favs, 0)
+            if (favs.isEmpty()) toast("Aún no tienes favoritos ⭐") else playAndOpen( favs, 0)
         }
         findViewById<Button>(R.id.btnRadioInicio).setOnClickListener { go(Tab.RADIO) }
-        findViewById<Button>(R.id.btnDatos).setOnClickListener {
-            PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
-        }
         panelReproductor.setOnClickListener { openFullPlayer() }
         findViewById<Button>(R.id.btnCerrarGrande).setOnClickListener { closeFullPlayer() }
         findViewById<Button>(R.id.btnPantallaCompleta).setOnClickListener { toggleFullscreen() }
@@ -255,8 +248,18 @@ class MainActivity : AppCompatActivity() {
         btnPlayGrande.setOnClickListener { btnPlay.performClick() }
         findViewById<Button>(R.id.btnSiguienteGrande).setOnClickListener { PlayerController.next() }
         findViewById<Button>(R.id.btnAnteriorGrande).setOnClickListener { PlayerController.previous() }
-        btnShuffleGrande.setOnClickListener { btnShuffle.performClick() }
-        btnRepeatGrande.setOnClickListener { btnRepeat.performClick() }
+        btnShuffleGrande.setOnClickListener {
+            PlayerController.shuffle = !PlayerController.shuffle; updatePlayerUi()
+            toast(if (PlayerController.shuffle) "Aleatorio activado 🔀" else "Aleatorio apagado")
+        }
+        btnRepeatGrande.setOnClickListener {
+            val mode = PlayerController.cycleRepeat(); updatePlayerUi()
+            toast(when (mode) {
+                PlayerController.Repeat.OFF -> "Repetir apagado"
+                PlayerController.Repeat.ALL -> "Repetir todo 🔁"
+                PlayerController.Repeat.ONE -> "Repetir esta canción 🔂"
+            })
+        }
         btnFavoritoGrande.setOnClickListener {
             val t = PlayerController.current ?: return@setOnClickListener
             toast(if (store.addFavorite(t)) getString(R.string.agregada_favoritos) else "Ya estaba en Favoritos ⭐")
@@ -274,30 +277,11 @@ class MainActivity : AppCompatActivity() {
         })
 
         btnPlay.setOnClickListener {
-            if (PlayerController.current == null && visible.isNotEmpty()) PlayerController.playQueue(this, visible, 0)
+            if (PlayerController.current == null && visible.isNotEmpty()) playAndOpen( visible, 0)
             else PlayerController.toggle()
         }
         findViewById<Button>(R.id.btnSiguiente).setOnClickListener { PlayerController.next() }
-        findViewById<Button>(R.id.btnAnterior).setOnClickListener { PlayerController.previous() }
-        btnShuffle.setOnClickListener {
-            PlayerController.shuffle = !PlayerController.shuffle; updatePlayerUi()
-            toast(if (PlayerController.shuffle) "Aleatorio activado 🔀" else "Aleatorio apagado")
-        }
-        btnRepeat.setOnClickListener {
-            val mode = PlayerController.cycleRepeat(); updatePlayerUi()
-            toast(when (mode) {
-                PlayerController.Repeat.OFF -> "Repetir apagado"
-                PlayerController.Repeat.ALL -> "Repetir todo 🔁"
-                PlayerController.Repeat.ONE -> "Repetir esta canción 🔂"
-            })
-        }
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) timeNow.text = formatTime(progress.toLong())
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) { seeking = true }
-            override fun onStopTrackingTouch(sb: SeekBar?) { seeking = false; PlayerController.seekTo(seek.progress) }
-        })
+        seek.isEnabled = false
         searchBox.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) { refresh() }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -358,19 +342,49 @@ class MainActivity : AppCompatActivity() {
         tab = Tab.CATEGORIAS; openPlaylist = null; category = cat; categoryValue = null
         refresh(); animateList(1)
     }
+    /** Al reproducir se abre el reproductor grande (ajustable); el mini solo queda al salir. */
+    private fun playAndOpen(tracks: List<Track>, index: Int) {
+        PlayerController.playQueue(this, tracks, index)
+        if (prefs.getBoolean("abrir_reproductor_auto", true)) openFullPlayer()
+    }
     private fun openFullPlayer() {
         if (PlayerController.current == null) { toast("Elige una canción y luego toca el reproductor para abrirlo en grande 🎵"); return }
+        if (panelGrande.visibility == View.VISIBLE) { updatePlayerUi(); return }
         panelGrande.visibility = View.VISIBLE; updatePlayerUi()
-        panelGrande.alpha = 0f; panelGrande.translationY = 60f
-        panelGrande.animate().alpha(1f).translationY(0f).setDuration(220).start()
+        panelGrande.alpha = 0f; panelGrande.translationY = 90f; panelGrande.scaleX = 0.97f; panelGrande.scaleY = 0.97f
+        panelGrande.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+            .setDuration(300).setInterpolator(DecelerateInterpolator()).start()
+        attachVisualizer()
+    }
+    private fun attachVisualizer() {
+        if (PlayerController.current?.isVideo == true) { visualizador.visibility = View.GONE; return }
+        visualizador.visibility = View.VISIBLE
+        visualizador.accentColor = palette().accent
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            visualizador.attach(PlayerController.audioSessionId)
+        } else {
+            // Sin permiso el visualizador queda en reposo; se pide una vez al abrir en grande.
+            if (!prefs.getBoolean("vis_permiso_pedido", false)) {
+                prefs.edit().putBoolean("vis_permiso_pedido", true).apply()
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 77)
+            }
+        }
+    }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 77 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED &&
+            panelGrande.visibility == View.VISIBLE) attachVisualizer()
     }
     /** Atrás por niveles: reproductor grande → grupo → categorías → lista. */
     private fun closeFullPlayer() {
         if (pantallaCompleta) toggleFullscreen()
         if (::grandeVideo.isInitialized) grandeVideo.player = null
-        panelGrande.animate().alpha(0f).translationY(40f).setDuration(180).withEndAction {
-            panelGrande.visibility = View.GONE; panelGrande.alpha = 1f; panelGrande.translationY = 0f
-        }.start()
+        visualizador.release()
+        panelGrande.animate().alpha(0f).translationY(70f).scaleX(0.98f).scaleY(0.98f)
+            .setDuration(240).setInterpolator(DecelerateInterpolator()).withEndAction {
+                panelGrande.visibility = View.GONE; panelGrande.alpha = 1f; panelGrande.translationY = 0f
+                panelGrande.scaleX = 1f; panelGrande.scaleY = 1f
+            }.start()
     }
     private fun toggleFullscreen() {
         pantallaCompleta = !pantallaCompleta
@@ -427,7 +441,7 @@ class MainActivity : AppCompatActivity() {
             Tab.CATEGORIAS -> {
                 if (visible.isEmpty()) toast("Abre una categoría primero 🗂") else {
                     PlayerController.shuffle = true
-                    PlayerController.playQueue(this, visible, Random.nextInt(visible.size))
+                    playAndOpen( visible, Random.nextInt(visible.size))
                 }
             }
             Tab.LISTAS -> { openPlaylist = PlaylistStore.FAVORITES; refresh() }
@@ -665,9 +679,8 @@ class MainActivity : AppCompatActivity() {
     private fun playRow(row: Row) {
         val track = row.track ?: return
         val index = visible.indexOfFirst { it.uri == track.uri }
-        if (index >= 0) PlayerController.playQueue(this, visible, index)
-        else PlayerController.playQueue(this, listOf(track), 0)
-        if (track.isVideo) openFullPlayer()
+        if (index >= 0) playAndOpen( visible, index)
+        else playAndOpen( listOf(track), 0)
     }
 
     private fun onRowLongClicked(position: Int): Boolean {
@@ -694,105 +707,194 @@ class MainActivity : AppCompatActivity() {
         }.show()
     }
 
-    /** Aplica ecualizador guardado (activado, preset o bandas) si hay sesión de audio. */
+    // ---------- Ecualizador propio Tu Music Flow ----------
+    // Presets propios (curvas en dB a 31/62/125/250/500/1k/2k/4k/8k/16k Hz),
+    // interpolados a las bandas reales del teléfono. Ideas de reproductores
+    // clásicos (JetAudio/Poweramp), curvas y código originales.
+    private val eqPresetsPropios: List<Pair<String, FloatArray>> = listOf(
+        "Plano" to floatArrayOf(0f,0f,0f,0f,0f,0f,0f,0f,0f,0f),
+        "Graves+" to floatArrayOf(6f,5f,4f,2f,0f,0f,0f,1f,2f,3f),
+        "Rock" to floatArrayOf(5f,4f,2f,0f,-1f,1f,3f,4f,5f,5f),
+        "Pop" to floatArrayOf(2f,3f,4f,3f,1f,0f,2f,3f,4f,3f),
+        "Vocal" to floatArrayOf(-2f,-1f,0f,2f,4f,4f,3f,2f,1f,0f),
+        "Electrónica" to floatArrayOf(6f,5f,3f,0f,-2f,1f,3f,4f,5f,6f),
+        "Jazz" to floatArrayOf(3f,3f,2f,2f,1f,1f,2f,3f,3f,4f),
+        "Clásica" to floatArrayOf(3f,2f,1f,0f,0f,0f,1f,2f,3f,4f),
+        "Metal" to floatArrayOf(6f,5f,3f,1f,-2f,0f,3f,5f,6f,6f),
+        "Suave" to floatArrayOf(2f,2f,1f,0f,0f,0f,0f,-1f,-2f,-3f)
+    )
+    private val eqFreqsRef = floatArrayOf(31f,62f,125f,250f,500f,1000f,2000f,4000f,8000f,16000f)
+
+    private fun eqCurveDb(curve: FloatArray, freqHz: Float): Float {
+        if (freqHz <= eqFreqsRef.first()) return curve.first()
+        if (freqHz >= eqFreqsRef.last()) return curve.last()
+        for (i in 0 until eqFreqsRef.lastIndex) {
+            if (freqHz in eqFreqsRef[i]..eqFreqsRef[i+1]) {
+                val f = (kotlin.math.ln(freqHz/eqFreqsRef[i]) / kotlin.math.ln(eqFreqsRef[i+1]/eqFreqsRef[i])).toFloat()
+                return curve[i] + (curve[i+1]-curve[i]) * f
+            }
+        }
+        return 0f
+    }
+
+    /** Aplica ecualizador propio guardado (preset o bandas) + graves/espacial. */
     private fun applyEqualizerSettings() {
+        PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0))
         val eq = PlayerController.equalizer() ?: return
         runCatching {
-            eq.enabled = prefs.getBoolean("eq_enabled", false)
-            if (!eq.enabled) return
+            val enabled = prefs.getBoolean("eq_enabled", false)
+            eq.enabled = enabled
+            if (!enabled) return
             val bands = prefs.getString("eq_bands", null)
-            val preset = prefs.getInt("eq_preset", -1)
-            if (!bands.isNullOrBlank()) {
-                val levels = bands.split(",").mapNotNull { it.toShortOrNull() }
-                for (i in 0 until minOf(levels.size, eq.numberOfBands.toInt())) {
-                    eq.setBandLevel(i.toShort(), levels[i].coerceIn(eq.bandLevelRange[0], eq.bandLevelRange[1]))
+            val own = prefs.getString("eq_own_preset", null)
+            val legacy = prefs.getInt("eq_preset", -1)
+            when {
+                !bands.isNullOrBlank() -> {
+                    val levels = bands.split(",").mapNotNull { it.toShortOrNull() }
+                    for (i in 0 until minOf(levels.size, eq.numberOfBands.toInt())) {
+                        eq.setBandLevel(i.toShort(), levels[i].coerceIn(eq.bandLevelRange[0], eq.bandLevelRange[1]))
+                    }
                 }
-            } else if (preset in 0 until eq.numberOfPresets) {
-                eq.usePreset(preset.toShort())
+                own != null -> {
+                    val curve = eqPresetsPropios.firstOrNull { it.first == own }?.second ?: return@runCatching
+                    for (i in 0 until eq.numberOfBands) {
+                        val db = eqCurveDb(curve, eq.getCenterFreq(i.toShort()) / 1000f)
+                        eq.setBandLevel(i.toShort(), (db * 100).toInt().toShort()
+                            .coerceIn(eq.bandLevelRange[0], eq.bandLevelRange[1]))
+                    }
+                }
+                legacy in 0 until eq.numberOfPresets -> eq.usePreset(legacy.toShort())
             }
         }
     }
 
     private fun showEqualizer() {
-        val eq = PlayerController.equalizer()
-        if (eq == null) {
-            toast("Reproduce una canción primero para activar el ecualizador 🎚")
+        if (PlayerController.current == null) {
+            toast("Reproduce una canción primero para activar el ecualizador 🎚"); return
+        }
+        openFullPlayer()
+        val panel = findViewById<View>(R.id.panelEcualizador)
+        if (panel.visibility == View.VISIBLE) {
+            panel.animate().alpha(0f).setDuration(160).withEndAction {
+                panel.visibility = View.GONE; panel.alpha = 1f
+            }.start()
             return
         }
-        val estado = if (prefs.getBoolean("eq_enabled", false)) "activado" else "apagado"
-        val options = arrayOf(
-            "🎚 Ecualizador: $estado (toca para cambiar)",
-            "🎛 Presets del teléfono (${eq.numberOfPresets})",
-            "📊 Bandas manuales (${eq.numberOfBands} bandas)",
-            "↩ Restablecer (plano)"
-        )
-        AlertDialog.Builder(this).setTitle("Ecualizador")
-            .setMessage("Ecualizador del sistema Android. Bandas y presets dependen de tu teléfono; algunos equipos lo limitan con audífonos Bluetooth.")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> {
-                        val nuevo = !prefs.getBoolean("eq_enabled", false)
-                        prefs.edit().putBoolean("eq_enabled", nuevo).apply()
-                        applyEqualizerSettings()
-                        toast(if (nuevo) "Ecualizador activado 🎚" else "Ecualizador apagado")
-                    }
-                    1 -> {
-                        val names = (0 until eq.numberOfPresets).map { eq.getPresetName(it.toShort()) }.toTypedArray()
-                        if (names.isEmpty()) toast("Tu teléfono no trae presets") else
-                            AlertDialog.Builder(this).setTitle("Preset").setItems(names) { _, i ->
-                                prefs.edit().putBoolean("eq_enabled", true)
-                                    .putInt("eq_preset", i).remove("eq_bands").apply()
-                                applyEqualizerSettings(); toast("Preset: ${names[i]} 🎛")
-                            }.show()
-                    }
-                    2 -> showEqualizerBands(eq)
-                    3 -> {
-                        prefs.edit().remove("eq_bands").remove("eq_preset").apply()
-                        runCatching {
-                            for (i in 0 until eq.numberOfBands) eq.setBandLevel(i.toShort(), 0)
-                        }
-                        toast("Ecualizador plano ↩")
-                    }
-                }
-            }.setNegativeButton("Cerrar", null).show()
+        buildEqualizerPanel()
+        panel.visibility = View.VISIBLE
+        panel.alpha = 0f; panel.translationY = 30f
+        panel.animate().alpha(1f).translationY(0f).setDuration(260)
+            .setInterpolator(DecelerateInterpolator()).start()
+        (panel.parent?.parent as? ScrollView)?.post {
+            (panel.parent?.parent as? ScrollView)?.smoothScrollTo(0, panel.top)
+        }
     }
 
-    private fun showEqualizerBands(eq: android.media.audiofx.Equalizer) {
-        val container = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 24)
+    private fun buildEqualizerPanel() {
+        val eq = PlayerController.equalizer()
+        val estado = findViewById<TextView>(R.id.eqEstado)
+        val btnOnOff = findViewById<Button>(R.id.btnEqOnOff)
+        val presetsBox = findViewById<android.widget.LinearLayout>(R.id.eqPresets)
+        val bandasBox = findViewById<android.widget.LinearLayout>(R.id.eqBandas)
+        val graves = findViewById<SeekBar>(R.id.eqGraves)
+        val espacial = findViewById<SeekBar>(R.id.eqEspacial)
+        val p = palette()
+        fun refreshEstado() {
+            val on = prefs.getBoolean("eq_enabled", false)
+            btnOnOff.text = if (on) "Activado ✓" else "Apagado"
+            btnOnOff.backgroundTintList = ColorStateList.valueOf(if (on) p.accent else p.surface)
+            val nombre = prefs.getString("eq_own_preset", null)
+                ?: if (!prefs.getString("eq_bands", null).isNullOrBlank()) "Manual" else "Plano"
+            estado.text = if (eq == null) "Tu teléfono no expuso ecualizador para esta sesión."
+                else "Preset: $nombre · ${eq.numberOfBands} bandas · se escucha al mover y se guarda solo."
         }
-        val min = eq.bandLevelRange[0].toInt(); val max = eq.bandLevelRange[1].toInt()
-        for (band in 0 until eq.numberOfBands) {
-            val freqHz = eq.getCenterFreq(band.toShort()) / 1000
-            val label = TextView(this)
-            fun labelText(level: Int) =
-                if (freqHz >= 1000) "${freqHz / 1000} kHz · ${"%.1f".format(level / 100.0)} dB"
-                else "$freqHz Hz · ${"%.1f".format(level / 100.0)} dB"
-            label.text = labelText(eq.getBandLevel(band.toShort()).toInt())
-            val seekBar = SeekBar(this).apply {
-                this.max = max - min
-                progress = eq.getBandLevel(band.toShort()).toInt() - min
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                        if (!fromUser) return
-                        val level = (progress + min).toShort()
-                        runCatching { eq.setBandLevel(band.toShort(), level) }
-                        label.text = labelText(level.toInt())
-                        val levels = (0 until eq.numberOfBands).map { eq.getBandLevel(it.toShort()).toString() }
-                        prefs.edit().putBoolean("eq_enabled", true)
-                            .putString("eq_bands", levels.joinToString(",")).remove("eq_preset").apply()
-                        runCatching { eq.enabled = true }
-                    }
-                    override fun onStartTrackingTouch(sb: SeekBar?) {}
-                    override fun onStopTrackingTouch(sb: SeekBar?) {}
-                })
+        btnOnOff.setOnClickListener {
+            prefs.edit().putBoolean("eq_enabled", !prefs.getBoolean("eq_enabled", false)).apply()
+            applyEqualizerSettings(); refreshEstado()
+        }
+        presetsBox.removeAllViews()
+        for ((nombre, _) in eqPresetsPropios) {
+            val chip = Button(this).apply {
+                text = nombre; textSize = 13f; maxLines = 1; isSingleLine = true
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)
+                ).apply { marginEnd = dp(8) }
+                setBackgroundResource(R.drawable.bg_chip)
+                val activo = prefs.getString("eq_own_preset", null) == nombre &&
+                    prefs.getString("eq_bands", null).isNullOrBlank()
+                backgroundTintList = ColorStateList.valueOf(if (activo) p.accent else p.surface)
+                setTextColor(if (activo) Color.WHITE else p.text)
+                setOnClickListener {
+                    prefs.edit().putBoolean("eq_enabled", true)
+                        .putString("eq_own_preset", nombre).remove("eq_bands").remove("eq_preset").apply()
+                    applyEqualizerSettings(); buildEqualizerPanel()
+                    toast("Preset $nombre 🎚")
+                }
             }
-            container.addView(label); container.addView(seekBar)
+            presetsBox.addView(chip)
         }
-        AlertDialog.Builder(this).setTitle("Bandas del ecualizador")
-            .setView(ScrollView(this).apply { addView(container) })
-            .setPositiveButton("Listo", null).show()
+        bandasBox.removeAllViews()
+        if (eq != null) {
+            val min = eq.bandLevelRange[0].toInt(); val max = eq.bandLevelRange[1].toInt()
+            for (band in 0 until eq.numberOfBands) {
+                val freqHz = eq.getCenterFreq(band.toShort()) / 1000
+                val fila = android.widget.LinearLayout(this).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                }
+                val etiqueta = TextView(this).apply {
+                    text = if (freqHz >= 1000) "${freqHz / 1000}k" else "$freqHz"
+                    setTextColor(p.soft); textSize = 12f
+                    layoutParams = android.widget.LinearLayout.LayoutParams(dp(44),
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT)
+                }
+                val valor = TextView(this).apply {
+                    setTextColor(p.text); textSize = 12f; gravity = android.view.Gravity.END
+                    layoutParams = android.widget.LinearLayout.LayoutParams(dp(64),
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT)
+                    text = "%.1f dB".format(eq.getBandLevel(band.toShort()) / 100.0)
+                }
+                val seekBar = SeekBar(this).apply {
+                    this.max = max - min
+                    progress = eq.getBandLevel(band.toShort()).toInt() - min
+                    layoutParams = android.widget.LinearLayout.LayoutParams(0,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    progressTintList = ColorStateList.valueOf(p.accent)
+                    thumbTintList = ColorStateList.valueOf(p.accent)
+                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                            if (!fromUser) return
+                            val level = (progress + min).toShort()
+                            runCatching { eq.setBandLevel(band.toShort(), level); eq.enabled = true }
+                            valor.text = "%.1f dB".format(level / 100.0)
+                            val levels = (0 until eq.numberOfBands).map { eq.getBandLevel(it.toShort()).toString() }
+                            prefs.edit().putBoolean("eq_enabled", true)
+                                .putString("eq_bands", levels.joinToString(","))
+                                .remove("eq_own_preset").remove("eq_preset").apply()
+                            refreshEstado()
+                        }
+                        override fun onStartTrackingTouch(sb: SeekBar?) {}
+                        override fun onStopTrackingTouch(sb: SeekBar?) {}
+                    })
+                }
+                fila.addView(etiqueta); fila.addView(seekBar); fila.addView(valor)
+                bandasBox.addView(fila)
+            }
+        }
+        graves.progress = prefs.getInt("eq_bass", 0)
+        espacial.progress = prefs.getInt("eq_virt", 0)
+        fun fxListener(key: String) = object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                prefs.edit().putInt(key, progress).apply()
+                PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0))
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        }
+        graves.setOnSeekBarChangeListener(fxListener("eq_bass"))
+        espacial.setOnSeekBarChangeListener(fxListener("eq_virt"))
+        refreshEstado()
     }
 
     /** Borra caché de portadas/temporales. NO borra listas, favoritos ni ajustes. */
@@ -836,10 +938,10 @@ class MainActivity : AppCompatActivity() {
             "⏩ Velocidad: ${speed}x",
             "🔊 Normalización de volumen: ${if (normalize) "sí (aprox. +3 dB)" else "no"}",
             "🌙 Temporizador de sueño: ${if (sleepMin > 0) "quedan ~$sleepMin min" else "apagado"}",
+            "🖥 Abrir reproductor grande al reproducir: ${if (prefs.getBoolean("abrir_reproductor_auto", true)) "sí" else "no"}",
             "ℹ Gapless: siempre activo con crossfade apagado"
         )
         AlertDialog.Builder(this).setTitle("Ajustes de reproducción")
-            .setMessage("Gapless y crossfade no van juntos: con crossfade apagado, ExoPlayer pasa sin hueco (mejor mismo códec/muestreo); con crossfade, las canciones se mezclan unos segundos (solo audio local, no radio/video).")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> {
@@ -869,7 +971,12 @@ class MainActivity : AppCompatActivity() {
                         showPlaybackSettings()
                     }
                     4 -> showSleepTimer()
-                    5 -> toast("Gapless activo: deja crossfade apagado para paso sin hueco 🎵")
+                    5 -> {
+                        prefs.edit().putBoolean("abrir_reproductor_auto",
+                            !prefs.getBoolean("abrir_reproductor_auto", true)).apply()
+                        showPlaybackSettings()
+                    }
+                    6 -> toast("Gapless activo: deja crossfade apagado para paso sin hueco 🎵")
                 }
             }.setNegativeButton("Cerrar", null).show()
     }
@@ -1063,7 +1170,7 @@ class MainActivity : AppCompatActivity() {
             val cont = PlayerController.current ?: store.recents().firstOrNull()
             if (cont != null) card("▶ Continuar", cont.title, cont) {
                 if (PlayerController.current?.uri == cont.uri) openFullPlayer()
-                else PlayerController.playQueue(this, listOf(cont), 0)
+                else playAndOpen( listOf(cont), 0)
             }
         }
         if (prefs.getBoolean("inicio_albumes", true)) {
@@ -1072,10 +1179,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (prefs.getBoolean("inicio_recientes", true)) {
-            store.recents().take(6).forEach { t -> card(t.title, "🕘 Reciente", t) { PlayerController.playQueue(this, store.recents(), store.recents().indexOf(t).coerceAtLeast(0)) } }
+            store.recents().take(6).forEach { t -> card(t.title, "🕘 Reciente", t) { playAndOpen( store.recents(), store.recents().indexOf(t).coerceAtLeast(0)) } }
         }
         if (prefs.getBoolean("inicio_mas", true)) {
-            mostPlayed().take(6).forEach { t -> card(t.title, "🔥 Más reproducida", t) { PlayerController.playQueue(this, mostPlayed(), mostPlayed().indexOf(t).coerceAtLeast(0)) } }
+            mostPlayed().take(6).forEach { t -> card(t.title, "🔥 Más reproducida", t) { playAndOpen( mostPlayed(), mostPlayed().indexOf(t).coerceAtLeast(0)) } }
         }
         if (box.childCount == 0) card("🎵 Tu biblioteca", "${library.size} canciones", library.firstOrNull()) { go(Tab.BIBLIOTECA) }
     }
@@ -1211,15 +1318,12 @@ class MainActivity : AppCompatActivity() {
         nowArtist.text = track?.subtitle.orEmpty()
         nowData.text = track?.let {
             listOf(it.formatLabel, if (it.durationMs > 0) formatTime(it.durationMs) else "",
-                if (it.year > 0) it.year.toString() else "", "toca para abrir en grande ⌃")
+                if (it.year > 0) it.year.toString() else "")
                 .filter { s -> s.isNotBlank() }.joinToString(" · ")
-        } ?: "Toca el reproductor para abrirlo en grande ⌃"
+        } ?: "Toca una canción para reproducir"
         ArtworkLoader.load(this, track, nowArt, 288)
         btnPlay.text = if (PlayerController.isPlaying) "⏸" else "▶"
-        btnShuffle.alpha = if (PlayerController.shuffle) 1f else 0.45f
-        btnRepeat.alpha = if (PlayerController.repeat == PlayerController.Repeat.OFF) 0.45f else 1f
-        btnRepeat.text = if (PlayerController.repeat == PlayerController.Repeat.ONE) "🔂" else "🔁"
-        seek.isEnabled = track != null && !track.isRadio
+        seek.isEnabled = false
         if (track?.isRadio == true) { seek.max = 100; seek.progress = 100 }
         if (::grandeTitulo.isInitialized) {
             grandeTitulo.text = track?.title ?: getString(R.string.reproduciendo_nada)
@@ -1240,13 +1344,20 @@ class MainActivity : AppCompatActivity() {
             } else if (grandeVideo.player != null) grandeVideo.player = null
             ArtworkLoader.load(this, track, grandePortada, 720)
             btnPlayGrande.text = btnPlay.text
-            btnShuffleGrande.alpha = btnShuffle.alpha
-            btnRepeatGrande.alpha = btnRepeat.alpha
-            btnRepeatGrande.text = btnRepeat.text
-            grandeSeek.isEnabled = seek.isEnabled
+            btnShuffleGrande.alpha = if (PlayerController.shuffle) 1f else 0.45f
+            btnRepeatGrande.alpha = if (PlayerController.repeat == PlayerController.Repeat.OFF) 0.45f else 1f
+            btnRepeatGrande.text = if (PlayerController.repeat == PlayerController.Repeat.ONE) "🔂" else "🔁"
+            grandeSeek.isEnabled = track != null && !track.isRadio
+            if (panelGrande.visibility == View.VISIBLE && track?.isVideo != true) attachVisualizer()
+            if (track != null && track.uri != ultimoUriPortada) {
+                ultimoUriPortada = track.uri
+                grandePortada.alpha = 0.25f; grandePortada.scaleX = 0.96f; grandePortada.scaleY = 0.96f
+                grandePortada.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320)
+                    .setInterpolator(DecelerateInterpolator()).start()
+            }
             if (track?.isRadio == true) { grandeSeek.max = 100; grandeSeek.progress = 100 }
             val esFav = track != null && store.tracks(PlaylistStore.FAVORITES).any { it.uri == track.uri }
-            btnFavoritoGrande.text = if (esFav) "⭐ En Favoritos" else "⭐ Favorito"
+            btnFavoritoGrande.text = if (esFav) "⭐\nEn favs." else "⭐\nFavorito"
         }
     }
 

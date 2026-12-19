@@ -11,12 +11,32 @@ android {
         applicationId = "com.zakponeck.tumusicflow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.5.2"
+        versionCode = 9
+        versionName = "0.6.0"
     }
 
+    // Firma consistente: en Actions llega por secretos (TMF_KEYSTORE_*); sin eso, debug efímero local.
+    signingConfigs {
+        create("consistente") {
+            val ks = System.getenv("TMF_KEYSTORE_FILE")
+            if (!ks.isNullOrBlank() && file(ks).exists()) {
+                storeFile = file(ks)
+                storePassword = System.getenv("TMF_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("TMF_KEY_ALIAS") ?: "tumusicflow"
+                keyPassword = System.getenv("TMF_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (!System.getenv("TMF_KEYSTORE_FILE").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("consistente")
+            }
+        }
         release {
+            if (!System.getenv("TMF_KEYSTORE_FILE").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("consistente")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
