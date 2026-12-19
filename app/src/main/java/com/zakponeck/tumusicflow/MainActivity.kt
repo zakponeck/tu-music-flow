@@ -284,6 +284,13 @@ class MainActivity : AppCompatActivity() {
             applyEqualizerSettings()
             updatePlayerUi()
         } }
+        PlayerController.configure(
+            prefs.getInt("crossfade_sec", 0),
+            prefs.getBoolean("fade_play_pause", true),
+            prefs.getFloat("speed", 1f),
+            prefs.getBoolean("normalize", false)
+        )
+        PlayerController.onSleepEnd = { runOnUiThread { toast("Temporizador de sueño: reproducción pausada 🌙") } }
         PlayerController.onError = { track -> runOnUiThread {
             toast(getString(if (track?.isRadio == true) R.string.error_radio else R.string.error_local))
         } }
@@ -756,6 +763,77 @@ class MainActivity : AppCompatActivity() {
             }.setNegativeButton("Cancelar", null).show()
     }
 
+    private fun applyPlaybackSettings() {
+        PlayerController.configure(
+            prefs.getInt("crossfade_sec", 0),
+            prefs.getBoolean("fade_play_pause", true),
+            prefs.getFloat("speed", 1f),
+            prefs.getBoolean("normalize", false)
+        )
+    }
+
+    /** Ajustes de reproducción (ideas tipo Symfonium, código propio). */
+    private fun showPlaybackSettings() {
+        val crossfade = prefs.getInt("crossfade_sec", 0)
+        val fade = prefs.getBoolean("fade_play_pause", true)
+        val speed = prefs.getFloat("speed", 1f)
+        val normalize = prefs.getBoolean("normalize", false)
+        val sleepMin = (PlayerController.sleepRemainingMs / 60000).toInt()
+        val options = arrayOf(
+            "🔀 Crossfade entre canciones: ${if (crossfade == 0) "apagado (gapless)" else "$crossfade s"}",
+            "🎚 Fundido al pausar/reproducir: ${if (fade) "sí" else "no"}",
+            "⏩ Velocidad: ${speed}x",
+            "🔊 Normalización de volumen: ${if (normalize) "sí (aprox. +3 dB)" else "no"}",
+            "🌙 Temporizador de sueño: ${if (sleepMin > 0) "quedan ~$sleepMin min" else "apagado"}",
+            "ℹ Gapless: siempre activo con crossfade apagado"
+        )
+        AlertDialog.Builder(this).setTitle("Ajustes de reproducción")
+            .setMessage("Gapless y crossfade no van juntos: con crossfade apagado, ExoPlayer pasa sin hueco (mejor mismo códec/muestreo); con crossfade, las canciones se mezclan unos segundos (solo audio local, no radio/video).")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        val secs = intArrayOf(0, 2, 3, 5, 8, 10, 12)
+                        val labels = secs.map { if (it == 0) "Apagado (gapless)" else "$it segundos" }.toTypedArray()
+                        AlertDialog.Builder(this).setTitle("Crossfade").setItems(labels) { _, i ->
+                            prefs.edit().putInt("crossfade_sec", secs[i]).apply()
+                            applyPlaybackSettings(); showPlaybackSettings()
+                        }.show()
+                    }
+                    1 -> {
+                        prefs.edit().putBoolean("fade_play_pause", !fade).apply()
+                        applyPlaybackSettings(); showPlaybackSettings()
+                    }
+                    2 -> {
+                        val speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+                        val labels = speeds.map { "${it}x" }.toTypedArray()
+                        AlertDialog.Builder(this).setTitle("Velocidad").setItems(labels) { _, i ->
+                            prefs.edit().putFloat("speed", speeds[i]).apply()
+                            applyPlaybackSettings(); showPlaybackSettings()
+                        }.show()
+                    }
+                    3 -> {
+                        prefs.edit().putBoolean("normalize", !normalize).apply()
+                        applyPlaybackSettings()
+                        toast("Normalización aproximada del sistema; puede saturar pistas ya altas")
+                        showPlaybackSettings()
+                    }
+                    4 -> showSleepTimer()
+                    5 -> toast("Gapless activo: deja crossfade apagado para paso sin hueco 🎵")
+                }
+            }.setNegativeButton("Cerrar", null).show()
+    }
+
+    private fun showSleepTimer() {
+        val mins = intArrayOf(0, 5, 10, 15, 30, 45, 60, 90)
+        val labels = mins.map { if (it == 0) "Apagado" else "$it minutos" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Temporizador de sueño 🌙")
+            .setMessage("Al terminar baja el volumen suave y pausa. No se guarda si cierras la app.")
+            .setItems(labels) { _, i ->
+                PlayerController.setSleepTimer(mins[i])
+                toast(if (mins[i] == 0) "Temporizador apagado" else "Se pausará en ${mins[i]} minutos 🌙")
+            }.show()
+    }
+
     private fun showTrackData(t: Track) {
         val bitrateKbps = when {
             t.bitrate > 0 -> t.bitrate / 1000
@@ -888,7 +966,7 @@ class MainActivity : AppCompatActivity() {
         val options = arrayOf("🏠 Inicio", "🎵 Música (todas)", "🗂 Categorías", "🎸 Géneros",
             "🎤 Artistas", "💿 Álbumes", "📁 Carpetas", "🔥 Más reproducidas",
             "⭐ Listas", "📻 Radio", "🎬 Videos", "➕ Nueva lista", "📥 Importar M3U",
-            "🎚 Ecualizador", "ℹ Datos de la canción actual", "⚙ Personalización")
+            "🎚 Ecualizador", "▶ Ajustes de reproducción", "🌙 Temporizador de sueño", "ℹ Datos de la canción actual", "⚙ Personalización")
         AlertDialog.Builder(this).setTitle("Tu Music Flow").setItems(options) { _, which ->
             when (which) {
                 0 -> go(Tab.INICIO); 1 -> go(Tab.BIBLIOTECA); 2 -> go(Tab.CATEGORIAS)
@@ -899,8 +977,10 @@ class MainActivity : AppCompatActivity() {
                 11 -> askNewPlaylist()
                 12 -> importM3u.launch(arrayOf("*/*"))
                 13 -> showEqualizer()
-                14 -> PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
-                15 -> showSettings()
+                14 -> showPlaybackSettings()
+                15 -> showSleepTimer()
+                16 -> PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
+                17 -> showSettings()
             }
         }.setNegativeButton("Cerrar", null).show()
     }
@@ -915,7 +995,8 @@ class MainActivity : AppCompatActivity() {
             "🔠 Letra grande: ${if (grande) "sí" else "no"}", "🏠 Pantalla inicial: $inicial",
             "👋 Nombre del saludo: ${prefs.getString("nombre", "Brandon")}",
             "🎚 Ecualizador: ${if (prefs.getBoolean("eq_enabled", false)) "activado" else "apagado"}",
-            "🧹 Borrar caché (sin borrar listas)"
+            "🧹 Borrar caché (sin borrar listas)",
+            "▶ Ajustes de reproducción (crossfade, velocidad…)"
         )
         AlertDialog.Builder(this).setTitle("Personalización").setItems(options) { _, which ->
             when (which) {
@@ -935,6 +1016,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 5 -> showEqualizer()
                 6 -> askClearCache()
+                7 -> showPlaybackSettings()
                 4 -> {
                     val input = EditText(this).apply { setText(prefs.getString("nombre", "Brandon")); hint = "Tu nombre" }
                     AlertDialog.Builder(this).setTitle("Nombre del saludo").setView(input)

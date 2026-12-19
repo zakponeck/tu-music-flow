@@ -2,17 +2,24 @@ package com.zakponeck.tumusicflow.player
 
 import android.content.Context
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.zakponeck.tumusicflow.data.Track
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
- * Reproductor con Media3 ExoPlayer (Apache-2.0).
- * Mejora FLAC local y radio HLS frente a MediaPlayer, y evita avisos
- * de error viejos: cada error se reporta solo para la pista actual.
+ * Reproductor Media3 ExoPlayer (Apache-2.0) con ajustes tipo reproductor avanzado:
+ * - Gapless: propio de ExoPlayer entre pistas consecutivas (mejor mismo códec/muestreo).
+ * - Crossfade real con segundo ExoPlayer en espera (solo audio, no radio/video).
+ * - Fundido play/pausa, velocidad, temporizador de sueño y normalización aproximada
+ *   con LoudnessEnhancer del sistema (no es ReplayGain por pista).
  */
 object PlayerController {
     enum class Repeat { OFF, ALL, ONE }
@@ -20,16 +27,29 @@ object PlayerController {
     var queue: List<Track> = emptyList(); private set
     var index: Int = -1; private set
     var shuffle: Boolean = false
-        set(value) { field = value; player?.shuffleModeEnabled = value }
+        set(value) { field = value; player?.shuffleModeEnabled = value; standby?.shuffleModeEnabled = value }
     var repeat: Repeat = Repeat.OFF
-        set(value) { field = value; player?.repeatMode = when (value) {
-            Repeat.OFF -> Player.REPEAT_MODE_OFF
-            Repeat.ALL -> Player.REPEAT_MODE_ALL
-            Repeat.ONE -> Player.REPEAT_MODE_ONE
-        } }
+        set(value) {
+            field = value
+            val mode = when (value) {
+                Repeat.OFF -> Player.REPEAT_MODE_OFF
+                Repeat.ALL -> Player.REPEAT_MODE_ALL
+                Repeat.ONE -> Player.REPEAT_MODE_ONE
+            }
+            player?.repeatMode = mode; standby?.repeatMode = mode
+        }
+
+    // Ajustes de reproducción (los guarda MainActivity en preferencias)
+    var crossfadeSec: Int = 0
+    var fadePlayPause: Boolean = true
+    var speed: Float = 1f
+        set(value) { field = value; player?.setPlaybackSpeed(value); standby?.setPlaybackSpeed(value) }
+    var normalize: Boolean = false
+        set(value) { field = value; applyNormalize() }
+    var sleepEndsAtMs: Long = 0L; private set
+    val sleepRemainingMs: Long get() = (sleepEndsAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
 
     val current: Track? get() = queue.getOrNull(index)
-    /** Para conectar la vista de video (Media3 PlayerView) al mismo reproductor. */
     val exoPlayer: ExoPlayer? get() = player
     val isPlaying: Boolean get() = player?.isPlaying == true
     val positionMs: Int get() = (player?.currentPosition ?: 0L).coerceAtLeast(0L).toInt()
@@ -39,18 +59,62 @@ object PlayerController {
     }
 
     var onChanged: (() -> Unit)? = null
-    /** track + esRadio: el mensaje local nunca menciona conexión. */
     var onError: ((Track?) -> Unit)? = null
+    var onSleepEnd: (() -> Unit)? = null
 
     private var player: ExoPlayer? = null
+    private var standby: ExoPlayer? = null
+    private var crossfading = false
+    private var crossfadeForIndex = -1
     private var equalizer: Equalizer? = null
     private var eqSession: Int = 0
+    private var loudness: LoudnessEnhancer? = null
+    private var loudSession: Int = 0
+    private var appContext: Context? = null
+    private var lastErrorUri: String? = null
+    private var lastErrorAt: Long = 0L
+    private val handler = Handler(Looper.getMainLooper())
 
-    /**
-     * Ecualizador del sistema Android sobre la sesión de audio de ExoPlayer.
-     * Devuelve null si aún no hay reproducción o el equipo no lo permite.
-     * Bandas/presets dependen del fabricante (realme puede dar 5 bandas).
-     */
+    private val ticker = object : Runnable {
+        override fun run() {
+            checkSleep()
+            checkCrossfade()
+            handler.postDelayed(this, 250)
+        }
+    }
+
+    fun configure(crossfade: Int, fade: Boolean, speedValue: Float, normalizeValue: Boolean) {
+        crossfadeSec = crossfade.coerceIn(0, 12)
+        fadePlayPause = fade
+        speed = speedValue
+        normalize = normalizeValue
+        if (crossfadeSec == 0) cancelCrossfade(restoreVolume = true)
+    }
+
+    fun setSleepTimer(minutes: Int) {
+        sleepEndsAtMs = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
+        onChanged?.invoke()
+    }
+
+    private fun checkSleep() {
+        if (sleepEndsAtMs == 0L) return
+        val remaining = sleepEndsAtMs - System.currentTimeMillis()
+        when {
+            remaining <= 0 -> {
+                sleepEndsAtMs = 0L
+                cancelCrossfade(restoreVolume = true)
+                player?.pause()
+                player?.volume = 1f
+                onSleepEnd?.invoke()
+                onChanged?.invoke()
+            }
+            remaining < 10_000 && player?.isPlaying == true && !crossfading -> {
+                // Fundido suave en los últimos 10 segundos.
+                player?.volume = (remaining / 10_000f).coerceIn(0.05f, 1f)
+            }
+        }
+    }
+
     fun equalizer(): Equalizer? {
         val session = player?.audioSessionId ?: return null
         if (session == 0) return null
@@ -60,13 +124,53 @@ object PlayerController {
         eqSession = session
         return equalizer
     }
-    private var appContext: Context? = null
-    private var lastErrorUri: String? = null
-    private var lastErrorAt: Long = 0L
 
-    private fun ensurePlayer(context: Context): ExoPlayer {
-        appContext = context.applicationContext
-        player?.let { return it }
+    private fun applyNormalize() {
+        val session = player?.audioSessionId ?: return
+        if (session == 0) return
+        if (loudness == null || loudSession != session) {
+            runCatching { loudness?.release() }
+            loudness = runCatching { LoudnessEnhancer(session) }.getOrNull()
+            loudSession = session
+        }
+        runCatching {
+            // +3 dB aproximado: sube pistas bajas, puede saturar pistas ya altas.
+            loudness?.setTargetGain(if (normalize) 300 else 0)
+            loudness?.enabled = normalize
+        }
+    }
+
+    private fun listenerFor(owner: ExoPlayer): Player.Listener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val exo = owner
+            if (exo !== player) return
+            index = exo.currentMediaItemIndex
+            crossfadeForIndex = -1
+            current?.let { appContext?.let { ctx -> PlaybackService.start(ctx, it) } }
+            applyNormalize()
+            onChanged?.invoke()
+        }
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (owner !== player) return
+            appContext?.let { PlaybackService.refresh(it) }
+            onChanged?.invoke()
+        }
+        override fun onPlaybackStateChanged(state: Int) {
+            if (owner === player) onChanged?.invoke()
+        }
+        override fun onPlayerError(error: PlaybackException) {
+            if (owner !== player) { cancelCrossfade(restoreVolume = true); return }
+            val track = current
+            val now = System.currentTimeMillis()
+            if (track != null && !(track.uri == lastErrorUri && now - lastErrorAt < 4000)) {
+                lastErrorUri = track.uri; lastErrorAt = now
+                onError?.invoke(track)
+            }
+            onChanged?.invoke()
+        }
+    }
+
+    private fun newPlayer(context: Context): ExoPlayer {
         val exo = ExoPlayer.Builder(context.applicationContext).build()
         exo.shuffleModeEnabled = shuffle
         exo.repeatMode = when (repeat) {
@@ -74,60 +178,145 @@ object PlayerController {
             Repeat.ALL -> Player.REPEAT_MODE_ALL
             Repeat.ONE -> Player.REPEAT_MODE_ONE
         }
-        exo.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                index = exo.currentMediaItemIndex
-                current?.let { appContext?.let { ctx -> PlaybackService.start(ctx, it) } }
-                onChanged?.invoke()
-            }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { appContext?.let { PlaybackService.refresh(it) }; onChanged?.invoke() }
-            override fun onPlaybackStateChanged(state: Int) { onChanged?.invoke() }
-            override fun onPlayerError(error: PlaybackException) {
-                val track = current
-                val now = System.currentTimeMillis()
-                // Evita repetir el mismo aviso y avisos de una pista ya cambiada.
-                if (track != null && !(track.uri == lastErrorUri && now - lastErrorAt < 4000)) {
-                    lastErrorUri = track.uri; lastErrorAt = now
-                    onError?.invoke(track)
-                }
-                onChanged?.invoke()
-            }
-        })
+        exo.setPlaybackSpeed(speed)
+        return exo
+    }
+
+    private fun ensurePlayer(context: Context): ExoPlayer {
+        appContext = context.applicationContext
+        player?.let { return it }
+        val exo = newPlayer(context)
+        exo.addListener(listenerFor(exo))
         player = exo
+        handler.removeCallbacks(ticker)
+        handler.post(ticker)
         return exo
     }
 
     fun playQueue(context: Context, tracks: List<Track>, startIndex: Int) {
         if (tracks.isEmpty()) return
+        cancelCrossfade(restoreVolume = true)
         val exo = ensurePlayer(context)
         queue = tracks
         index = startIndex.coerceIn(0, tracks.lastIndex)
+        crossfadeForIndex = -1
         lastErrorUri = null
+        exo.volume = 1f
         exo.setMediaItems(tracks.map { MediaItem.fromUri(it.uri) }, index, 0L)
         exo.prepare()
         exo.play()
+        applyNormalize()
         current?.let { PlaybackService.start(context, it) }
         onChanged?.invoke()
     }
 
+    private fun rampVolume(exo: ExoPlayer, from: Float, to: Float, durationMs: Long, done: () -> Unit = {}) {
+        val steps = 12
+        for (i in 1..steps) {
+            handler.postDelayed({
+                exo.volume = from + (to - from) * i / steps
+                if (i == steps) done()
+            }, durationMs * i / steps)
+        }
+    }
+
     fun toggle() {
         val exo = player ?: return
-        if (exo.isPlaying) exo.pause() else {
+        if (exo.isPlaying) {
+            if (crossfading) cancelCrossfade(restoreVolume = true)
+            if (fadePlayPause) rampVolume(exo, exo.volume, 0f, 300) { exo.pause(); exo.volume = 1f }
+            else exo.pause()
+        } else {
             if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0L)
-            exo.play()
+            if (fadePlayPause) { exo.volume = 0f; exo.play(); rampVolume(exo, 0f, 1f, 300) }
+            else { exo.volume = 1f; exo.play() }
         }
         onChanged?.invoke()
     }
 
-    fun next() { player?.let { if (it.hasNextMediaItem()) it.seekToNextMediaItem() else it.seekTo(0, 0L); it.play() } }
+    private fun checkCrossfade() {
+        val exo = player ?: return
+        val track = current ?: return
+        if (crossfadeSec <= 0 || crossfading || !exo.isPlaying) return
+        if (track.isRadio || track.isVideo || repeat == Repeat.ONE) return
+        val duration = durationMs
+        if (duration <= 0) return
+        val remaining = duration - positionMs
+        val fadeMs = crossfadeSec * 1000
+        if (remaining > fadeMs || remaining <= 0) return
+        if (crossfadeForIndex == index) return
+        val nextIndex = exo.nextMediaItemIndex
+        if (nextIndex == C.INDEX_UNSET || nextIndex !in queue.indices) return
+        val nextTrack = queue[nextIndex]
+        if (nextTrack.isRadio || nextTrack.isVideo) return
+        val ctx = appContext ?: return
+        crossfadeForIndex = index
+        crossfading = true
+        val next = newPlayer(ctx)
+        standby = next
+        next.addListener(listenerFor(next))
+        next.volume = 0f
+        next.setMediaItems(queue.map { MediaItem.fromUri(it.uri) }, nextIndex, 0L)
+        next.prepare()
+        next.play()
+        val totalMs = remaining.coerceAtLeast(400).toLong()
+        val steps = 20
+        for (i in 1..steps) {
+            handler.postDelayed({
+                if (!crossfading || standby !== next) return@postDelayed
+                val t = i.toFloat() / steps
+                // Curva suave tipo seno/coseno para que no baje el volumen total.
+                exo.volume = cos(t * Math.PI / 2).toFloat()
+                next.volume = sin(t * Math.PI / 2).toFloat()
+                if (i == steps) finishCrossfade(next, nextIndex)
+            }, totalMs * i / steps)
+        }
+    }
+
+    private fun finishCrossfade(next: ExoPlayer, nextIndex: Int) {
+        val old = player
+        player = next
+        standby = null
+        crossfading = false
+        index = nextIndex
+        crossfadeForIndex = -1
+        next.volume = 1f
+        runCatching { old?.stop(); old?.release() }
+        // La sesión de audio cambió: ecualizador/normalización se recrean.
+        eqSession = 0; loudSession = 0
+        applyNormalize()
+        current?.let { appContext?.let { ctx -> PlaybackService.start(ctx, it) } }
+        onChanged?.invoke()
+    }
+
+    private fun cancelCrossfade(restoreVolume: Boolean) {
+        if (standby != null) {
+            runCatching { standby?.stop(); standby?.release() }
+            standby = null
+        }
+        crossfading = false
+        if (restoreVolume) player?.volume = 1f
+    }
+
+    fun next() {
+        cancelCrossfade(restoreVolume = true)
+        player?.let { if (it.hasNextMediaItem()) it.seekToNextMediaItem() else it.seekTo(0, 0L); it.volume = 1f; it.play() }
+    }
     fun previous() {
+        cancelCrossfade(restoreVolume = true)
         val exo = player ?: return
         if (positionMs > 3000) exo.seekTo(0L)
         else if (exo.hasPreviousMediaItem()) exo.seekToPreviousMediaItem()
         else exo.seekTo(queue.lastIndex.coerceAtLeast(0), 0L)
+        exo.volume = 1f
         exo.play()
     }
-    fun seekTo(ms: Int) { if (current?.isRadio != true) player?.seekTo(ms.toLong()) }
+    fun seekTo(ms: Int) {
+        if (current?.isRadio == true) return
+        cancelCrossfade(restoreVolume = true)
+        crossfadeForIndex = -1
+        player?.seekTo(ms.toLong())
+    }
     fun cycleRepeat(): Repeat {
         repeat = when (repeat) { Repeat.OFF -> Repeat.ALL; Repeat.ALL -> Repeat.ONE; Repeat.ONE -> Repeat.OFF }
         return repeat
