@@ -8,6 +8,11 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      TMF_KEYSTORE_FILE: ${{ runner.temp }}/tumusicflow.keystore
+      TMF_KEYSTORE_PASSWORD: ${{ secrets.TMF_KEYSTORE_PASSWORD }}
+      TMF_KEY_ALIAS: ${{ secrets.TMF_KEY_ALIAS }}
+      TMF_KEY_PASSWORD: ${{ secrets.TMF_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - name: Configurar JDK 17
@@ -16,10 +21,22 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - name: Compilar APK debug
+      - name: Restaurar llave de firma consistente
+        env:
+          TMF_KEYSTORE_BASE64: ${{ secrets.TMF_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$TMF_KEYSTORE_BASE64" ]; then echo "Falta secreto TMF_KEYSTORE_BASE64"; exit 1; fi
+          echo "$TMF_KEYSTORE_BASE64" | base64 -d > "$TMF_KEYSTORE_FILE"
+          chmod 600 "$TMF_KEYSTORE_FILE"
+      - name: Compilar APK debug firmado consistente
         run: |
           chmod +x ./gradlew
           ./gradlew assembleDebug --stacktrace
+      - name: Verificar certificado del APK
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E "DN:|SHA-256"
+          ls -l app/build/outputs/apk/debug/app-debug.apk
       - name: Subir APK debug
         uses: actions/upload-artifact@v4
         with:
