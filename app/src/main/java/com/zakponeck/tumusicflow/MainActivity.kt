@@ -40,7 +40,20 @@ import java.util.Calendar
 import kotlin.random.Random
 
 class MainActivity : AppCompatActivity() {
-    private enum class Tab { INICIO, BIBLIOTECA, LISTAS, RADIO }
+    private enum class Tab { INICIO, BIBLIOTECA, CATEGORIAS, LISTAS, RADIO }
+    private enum class Category(val label: String, val icon: String, val grouped: Boolean) {
+        TODAS("Todas las canciones", "🎵", false),
+        GENEROS("Géneros", "🎸", true),
+        ARTISTAS("Artistas", "🎤", true),
+        ALBUMES("Álbumes", "💿", true),
+        CARPETAS("Carpetas", "📁", true),
+        ANOS("Años", "📅", true),
+        FORMATOS("Formatos", "🎧", true),
+        FAVORITOS("Favoritos", "⭐", false),
+        RECIENTES("Recientes", "🕘", false),
+        MAS("Más reproducidas", "🔥", false)
+    }
+    private data class Row(val title: String, val subtitle: String, val track: Track? = null, val key: String? = null)
     private data class Palette(val bg: Int, val surface: Int, val text: Int, val soft: Int, val accent: Int)
 
     private lateinit var store: PlaylistStore
@@ -50,6 +63,9 @@ class MainActivity : AppCompatActivity() {
     private var radio: List<Track> = emptyList()
     private var visible: List<Track> = emptyList()
     private var openPlaylist: String? = null
+    private var category: Category? = null
+    private var categoryValue: String? = null
+    private var rows: List<Row> = emptyList()
     private var lastRecentUri: String? = null
 
     private lateinit var root: View
@@ -71,6 +87,22 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPlay: Button
     private lateinit var btnShuffle: Button
     private lateinit var btnRepeat: Button
+    private lateinit var panelGrande: View
+    private lateinit var filaRuta: View
+    private lateinit var ruta: TextView
+    private lateinit var btnAccion1: Button
+    private lateinit var btnAccion2: Button
+    private lateinit var grandeTitulo: TextView
+    private lateinit var grandeArtista: TextView
+    private lateinit var grandeDatos: TextView
+    private lateinit var grandePortada: ImageView
+    private lateinit var grandeSeek: SeekBar
+    private lateinit var grandeTiempoActual: TextView
+    private lateinit var grandeTiempoTotal: TextView
+    private lateinit var btnPlayGrande: Button
+    private lateinit var btnShuffleGrande: Button
+    private lateinit var btnRepeatGrande: Button
+    private lateinit var btnFavoritoGrande: Button
 
     private val handler = Handler(Looper.getMainLooper())
     private var seeking = false
@@ -78,9 +110,16 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             if (!seeking) {
                 val dur = PlayerController.durationMs
-                if (dur > 0) { seek.max = dur; seek.progress = PlayerController.positionMs }
+                if (dur > 0) {
+                    seek.max = dur; seek.progress = PlayerController.positionMs
+                    if (::grandeSeek.isInitialized) { grandeSeek.max = dur; grandeSeek.progress = PlayerController.positionMs }
+                }
                 timeNow.text = formatTime(PlayerController.positionMs.toLong())
                 timeTotal.text = if (PlayerController.current?.isRadio == true) "EN VIVO" else formatTime(dur.toLong())
+                if (::grandeTiempoActual.isInitialized) {
+                    grandeTiempoActual.text = timeNow.text
+                    grandeTiempoTotal.text = timeTotal.text
+                }
             }
             handler.postDelayed(this, 500)
         }
@@ -115,7 +154,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         store = PlaylistStore(this)
         tab = when (prefs.getString("pantalla_inicial", "INICIO")) {
-            "BIBLIOTECA" -> Tab.BIBLIOTECA; "RADIO" -> Tab.RADIO; else -> Tab.INICIO
+            "BIBLIOTECA" -> Tab.BIBLIOTECA; "CATEGORIAS" -> Tab.CATEGORIAS
+            "LISTAS" -> Tab.LISTAS; "RADIO" -> Tab.RADIO; else -> Tab.INICIO
         }
         root = findViewById(R.id.raiz); panelInicio = findViewById(R.id.panelInicio)
         panelReproductor = findViewById(R.id.panelReproductor)
@@ -128,15 +168,29 @@ class MainActivity : AppCompatActivity() {
         timeNow = findViewById(R.id.tiempoActual); timeTotal = findViewById(R.id.tiempoTotal)
         btnPlay = findViewById(R.id.btnPlay); btnShuffle = findViewById(R.id.btnAleatorio)
         btnRepeat = findViewById(R.id.btnRepetir)
+        panelGrande = findViewById(R.id.panelGrande); filaRuta = findViewById(R.id.filaRuta)
+        ruta = findViewById(R.id.ruta)
+        btnAccion1 = findViewById(R.id.btnNuevaLista); btnAccion2 = findViewById(R.id.btnImportar)
+        grandeTitulo = findViewById(R.id.grandeTitulo); grandeArtista = findViewById(R.id.grandeArtista)
+        grandeDatos = findViewById(R.id.grandeDatos); grandePortada = findViewById(R.id.grandePortada)
+        grandeSeek = findViewById(R.id.grandeProgreso)
+        grandeTiempoActual = findViewById(R.id.grandeTiempoActual); grandeTiempoTotal = findViewById(R.id.grandeTiempoTotal)
+        btnPlayGrande = findViewById(R.id.btnPlayGrande); btnShuffleGrande = findViewById(R.id.btnAleatorioGrande)
+        btnRepeatGrande = findViewById(R.id.btnRepetirGrande); btnFavoritoGrande = findViewById(R.id.btnFavoritoGrande)
         radio = runCatching { MusicRepository.loadBundledRadio(this) }.getOrDefault(emptyList())
 
         findViewById<Button>(R.id.btnInicio).setOnClickListener { go(Tab.INICIO) }
         findViewById<Button>(R.id.btnBiblioteca).setOnClickListener { go(Tab.BIBLIOTECA) }
+        findViewById<Button>(R.id.btnCategorias).setOnClickListener { go(Tab.CATEGORIAS) }
         findViewById<Button>(R.id.btnListas).setOnClickListener { go(Tab.LISTAS) }
         findViewById<Button>(R.id.btnRadio).setOnClickListener { go(Tab.RADIO) }
         findViewById<Button>(R.id.btnAjustes).setOnClickListener { showMainMenu() }
-        findViewById<Button>(R.id.btnNuevaLista).setOnClickListener { askNewPlaylist() }
-        findViewById<Button>(R.id.btnImportar).setOnClickListener { importM3u.launch(arrayOf("*/*")) }
+        btnAccion1.setOnClickListener { onAction1() }
+        btnAccion2.setOnClickListener { onAction2() }
+        findViewById<Button>(R.id.btnAtras).setOnClickListener { goBack() }
+        findViewById<Button>(R.id.btnGenerosInicio).setOnClickListener { goCategory(Category.GENEROS) }
+        findViewById<Button>(R.id.btnArtistasInicio).setOnClickListener { goCategory(Category.ARTISTAS) }
+        findViewById<Button>(R.id.btnAlbumesInicio).setOnClickListener { goCategory(Category.ALBUMES) }
         findViewById<Button>(R.id.btnAleatorioInicio).setOnClickListener {
             if (library.isEmpty()) toast("Todavía no cargó tu biblioteca") else {
                 PlayerController.shuffle = true
@@ -151,6 +205,31 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnDatos).setOnClickListener {
             PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
         }
+        panelReproductor.setOnClickListener { openFullPlayer() }
+        findViewById<Button>(R.id.btnCerrarGrande).setOnClickListener { panelGrande.visibility = View.GONE }
+        findViewById<Button>(R.id.btnDatosGrande).setOnClickListener {
+            PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
+        }
+        btnPlayGrande.setOnClickListener { btnPlay.performClick() }
+        findViewById<Button>(R.id.btnSiguienteGrande).setOnClickListener { PlayerController.next() }
+        findViewById<Button>(R.id.btnAnteriorGrande).setOnClickListener { PlayerController.previous() }
+        btnShuffleGrande.setOnClickListener { btnShuffle.performClick() }
+        btnRepeatGrande.setOnClickListener { btnRepeat.performClick() }
+        btnFavoritoGrande.setOnClickListener {
+            val t = PlayerController.current ?: return@setOnClickListener
+            toast(if (store.addFavorite(t)) getString(R.string.agregada_favoritos) else "Ya estaba en Favoritos ⭐")
+            updatePlayerUi()
+        }
+        findViewById<Button>(R.id.btnAgregarGrande).setOnClickListener {
+            PlayerController.current?.let { askAddToPlaylist(it) } ?: toast("Elige una canción primero")
+        }
+        grandeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) grandeTiempoActual.text = formatTime(progress.toLong())
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) { seeking = true }
+            override fun onStopTrackingTouch(sb: SeekBar?) { seeking = false; PlayerController.seekTo(grandeSeek.progress) }
+        })
 
         btnPlay.setOnClickListener {
             if (PlayerController.current == null && visible.isNotEmpty()) PlayerController.playQueue(this, visible, 0)
@@ -188,7 +267,7 @@ class MainActivity : AppCompatActivity() {
         PlayerController.onChanged = { runOnUiThread {
             val cur = PlayerController.current
             if (cur != null && cur.uri != lastRecentUri) {
-                lastRecentUri = cur.uri; store.addRecent(cur)
+                lastRecentUri = cur.uri; store.addRecent(cur); store.incrementPlay(cur)
                 if (tab == Tab.INICIO) refresh()
             }
             updatePlayerUi()
@@ -207,7 +286,65 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() { super.onResume(); handler.post(ticker); updatePlayerUi() }
     override fun onPause() { handler.removeCallbacks(ticker); super.onPause() }
 
-    private fun go(newTab: Tab) { tab = newTab; openPlaylist = null; refresh() }
+    private fun go(newTab: Tab) {
+        tab = newTab; openPlaylist = null
+        if (newTab == Tab.CATEGORIAS) { category = null; categoryValue = null }
+        refresh()
+    }
+    private fun goCategory(cat: Category) {
+        tab = Tab.CATEGORIAS; openPlaylist = null; category = cat; categoryValue = null; refresh()
+    }
+    private fun openFullPlayer() {
+        if (PlayerController.current == null) { toast("Elige una canción y luego toca el reproductor para abrirlo en grande 🎵"); return }
+        panelGrande.visibility = View.VISIBLE; updatePlayerUi()
+    }
+    /** Atrás por niveles: reproductor grande → grupo → categorías → lista. */
+    private fun goBack(): Boolean {
+        return when {
+            ::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE -> {
+                panelGrande.visibility = View.GONE; true
+            }
+            categoryValue != null -> { categoryValue = null; refresh(); true }
+            category != null -> { category = null; refresh(); true }
+            openPlaylist != null -> { openPlaylist = null; refresh(); true }
+            else -> false
+        }
+    }
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { if (!goBack()) super.onBackPressed() }
+
+    private fun onAction1() {
+        when (tab) {
+            Tab.BIBLIOTECA -> {
+                val ordenes = listOf("TITULO", "ARTISTA", "ALBUM", "ANO", "DURACION")
+                val actual = prefs.getString("orden", "TITULO") ?: "TITULO"
+                val siguiente = ordenes[(ordenes.indexOf(actual) + 1).mod(ordenes.size)]
+                prefs.edit().putString("orden", siguiente).apply()
+                toast("Orden: ${siguiente.lowercase()}"); refresh()
+            }
+            Tab.CATEGORIAS -> if (!goBack()) toast("Ya estás en Categorías 🗂")
+            Tab.LISTAS -> askNewPlaylist()
+            Tab.RADIO -> importM3u.launch(arrayOf("*/*"))
+            Tab.INICIO -> {}
+        }
+    }
+    private fun onAction2() {
+        when (tab) {
+            Tab.BIBLIOTECA -> go(Tab.CATEGORIAS)
+            Tab.CATEGORIAS -> {
+                if (visible.isEmpty()) toast("Abre una categoría primero 🗂") else {
+                    PlayerController.shuffle = true
+                    PlayerController.playQueue(this, visible, Random.nextInt(visible.size))
+                }
+            }
+            Tab.LISTAS -> { openPlaylist = PlaylistStore.FAVORITES; refresh() }
+            Tab.RADIO -> {
+                radio = runCatching { MusicRepository.loadBundledRadio(this) }.getOrDefault(radio)
+                toast("Radios incluidas restauradas: ${radio.size} 📻"); refresh()
+            }
+            Tab.INICIO -> {}
+        }
+    }
 
     private fun requestAudioIfNeeded() {
         val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
@@ -230,12 +367,64 @@ class MainActivity : AppCompatActivity() {
         seccionInicio.text = "🎵 Tu biblioteca"
         return library.take(30)
     }
-    private fun currentSource(): List<Track> = when {
-        openPlaylist != null -> store.tracks(openPlaylist!!)
-        tab == Tab.INICIO -> homeSource()
-        tab == Tab.BIBLIOTECA -> library
-        tab == Tab.RADIO -> radio
-        else -> emptyList()
+
+    private fun sortedTracks(list: List<Track>): List<Track> = when (prefs.getString("orden", "TITULO")) {
+        "ARTISTA" -> list.sortedWith(compareBy({ it.artist.lowercase() }, { it.album.lowercase() }, { it.trackNumber % 1000 }, { it.title.lowercase() }))
+        "ALBUM" -> list.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber % 1000 }, { it.title.lowercase() }))
+        "ANO" -> list.sortedWith(compareByDescending<Track> { it.year }.thenBy { it.title.lowercase() })
+        "DURACION" -> list.sortedByDescending { it.durationMs }
+        else -> list.sortedBy { it.title.lowercase() }
+    }
+
+    private fun mostPlayed(): List<Track> {
+        val counts = store.playCounts()
+        if (counts.isEmpty()) return emptyList()
+        val byUri = (library + store.recents() + store.tracks(PlaylistStore.FAVORITES))
+            .associateBy { it.uri }
+        return counts.entries.sortedByDescending { it.value }
+            .mapNotNull { byUri[it.key] }
+    }
+
+    private fun groupKey(cat: Category, t: Track): String = when (cat) {
+        Category.GENEROS -> t.genre.ifBlank { "Sin género" }
+        Category.ARTISTAS -> t.artist.ifBlank { "Artista desconocido" }
+        Category.ALBUMES -> t.album.ifBlank { "Sin álbum" }
+        Category.CARPETAS -> t.folder.ifBlank { "Sin carpeta" }
+        Category.ANOS -> if (t.year > 0) t.year.toString() else "Sin año"
+        Category.FORMATOS -> t.formatLabel
+        else -> ""
+    }
+
+    private fun categoryGroups(cat: Category): List<Pair<String, List<Track>>> =
+        library.groupBy { groupKey(cat, it) }.entries
+            .map { it.key to sortedTracks(it.value) }
+            .sortedWith(
+                if (cat == Category.ANOS) compareByDescending { it.first.toIntOrNull() ?: 0 }
+                else compareBy { it.first.lowercase() }
+            )
+
+    private fun categoryTracks(cat: Category, value: String?): List<Track> = when (cat) {
+        Category.TODAS -> sortedTracks(library)
+        Category.FAVORITOS -> store.tracks(PlaylistStore.FAVORITES)
+        Category.RECIENTES -> store.recents()
+        Category.MAS -> mostPlayed()
+        else -> sortedTracks(library.filter { groupKey(cat, it) == value })
+    }
+
+    private fun categoryCount(cat: Category): Int = when {
+        cat.grouped -> categoryGroups(cat).size
+        else -> categoryTracks(cat, null).size
+    }
+
+    private fun trackRow(t: Track): Row {
+        val extra = when {
+            tab == Tab.CATEGORIAS && category == Category.MAS ->
+                " · 🔥 ${store.playCounts()[t.uri] ?: 0} veces"
+            tab == Tab.CATEGORIAS && category == Category.CARPETAS && t.folder.isNotBlank() ->
+                " · 📁 ${t.folder}"
+            else -> ""
+        }
+        return Row(t.title, t.subtitle + extra, t)
     }
 
     private fun refresh() {
@@ -249,56 +438,137 @@ class MainActivity : AppCompatActivity() {
         saludo.text = "$greet, $name 👋"
         val flac = library.count { it.isFlac }
         resumen.text = "${library.size} canciones · $flac FLAC · ${store.tracks(PlaylistStore.FAVORITES).size} favoritos · ${radio.size} radios"
+        searchBox.hint = when (tab) {
+            Tab.CATEGORIAS -> "Buscar género, artista, álbum, carpeta…"
+            Tab.RADIO -> "Buscar estación…"
+            Tab.LISTAS -> "Buscar lista o canción…"
+            else -> "Buscar canción, artista o álbum…"
+        }
+        when (tab) {
+            Tab.BIBLIOTECA -> {
+                btnAccion1.text = "↕ Orden: ${(prefs.getString("orden", "TITULO") ?: "TITULO").lowercase()}"
+                btnAccion2.text = "🗂 Categorías"
+            }
+            Tab.CATEGORIAS -> { btnAccion1.text = "← Atrás"; btnAccion2.text = "🔀 Reproducir todo" }
+            Tab.LISTAS -> { btnAccion1.text = "➕ Nueva lista"; btnAccion2.text = "⭐ Favoritos" }
+            Tab.RADIO -> { btnAccion1.text = "📥 Importar M3U"; btnAccion2.text = "📻 Radios incluidas" }
+            Tab.INICIO -> {}
+        }
+
+        var rutaText: String? = null
+        var emptyText = getString(R.string.sin_canciones)
+        val allRows: List<Row> = when {
+            openPlaylist != null -> {
+                rutaText = "⭐ Listas › $openPlaylist"
+                emptyText = "Esta lista está vacía.\nMantén presionada una canción para agregarla."
+                store.tracks(openPlaylist!!).map { trackRow(it) }
+            }
+            tab == Tab.INICIO -> homeSource().map { trackRow(it) }
+            tab == Tab.BIBLIOTECA -> sortedTracks(library).map { trackRow(it) }
+            tab == Tab.RADIO -> {
+                emptyText = "Sin estaciones. Importa un archivo .m3u"
+                radio.map { trackRow(it) }
+            }
+            tab == Tab.LISTAS -> {
+                emptyText = getString(R.string.sin_listas)
+                store.names().map { Row(it, "${store.tracks(it).size} canciones · toca para abrir", key = it) }
+            }
+            tab == Tab.CATEGORIAS && category == null -> {
+                rutaText = "🗂 Categorías"
+                emptyText = "Tu biblioteca todavía no carga."
+                Category.values().map { cat ->
+                    val n = categoryCount(cat)
+                    val unit = if (cat.grouped) "grupos" else "canciones"
+                    Row("${cat.icon} ${cat.label}", "$n $unit · toca para ver", key = cat.name)
+                }
+            }
+            tab == Tab.CATEGORIAS && category!!.grouped && categoryValue == null -> {
+                val cat = category!!
+                rutaText = "🗂 Categorías › ${cat.icon} ${cat.label}"
+                emptyText = "Sin datos en esta categoría todavía.\nSi falta género/año, es que tus archivos no traen ese dato."
+                categoryGroups(cat).map { (value, tracks) ->
+                    val cover = tracks.firstOrNull()
+                    Row(value, "${tracks.size} canciones · toca para ver", cover, key = value)
+                }
+            }
+            else -> {
+                val cat = category!!
+                rutaText = if (categoryValue != null)
+                    "🗂 ${cat.label} › $categoryValue" else "🗂 Categorías › ${cat.icon} ${cat.label}"
+                emptyText = when (cat) {
+                    Category.MAS -> "Aún no hay conteo.\nReproduce canciones y aquí saldrán las más escuchadas 🔥"
+                    Category.RECIENTES -> "Aún no reproduces nada."
+                    Category.FAVORITOS -> "Aún no tienes favoritos ⭐\nMantén presionada una canción para agregarla."
+                    else -> getString(R.string.sin_canciones)
+                }
+                categoryTracks(cat, categoryValue).map { trackRow(it) }
+            }
+        }
+        ruta.text = rutaText.orEmpty()
+        filaRuta.visibility = if (rutaText != null) View.VISIBLE else View.GONE
+
         val query = searchBox.text?.toString()?.trim().orEmpty().lowercase()
-        if (tab == Tab.LISTAS && openPlaylist == null) {
-            val names = store.names().filter { query.isEmpty() || it.lowercase().contains(query) }
-            visible = emptyList()
-            listView.adapter = RowAdapter(names.map { it to "${store.tracks(it).size} canciones · toca para abrir" }, emptyList())
-            emptyView.text = getString(R.string.sin_listas)
-            emptyView.visibility = if (names.isEmpty()) View.VISIBLE else View.GONE
-            return
+        rows = if (query.isEmpty()) allRows else allRows.filter { row ->
+            row.title.lowercase().contains(query) || row.subtitle.lowercase().contains(query) ||
+                (row.track?.let {
+                    it.genre.lowercase().contains(query) || it.folder.lowercase().contains(query) ||
+                        it.formatLabel.lowercase().contains(query) || it.year.toString().contains(query)
+                } ?: false)
         }
-        val source = currentSource()
-        visible = if (query.isEmpty()) source else source.filter {
-            it.title.lowercase().contains(query) || it.artist.lowercase().contains(query) ||
-                it.album.lowercase().contains(query) || it.genre.lowercase().contains(query)
-        }
-        listView.adapter = RowAdapter(visible.map { it.title to it.subtitle }, visible)
-        emptyView.text = when {
-            openPlaylist != null -> "Esta lista está vacía.\nMantén presionada una canción para agregarla."
-            tab == Tab.RADIO -> "Sin estaciones. Importa un archivo .m3u"
-            tab == Tab.INICIO -> "Tu música aparecerá aquí cuando cargue la biblioteca."
-            else -> getString(R.string.sin_canciones)
-        }
-        emptyView.visibility = if (visible.isEmpty()) View.VISIBLE else View.GONE
+        visible = rows.mapNotNull { it.track }
+            .filter { row -> tab != Tab.CATEGORIAS || categoryValue != null || category?.grouped != true }
+        // En la lista de grupos la portada es solo ilustrativa: no es cola de reproducción.
+        if (tab == Tab.CATEGORIAS && category?.grouped == true && categoryValue == null) visible = emptyList()
+        listView.adapter = RowAdapter(rows)
+        emptyView.text = emptyText
+        emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
     }
 
     private fun onRowClicked(position: Int) {
-        if (tab == Tab.LISTAS && openPlaylist == null) {
-            val query = searchBox.text?.toString()?.trim().orEmpty().lowercase()
-            val names = store.names().filter { query.isEmpty() || it.lowercase().contains(query) }
-            val name = names.getOrNull(position) ?: return
-            openPlaylist = name; toast(name); refresh(); return
+        val row = rows.getOrNull(position) ?: return
+        when {
+            openPlaylist != null -> playRow(row)
+            tab == Tab.LISTAS -> { openPlaylist = row.key; refresh() }
+            tab == Tab.CATEGORIAS && category == null -> {
+                category = Category.values().firstOrNull { it.name == row.key }
+                categoryValue = null; refresh()
+            }
+            tab == Tab.CATEGORIAS && category?.grouped == true && categoryValue == null -> {
+                categoryValue = row.key; refresh()
+            }
+            else -> playRow(row)
         }
-        if (visible.isNotEmpty() && position in visible.indices) PlayerController.playQueue(this, visible, position)
+    }
+
+    private fun playRow(row: Row) {
+        val track = row.track ?: return
+        val index = visible.indexOfFirst { it.uri == track.uri }
+        if (index >= 0) PlayerController.playQueue(this, visible, index)
+        else PlayerController.playQueue(this, listOf(track), 0)
     }
 
     private fun onRowLongClicked(position: Int): Boolean {
-        val track = visible.getOrNull(position) ?: return false
+        val row = rows.getOrNull(position) ?: return false
+        // En menús de grupos/listas, mantener presionado no abre opciones de canción.
+        if (openPlaylist == null && (tab == Tab.LISTAS ||
+            (tab == Tab.CATEGORIAS && (category == null || (category?.grouped == true && categoryValue == null))))) return false
+        val track = row.track ?: return false
         val options = arrayOf("⭐ Agregar a Favoritos", "➕ Agregar a una lista…", "ℹ Ver datos de la canción")
         AlertDialog.Builder(this).setTitle(track.title).setItems(options) { _, which ->
             when (which) {
                 0 -> toast(if (store.addFavorite(track)) getString(R.string.agregada_favoritos) else "Ya estaba en Favoritos ⭐")
-                1 -> {
-                    val names = store.names().toTypedArray()
-                    AlertDialog.Builder(this).setTitle("Agregar a…").setItems(names) { _, i ->
-                        toast(if (store.add(names[i], track)) "Agregada a ${names[i]}" else "Ya estaba en ${names[i]}")
-                    }.show()
-                }
+                1 -> askAddToPlaylist(track)
                 2 -> showTrackData(track)
             }
         }.show()
         return true
+    }
+
+    private fun askAddToPlaylist(track: Track) {
+        val names = store.names().toTypedArray()
+        AlertDialog.Builder(this).setTitle("Agregar a…").setItems(names) { _, i ->
+            toast(if (store.add(names[i], track)) "Agregada a ${names[i]}" else "Ya estaba en ${names[i]}")
+        }.show()
     }
 
     private fun showTrackData(t: Track) {
@@ -314,6 +584,7 @@ class MainActivity : AppCompatActivity() {
         if (t.year > 0) lines += "Año: ${t.year}"
         if (t.trackNumber > 0) lines += "Pista: ${t.trackNumber % 1000}"
         if (t.genre.isNotBlank()) lines += "Género: ${t.genre}"
+        if (t.folder.isNotBlank()) lines += "Carpeta: ${t.folder}"
         lines += "Tipo: ${if (t.isRadio) "Radio en vivo" else "Archivo local"}"
         lines += "Formato: ${t.formatLabel}" + if (t.mimeType.isNotBlank()) " (${t.mimeType})" else ""
         if (t.isFlac) lines += "FLAC: sí, sin pérdida. Lo reproduce Android/Media3 si el archivo es compatible."
@@ -346,12 +617,17 @@ class MainActivity : AppCompatActivity() {
     private fun applyTheme() {
         val p = palette()
         root.setBackgroundColor(p.bg); panelInicio.setBackgroundColor(p.surface); panelReproductor.setBackgroundColor(p.surface)
+        if (::panelGrande.isInitialized) panelGrande.setBackgroundColor(p.bg)
         window.statusBarColor = p.bg; window.navigationBarColor = p.bg
         fun walk(v: View) {
             when (v) {
                 is Button -> { v.backgroundTintList = ColorStateList.valueOf(p.surface); v.setTextColor(p.text) }
                 is EditText -> { v.setTextColor(p.text); v.setHintTextColor(p.soft) }
-                is TextView -> v.setTextColor(if (v === resumen || v === nowArtist || v === nowData) p.soft else p.text)
+                is TextView -> v.setTextColor(
+                    if (v === resumen || v === nowArtist || v === nowData ||
+                        (::grandeArtista.isInitialized && v === grandeArtista) ||
+                        (::grandeDatos.isInitialized && v === grandeDatos)) p.soft else p.text
+                )
                 is SeekBar -> { v.progressTintList = ColorStateList.valueOf(p.accent); v.thumbTintList = ColorStateList.valueOf(p.accent) }
             }
             if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
@@ -359,6 +635,10 @@ class MainActivity : AppCompatActivity() {
         walk(root)
         btnPlay.backgroundTintList = ColorStateList.valueOf(p.accent)
         btnPlay.setTextColor(Color.WHITE)
+        if (::btnPlayGrande.isInitialized) {
+            btnPlayGrande.backgroundTintList = ColorStateList.valueOf(p.accent)
+            btnPlayGrande.setTextColor(Color.WHITE)
+        }
         updateTabUi()
     }
 
@@ -367,7 +647,7 @@ class MainActivity : AppCompatActivity() {
         if (!::root.isInitialized) return
         val p = palette()
         val tabs = listOf(R.id.btnInicio to Tab.INICIO, R.id.btnBiblioteca to Tab.BIBLIOTECA,
-            R.id.btnListas to Tab.LISTAS, R.id.btnRadio to Tab.RADIO)
+            R.id.btnCategorias to Tab.CATEGORIAS, R.id.btnListas to Tab.LISTAS, R.id.btnRadio to Tab.RADIO)
         for ((id, t) in tabs) {
             val b = findViewById<Button>(id) ?: continue
             val active = t == tab
@@ -388,7 +668,7 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(root)
     }
 
-    /** Deslizar izquierda/derecha cambia de pestaña: Inicio ↔ Biblioteca ↔ Listas ↔ Radio. */
+    /** Deslizar izquierda/derecha cambia de pestaña: Inicio ↔ Música ↔ Categorías ↔ Listas ↔ Radio. */
     private fun setupSwipeTabs() {
         var downX = 0f; var downY = 0f
         val listener = View.OnTouchListener { _, event ->
@@ -409,23 +689,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun swipeTab(direction: Int) {
-        if (openPlaylist != null && direction < 0) { openPlaylist = null; refresh(); return }
-        val order = listOf(Tab.INICIO, Tab.BIBLIOTECA, Tab.LISTAS, Tab.RADIO)
+        if (direction < 0 && (openPlaylist != null || categoryValue != null || category != null)) {
+            goBack(); return
+        }
+        val order = listOf(Tab.INICIO, Tab.BIBLIOTECA, Tab.CATEGORIAS, Tab.LISTAS, Tab.RADIO)
         val next = (order.indexOf(tab) + direction).coerceIn(0, order.lastIndex)
         if (order[next] != tab) go(order[next])
     }
 
     /** Menú principal estilo reproductores clásicos: todo en un toque. */
     private fun showMainMenu() {
-        val options = arrayOf("🏠 Inicio", "🎵 Biblioteca", "⭐ Listas", "📻 Radio",
-            "➕ Nueva lista", "📥 Importar M3U", "ℹ Datos de la canción actual", "⚙ Personalización")
+        val options = arrayOf("🏠 Inicio", "🎵 Música (todas)", "🗂 Categorías", "🎸 Géneros",
+            "🎤 Artistas", "💿 Álbumes", "📁 Carpetas", "🔥 Más reproducidas",
+            "⭐ Listas", "📻 Radio", "➕ Nueva lista", "📥 Importar M3U",
+            "ℹ Datos de la canción actual", "⚙ Personalización")
         AlertDialog.Builder(this).setTitle("Tu Music Flow").setItems(options) { _, which ->
             when (which) {
-                0 -> go(Tab.INICIO); 1 -> go(Tab.BIBLIOTECA); 2 -> go(Tab.LISTAS); 3 -> go(Tab.RADIO)
-                4 -> askNewPlaylist()
-                5 -> importM3u.launch(arrayOf("*/*"))
-                6 -> PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
-                7 -> showSettings()
+                0 -> go(Tab.INICIO); 1 -> go(Tab.BIBLIOTECA); 2 -> go(Tab.CATEGORIAS)
+                3 -> goCategory(Category.GENEROS); 4 -> goCategory(Category.ARTISTAS)
+                5 -> goCategory(Category.ALBUMES); 6 -> goCategory(Category.CARPETAS)
+                7 -> goCategory(Category.MAS); 8 -> go(Tab.LISTAS); 9 -> go(Tab.RADIO)
+                10 -> askNewPlaylist()
+                11 -> importM3u.launch(arrayOf("*/*"))
+                12 -> PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
+                13 -> showSettings()
             }
         }.setNegativeButton("Cerrar", null).show()
     }
@@ -451,7 +738,7 @@ class MainActivity : AppCompatActivity() {
                 1 -> { prefs.edit().putBoolean("portadas", !portadas).apply(); refresh(); showSettings() }
                 2 -> { prefs.edit().putBoolean("letra_grande", !grande).apply(); recreate() }
                 3 -> {
-                    val pantallas = arrayOf("INICIO", "BIBLIOTECA", "RADIO")
+                    val pantallas = arrayOf("INICIO", "BIBLIOTECA", "CATEGORIAS", "LISTAS", "RADIO")
                     AlertDialog.Builder(this).setTitle("Pantalla inicial").setItems(pantallas) { _, i ->
                         prefs.edit().putString("pantalla_inicial", pantallas[i]).apply(); toast("Queda para la próxima vez que abras la app")
                     }.show()
@@ -473,8 +760,9 @@ class MainActivity : AppCompatActivity() {
         nowArtist.text = track?.subtitle.orEmpty()
         nowData.text = track?.let {
             listOf(it.formatLabel, if (it.durationMs > 0) formatTime(it.durationMs) else "",
-                if (it.year > 0) it.year.toString() else "").filter { s -> s.isNotBlank() }.joinToString(" · ")
-        }.orEmpty()
+                if (it.year > 0) it.year.toString() else "", "toca para abrir en grande ⌃")
+                .filter { s -> s.isNotBlank() }.joinToString(" · ")
+        } ?: "Toca el reproductor para abrirlo en grande ⌃"
         ArtworkLoader.load(this, track, nowArt, 288)
         btnPlay.text = if (PlayerController.isPlaying) "⏸" else "▶"
         btnShuffle.alpha = if (PlayerController.shuffle) 1f else 0.45f
@@ -482,6 +770,25 @@ class MainActivity : AppCompatActivity() {
         btnRepeat.text = if (PlayerController.repeat == PlayerController.Repeat.ONE) "🔂" else "🔁"
         seek.isEnabled = track != null && !track.isRadio
         if (track?.isRadio == true) { seek.max = 100; seek.progress = 100 }
+        if (::grandeTitulo.isInitialized) {
+            grandeTitulo.text = track?.title ?: getString(R.string.reproduciendo_nada)
+            grandeArtista.text = track?.subtitle.orEmpty()
+            grandeDatos.text = track?.let {
+                listOf(it.formatLabel, it.genre, if (it.year > 0) it.year.toString() else "",
+                    if (it.durationMs > 0) formatTime(it.durationMs) else "",
+                    if (it.folder.isNotBlank()) "📁 ${it.folder}" else "")
+                    .filter { s -> s.isNotBlank() }.joinToString(" · ")
+            }.orEmpty()
+            ArtworkLoader.load(this, track, grandePortada, 720)
+            btnPlayGrande.text = btnPlay.text
+            btnShuffleGrande.alpha = btnShuffle.alpha
+            btnRepeatGrande.alpha = btnRepeat.alpha
+            btnRepeatGrande.text = btnRepeat.text
+            grandeSeek.isEnabled = seek.isEnabled
+            if (track?.isRadio == true) { grandeSeek.max = 100; grandeSeek.progress = 100 }
+            val esFav = track != null && store.tracks(PlaylistStore.FAVORITES).any { it.uri == track.uri }
+            btnFavoritoGrande.text = if (esFav) "⭐ En Favoritos" else "⭐ Favorito"
+        }
     }
 
     private fun formatTime(ms: Long): String {
@@ -492,8 +799,7 @@ class MainActivity : AppCompatActivity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     private inner class RowAdapter(
-        private val rows: List<Pair<String, String>>,
-        private val tracks: List<Track>
+        private val rows: List<Row>
     ) : BaseAdapter() {
         override fun getCount() = rows.size
         override fun getItem(position: Int) = rows[position]
@@ -501,12 +807,13 @@ class MainActivity : AppCompatActivity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val view = convertView ?: LayoutInflater.from(this@MainActivity).inflate(R.layout.item_track, parent, false)
             val p = palette()
-            view.findViewById<TextView>(R.id.itemTitulo).apply { text = rows[position].first; setTextColor(p.text) }
-            view.findViewById<TextView>(R.id.itemSubtitulo).apply { text = rows[position].second; setTextColor(p.soft) }
-            val track = tracks.getOrNull(position)
+            view.findViewById<TextView>(R.id.itemTitulo).apply { text = rows[position].title; setTextColor(p.text) }
+            view.findViewById<TextView>(R.id.itemSubtitulo).apply { text = rows[position].subtitle; setTextColor(p.soft) }
+            val track = rows[position].track
             view.findViewById<TextView>(R.id.itemDato).apply {
                 setTextColor(p.soft)
-                text = track?.let {
+                val esGrupo = tab == Tab.CATEGORIAS && category?.grouped == true && categoryValue == null
+                text = if (esGrupo) "›" else track?.let {
                     listOf(if (it.durationMs > 0) formatTime(it.durationMs) else "", it.formatLabel)
                         .filter { s -> s.isNotBlank() && s != "Audio" }.joinToString("\n")
                 }.orEmpty()

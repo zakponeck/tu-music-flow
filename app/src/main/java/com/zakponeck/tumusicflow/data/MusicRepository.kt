@@ -15,8 +15,10 @@ object MusicRepository {
             MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.MIME_TYPE, MediaStore.Audio.Media.SIZE,
-            MediaStore.Audio.Media.YEAR, MediaStore.Audio.Media.TRACK
+            MediaStore.Audio.Media.YEAR, MediaStore.Audio.Media.TRACK,
+            MediaStore.Audio.Media.BUCKET_DISPLAY_NAME
         )
+        if (Build.VERSION.SDK_INT >= 29) projection += MediaStore.Audio.Media.RELATIVE_PATH
         if (Build.VERSION.SDK_INT >= 30) {
             projection += MediaStore.Audio.Media.GENRE
             projection += MediaStore.Audio.Media.BITRATE
@@ -48,7 +50,9 @@ object MusicRepository {
                     year = int(MediaStore.Audio.Media.YEAR),
                     trackNumber = int(MediaStore.Audio.Media.TRACK),
                     genre = if (Build.VERSION.SDK_INT >= 30) str(MediaStore.Audio.Media.GENRE) else "",
-                    bitrate = if (Build.VERSION.SDK_INT >= 30) lng(MediaStore.Audio.Media.BITRATE) else 0L
+                    bitrate = if (Build.VERSION.SDK_INT >= 30) lng(MediaStore.Audio.Media.BITRATE) else 0L,
+                    folder = (if (Build.VERSION.SDK_INT >= 29) str(MediaStore.Audio.Media.RELATIVE_PATH) else "")
+                        .trim().trim('/').ifBlank { str(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME) }
                 )
             }
         }

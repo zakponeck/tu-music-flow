@@ -16,6 +16,7 @@ class PlaylistStore(context: Context) {
         const val FAVORITES = "⭐ Favoritos"
         private const val KEY = "playlists_json"
         private const val RECENTS_KEY = "recents_json"
+        private const val COUNTS_KEY = "play_counts_json"
     }
 
     // nombre -> lista de Track serializados
@@ -40,7 +41,7 @@ class PlaylistStore(context: Context) {
                         albumId = o.optLong("albumId"), mimeType = o.optString("mimeType"),
                         sizeBytes = o.optLong("sizeBytes"), year = o.optInt("year"),
                         trackNumber = o.optInt("trackNumber"), genre = o.optString("genre"),
-                        bitrate = o.optLong("bitrate")
+                        bitrate = o.optLong("bitrate"), folder = o.optString("folder")
                     )
                 }
                 map[name] = list
@@ -63,7 +64,7 @@ class PlaylistStore(context: Context) {
                         .put("isRadio", t.isRadio).put("albumId", t.albumId)
                         .put("mimeType", t.mimeType).put("sizeBytes", t.sizeBytes)
                         .put("year", t.year).put("trackNumber", t.trackNumber)
-                        .put("genre", t.genre).put("bitrate", t.bitrate)
+                        .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder)
                 )
             }
             root.put(name, arr)
@@ -110,7 +111,7 @@ fun addRecent(track: Track) {
             .put("album", t.album).put("durationMs", t.durationMs).put("uri", t.uri)
             .put("isRadio", t.isRadio).put("albumId", t.albumId).put("mimeType", t.mimeType)
             .put("sizeBytes", t.sizeBytes).put("year", t.year).put("trackNumber", t.trackNumber)
-            .put("genre", t.genre).put("bitrate", t.bitrate))
+            .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder))
     }
     prefs.edit().putString(RECENTS_KEY, arr.toString()).apply()
 }
@@ -126,9 +127,29 @@ fun recents(): List<Track> {
                 o.optString("album"), o.optLong("durationMs"), o.optString("uri"),
                 o.optBoolean("isRadio"), o.optLong("albumId"), o.optString("mimeType"),
                 o.optLong("sizeBytes"), o.optInt("year"), o.optInt("trackNumber"),
-                o.optString("genre"), o.optLong("bitrate"))
+                o.optString("genre"), o.optLong("bitrate"), o.optString("folder"))
         }
     }
     return out
 }
+
+    // Conteo local para "Más reproducidas" (solo en el teléfono).
+    fun incrementPlay(track: Track) {
+        if (track.isRadio) return
+        val counts = playCounts().toMutableMap()
+        counts[track.uri] = (counts[track.uri] ?: 0) + 1
+        val obj = JSONObject()
+        counts.entries.sortedByDescending { it.value }.take(500).forEach { obj.put(it.key, it.value) }
+        prefs.edit().putString(COUNTS_KEY, obj.toString()).apply()
+    }
+
+    fun playCounts(): Map<String, Int> {
+        val raw = prefs.getString(COUNTS_KEY, null) ?: return emptyMap()
+        val out = mutableMapOf<String, Int>()
+        runCatching {
+            val obj = JSONObject(raw)
+            obj.keys().forEach { out[it] = obj.optInt(it) }
+        }
+        return out
+    }
 }

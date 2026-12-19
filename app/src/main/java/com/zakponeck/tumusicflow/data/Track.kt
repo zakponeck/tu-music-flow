@@ -15,7 +15,8 @@ data class Track(
     val year: Int = 0,
     val trackNumber: Int = 0,
     val genre: String = "",
-    val bitrate: Long = 0L
+    val bitrate: Long = 0L,
+    val folder: String = ""
 ) {
     val isFlac: Boolean get() = mimeType.contains("flac", true) || uri.endsWith(".flac", true)
     val formatLabel: String get() = when {

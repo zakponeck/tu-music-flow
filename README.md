@@ -3,12 +3,14 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.2.1 — inicio, personalización, portadas, datos y FLAC con Media3.**
+> Estado: **v0.3.0 — categorías completas, reproductor grande y menús más intuitivos.**
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) al publicar el repo; falta probarlo en el teléfono. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
-## Qué hace hoy (v0.2.0)
+## Qué hace hoy (v0.3.0)
 
-- **Navegación**: pestañas Inicio/Biblioteca/Listas/Radio con pestaña activa resaltada, **deslizar izquierda/derecha** para cambiar y menú ☰ (ideas de navegación tipo Musicolet, sin copiar código). La barra de navegación Android ya no tapa el reproductor (insets/padding inferior).
+- **Categorías**: 🗂 pestaña propia con Todas, Géneros, Artistas, Álbumes, Carpetas, Años, Formatos, Favoritos, Recientes y Más reproducidas (conteo local), con ruta visible (Categorías › Géneros › Rock) y botón ← Atrás por niveles.
+- **Reproductor grande**: toca el mini reproductor y se abre en pantalla completa con portada grande, controles, progreso, favorito, agregar a lista y datos; ⌄ Cerrar o Atrás vuelve.
+- **Navegación**: pestañas Inicio/Música/Categorías/Listas/Radio con pestaña activa resaltada, **deslizar izquierda/derecha** para cambiar y menú ☰ (ideas de navegación tipo Musicolet, sin copiar código). La barra de navegación Android ya no tapa el reproductor (insets/padding inferior).
 - **Pantalla de inicio**: saludo, resumen, aleatorio, favoritos, radio y recientes.
 - **Personalización**: temas oscuro/claro/morado/verde/naranja, portadas en lista sí/no, letra grande, pantalla inicial y nombre del saludo.
 - **Portadas y datos**: foto de la canción en lista, reproductor y notificación; ficha con artista, álbum, año, pista, género, formato, duración, tamaño y bitrate aprox. (mantén presionada una canción → Ver datos, o botón ℹ Datos).
