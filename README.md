@@ -3,7 +3,7 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.7.0 — video suave con gestos, pantalla/zoom, pistas y gestión de archivos.**
+> Estado: **v0.8.0 — notificación con MediaSession, más efectos y diálogos propios oscuros.**
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) al publicar el repo; falta probarlo en el teléfono. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
 ## Qué hace hoy (v0.5.1)
@@ -38,7 +38,6 @@ Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra
 
 - No descarga música ni trae servidores de música: es para tu propia biblioteca y tus radios.
 - Sin letras sincronizadas, sin Chromecast/DLNA, sin widget (ver [docs/ROADMAP.md](docs/ROADMAP.md)). Video sin subtítulos externos ni PiP todavía.
-- Controles en la notificación/lockscreen completos (MediaSession) quedan para una versión siguiente.
 
 ## Requisitos
 
@@ -129,3 +128,11 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - **Borrar / renombrar / mover archivos** (mantén presionada una canción o video): confirmación propia con tamaño y carpeta, y después el **diálogo de permiso de Android** vía MediaStore (`createDeleteRequest`/`createWriteRequest` en Android 11+). Al borrar se quita de listas, favoritos, recientes y conteos; si era lo que sonaba, la reproducción se detiene. Renombrar conserva la extensión; mover ofrece carpetas existentes y comunes (Music/Movies/Download…). Según el teléfono, lo borrado puede ir a la papelera del sistema o borrarse definitivo.
 - **Sin accesibilidad a propósito:** no se agregó permiso de accesibilidad ni "acceso a todos los archivos". La accesibilidad puede leer el contenido de la pantalla y tocar por ti en cualquier app: es un permiso muy amplio y riesgoso (y Play lo restringe) para una app de música. Para leer tu biblioteca basta `READ_MEDIA_AUDIO`/`READ_MEDIA_VIDEO`, y para borrar/renombrar/mover Android ya da su propio diálogo de permiso por archivo vía MediaStore, que es justo el camino seguro. Si un archivo está fuera de MediaStore (carpeta rara no indexada), Android puede bloquear el cambio y la app lo avisa sin inventar.
 - Actualización encima de v0.6.0 con la misma firma consistente; listas, favoritos y ajustes se conservan.
+
+## v0.8.0 — notificación, efectos y diálogos propios
+
+- **Notificación del reproductor arreglada:** la causa era doble. En Android 13+ el permiso `POST_NOTIFICATIONS` estaba declarado pero nunca se pedía en tiempo de ejecución, y sin ese permiso la notificación no aparece aunque el servicio en primer plano corra; ahora se pide al reproducir y, si quedó bloqueado para siempre, la app ofrece abrir Ajustes → Notificaciones (también desde Ajustes de reproducción). Además el canal viejo era de importancia baja (se esconde/minimiza en muchos teléfonos) y Android no deja subir la importancia de un canal ya creado, así que se usa un canal nuevo visible, sin sonido ni vibración.
+- **MediaSession real:** la notificación lleva sesión de medios con título/artista/álbum, portada, estado y posición, progreso en la notificación y controles anterior/play-pausa/siguiente + buscar, en barra de notificaciones y pantalla de bloqueo. Ícono propio de nota musical.
+- **Más efectos al reproducir** (botón 🎚 Efectos en el reproductor grande): ecualizador con presets propios y bandas manuales, graves extra (BassBoost), espacial (Virtualizer), **reverberación** por ambiente (cuarto chico/cuarto/sala/plate…), **volumen extra** loudness −15…+15 dB, **velocidad** 0.50x–2.00x y **tono (pitch)** 0.50x–1.50x independientes, **visualizador** en barras/espejo/círculo y botón restablecer. Todo guardado; reverb y bandas dependen del fabricante/Bluetooth, y loudness alto puede saturar pistas ya altas.
+- **Diálogos propios:** datos de la canción, menús y confirmaciones usan tema propio oscuro redondeado de Tu Music Flow, no la pantalla gris del sistema. El diálogo de permiso de Android para borrar/modificar archivos sigue siendo del sistema, como debe ser.
+- Actualización encima de v0.7.0 con la misma firma consistente; listas, favoritos y ajustes se conservan. Falta verificar en el realme C75 que la notificación aparece y responde.

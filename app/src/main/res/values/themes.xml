@@ -6,5 +6,24 @@
         <item name="android:navigationBarColor">@color/fondo</item>
         <item name="colorAccent">@color/acento</item>
         <item name="android:textColorPrimary">@color/texto</item>
+        <item name="android:textColorSecondary">@color/texto_suave</item>
+        <item name="alertDialogTheme">@style/Theme.TuMusicFlow.Dialog</item>
+    </style>
+    <!-- Diálogos propios Tu Music Flow: oscuros, redondeados, no el gris del sistema -->
+    <style name="Theme.TuMusicFlow.Dialog" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_dialog</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:colorBackground">@color/superficie</item>
+        <item name="colorAccent">@color/acento</item>
+        <item name="android:textColorPrimary">@color/texto</item>
+        <item name="android:textColorSecondary">@color/texto_suave</item>
+        <item name="android:textColor">@color/texto</item>
+        <item name="android:buttonBarButtonStyle">@style/Theme.TuMusicFlow.DialogButton</item>
+        <item name="android:listChoiceBackgroundIndicator">@drawable/bg_chip</item>
+    </style>
+    <style name="Theme.TuMusicFlow.DialogButton" parent="Widget.AppCompat.Button.ButtonBar.AlertDialog">
+        <item name="android:textColor">@color/acento</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:background">@drawable/bg_chip</item>
     </style>
 </resources>

@@ -5,12 +5,14 @@ import android.media.audiofx.Equalizer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
+import android.media.audiofx.PresetReverb
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.ExoPlayer
 import com.zakponeck.tumusicflow.data.Track
 import kotlin.math.cos
@@ -45,7 +47,16 @@ object PlayerController {
     var crossfadeSec: Int = 0
     var fadePlayPause: Boolean = true
     var speed: Float = 1f
-        set(value) { field = value; player?.setPlaybackSpeed(value); standby?.setPlaybackSpeed(value) }
+        set(value) { field = value.coerceIn(0.5f, 2f); applyPlaybackParameters() }
+    /** Tono (pitch) independiente de la velocidad, 0.5x–1.5x vía PlaybackParameters. */
+    var pitch: Float = 1f
+        set(value) { field = value.coerceIn(0.5f, 1.5f); applyPlaybackParameters() }
+    /** Ganancia LoudnessEnhancer en milibeles (-1500..1500); 0 = sin efecto. */
+    var loudnessGainMb: Int = 0
+        set(value) { field = value.coerceIn(-1500, 1500); applyNormalize() }
+    /** Preset de reverberación del sistema: 0 ninguno, 1 cuarto chico … 6 plate. */
+    var reverbPreset: Int = 0
+        set(value) { field = value.coerceIn(0, 6); applyAudioFx(bassStrength.toInt(), virtualizerStrength.toInt(), field) }
     var normalize: Boolean = false
         set(value) { field = value; applyNormalize() }
     var sleepEndsAtMs: Long = 0L; private set
@@ -74,6 +85,7 @@ object PlayerController {
     private var loudSession: Int = 0
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
+    private var presetReverb: PresetReverb? = null
     private var fxSession: Int = 0
     var bassStrength: Short = 0
     var virtualizerStrength: Short = 0
@@ -91,10 +103,14 @@ object PlayerController {
         }
     }
 
-    fun configure(crossfade: Int, fade: Boolean, speedValue: Float, normalizeValue: Boolean) {
+    fun configure(crossfade: Int, fade: Boolean, speedValue: Float, normalizeValue: Boolean,
+                  pitchValue: Float = 1f, loudnessMb: Int = 0, reverb: Int = 0) {
         crossfadeSec = crossfade.coerceIn(0, 12)
         fadePlayPause = fade
         speed = speedValue
+        pitch = pitchValue
+        loudnessGainMb = loudnessMb
+        reverbPreset = reverb
         normalize = normalizeValue
         if (crossfadeSec == 0) cancelCrossfade(restoreVolume = true)
     }
@@ -133,21 +149,39 @@ object PlayerController {
         return equalizer
     }
 
-    /** Graves extra y espacial del ecualizador propio (0..1000). */
-    fun applyAudioFx(bass: Int, espacial: Int) {
+    private fun applyPlaybackParameters() {
+        val params = PlaybackParameters(speed, pitch)
+        runCatching { player?.playbackParameters = params }
+        runCatching { standby?.playbackParameters = params }
+    }
+
+    /** Graves, espacial y reverberación del panel de efectos (0..1000 / preset 0..6). */
+    fun applyAudioFx(bass: Int, espacial: Int, reverb: Int = reverbPreset) {
         bassStrength = bass.coerceIn(0, 1000).toShort()
         virtualizerStrength = espacial.coerceIn(0, 1000).toShort()
+        reverbPreset = reverb.coerceIn(0, 6)
         val session = player?.audioSessionId ?: return
         if (session == 0) return
         if (fxSession != session) {
             runCatching { bassBoost?.release() }; runCatching { virtualizer?.release() }
+            runCatching { presetReverb?.release() }
             bassBoost = runCatching { BassBoost(0, session) }.getOrNull()
             virtualizer = runCatching { Virtualizer(0, session) }.getOrNull()
+            presetReverb = runCatching { PresetReverb(0, session) }.getOrNull()
             fxSession = session
         }
         runCatching {
             bassBoost?.setStrength(bassStrength); bassBoost?.enabled = bassStrength > 0
             virtualizer?.setStrength(virtualizerStrength); virtualizer?.enabled = virtualizerStrength > 0
+        }
+        runCatching {
+            if (reverbPreset == 0) presetReverb?.enabled = false
+            else {
+                // PresetReverb: 1 cuarto chico, 2 cuarto, 3 cuarto grande,
+                // 4 sala, 5 sala grande, 6 plate. Depende del fabricante.
+                presetReverb?.preset = reverbPreset.toShort()
+                presetReverb?.enabled = true
+            }
         }
     }
 
@@ -160,9 +194,11 @@ object PlayerController {
             loudSession = session
         }
         runCatching {
-            // +3 dB aproximado: sube pistas bajas, puede saturar pistas ya altas.
-            loudness?.setTargetGain(if (normalize) 300 else 0)
-            loudness?.enabled = normalize
+            // Ganancia elegida en Efectos; si es 0 y normalización está activa, +3 dB aprox.
+            // Sube pistas bajas, puede saturar pistas ya altas.
+            val gain = if (loudnessGainMb != 0) loudnessGainMb else if (normalize) 300 else 0
+            loudness?.setTargetGain(gain)
+            loudness?.enabled = gain != 0
         }
     }
 
@@ -182,7 +218,13 @@ object PlayerController {
             onChanged?.invoke()
         }
         override fun onPlaybackStateChanged(state: Int) {
-            if (owner === player) onChanged?.invoke()
+            if (owner === player) {
+                appContext?.let { PlaybackService.refresh(it) }
+                onChanged?.invoke()
+            }
+        }
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (owner === player) appContext?.let { PlaybackService.refresh(it) }
         }
         override fun onPlayerError(error: PlaybackException) {
             if (owner !== player) { cancelCrossfade(restoreVolume = true); return }
@@ -204,7 +246,7 @@ object PlayerController {
             Repeat.ALL -> Player.REPEAT_MODE_ALL
             Repeat.ONE -> Player.REPEAT_MODE_ONE
         }
-        exo.setPlaybackSpeed(speed)
+        exo.playbackParameters = PlaybackParameters(speed, pitch)
         return exo
     }
 

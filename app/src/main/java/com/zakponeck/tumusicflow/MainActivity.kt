@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.RecoverableSecurityException
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import android.media.AudioManager
 import android.provider.MediaStore
 import android.content.pm.ActivityInfo
@@ -47,6 +49,7 @@ import com.zakponeck.tumusicflow.data.M3uParser
 import com.zakponeck.tumusicflow.data.MusicRepository
 import com.zakponeck.tumusicflow.data.PlaylistStore
 import com.zakponeck.tumusicflow.data.Track
+import com.zakponeck.tumusicflow.player.PlaybackService
 import com.zakponeck.tumusicflow.player.PlayerController
 import com.zakponeck.tumusicflow.ui.VisualizerView
 import android.view.animation.DecelerateInterpolator
@@ -319,7 +322,7 @@ class MainActivity : AppCompatActivity() {
 
         btnPlay.setOnClickListener {
             if (PlayerController.current == null && visible.isNotEmpty()) playAndOpen( visible, 0)
-            else PlayerController.toggle()
+            else { ensureNotificationPermission(); PlayerController.toggle() }
         }
         findViewById<Button>(R.id.btnSiguiente).setOnClickListener { PlayerController.next() }
         seek.isEnabled = false
@@ -345,7 +348,10 @@ class MainActivity : AppCompatActivity() {
             prefs.getInt("crossfade_sec", 0),
             prefs.getBoolean("fade_play_pause", true),
             prefs.getFloat("speed", 1f),
-            prefs.getBoolean("normalize", false)
+            prefs.getBoolean("normalize", false),
+            prefs.getFloat("pitch", 1f),
+            prefs.getInt("eq_loudness_mb", 0),
+            prefs.getInt("eq_reverb", 0)
         )
         PlayerController.onSleepEnd = { runOnUiThread { toast("Temporizador de sueño: reproducción pausada 🌙") } }
         PlayerController.onError = { track -> runOnUiThread {
@@ -385,6 +391,7 @@ class MainActivity : AppCompatActivity() {
     }
     /** Al reproducir se abre el reproductor grande (ajustable); el mini solo queda al salir. */
     private fun playAndOpen(tracks: List<Track>, index: Int) {
+        ensureNotificationPermission()
         PlayerController.playQueue(this, tracks, index)
         if (prefs.getBoolean("abrir_reproductor_auto", true)) openFullPlayer()
     }
@@ -401,6 +408,7 @@ class MainActivity : AppCompatActivity() {
         if (PlayerController.current?.isVideo == true) { visualizador.visibility = View.GONE; return }
         visualizador.visibility = View.VISIBLE
         visualizador.accentColor = palette().accent
+        visualizador.mode = prefs.getInt("vis_modo", 0)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             visualizador.attach(PlayerController.audioSessionId)
         } else {
@@ -415,6 +423,12 @@ class MainActivity : AppCompatActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 77 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED &&
             panelGrande.visibility == View.VISIBLE) attachVisualizer()
+        if (requestCode == 78) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                PlaybackService.refresh(this)
+                toast("Notificación del reproductor activada 🔔")
+            } else toast("Sin permiso no aparece el reproductor en la barra de notificaciones")
+        }
     }
     /** Atrás por niveles: reproductor grande → grupo → categorías → lista. */
     private fun closeFullPlayer() {
@@ -595,7 +609,7 @@ class MainActivity : AppCompatActivity() {
             "${mark(ratio == "21:9")}Relación: 21:9 cine",
             "${mark(ratio == "1:1")}Relación: 1:1 cuadrado"
         )
-        AlertDialog.Builder(this).setTitle("⛶ Pantalla del video").setItems(options) { _, which ->
+        dlg().setTitle("⛶ Pantalla del video").setItems(options) { _, which ->
             when (which) {
                 0 -> toggleFullscreen()
                 1 -> prefs.edit().putString("video_modo", "AJUSTAR").apply()
@@ -622,7 +636,7 @@ class MainActivity : AppCompatActivity() {
         if (player == null || PlayerController.current?.isVideo != true) {
             toast("Reproduce un video primero 🎬"); return
         }
-        AlertDialog.Builder(this).setTitle("Pistas del video")
+        dlg().setTitle("Pistas del video")
             .setItems(arrayOf("🎧 Pista de audio…", "💬 Subtítulos…")) { _, which ->
                 showTrackPicker(if (which == 0) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT)
             }.setNegativeButton("Cerrar", null).show()
@@ -658,7 +672,7 @@ class MainActivity : AppCompatActivity() {
         }
         val labels = (if (type == C.TRACK_TYPE_TEXT) listOf("Sin subtítulos") else emptyList()) +
             choices.map { it.label }
-        AlertDialog.Builder(this).setTitle(title).setItems(labels.toTypedArray()) { _, which ->
+        dlg().setTitle(title).setItems(labels.toTypedArray()) { _, which ->
             val builder = player.trackSelectionParameters.buildUpon()
             if (type == C.TRACK_TYPE_TEXT && which == 0) {
                 builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -964,7 +978,7 @@ class MainActivity : AppCompatActivity() {
             arrayOf("⭐ Agregar a Favoritos", "➕ Agregar a una lista…", "ℹ Ver datos de la canción")
         else arrayOf("⭐ Agregar a Favoritos", "➕ Agregar a una lista…", "ℹ Ver datos del archivo",
             "✏ Renombrar archivo…", "📁 Mover a carpeta…", "🗑 Borrar archivo…")
-        AlertDialog.Builder(this).setTitle(track.title).setItems(options) { _, which ->
+        dlg().setTitle(track.title).setItems(options) { _, which ->
             when (which) {
                 0 -> toast(if (store.addFavorite(track)) getString(R.string.agregada_favoritos) else "Ya estaba en Favoritos ⭐")
                 1 -> askAddToPlaylist(track)
@@ -983,7 +997,7 @@ class MainActivity : AppCompatActivity() {
     // diálogo de permiso para borrar o modificar archivos que la app no creó.
     private fun askDeleteFile(track: Track) {
         val sizeMb = track.sizeBytes / 1048576.0
-        AlertDialog.Builder(this).setTitle("🗑 Borrar archivo")
+        dlg().setTitle("🗑 Borrar archivo")
             .setMessage("¿Borrar “${track.title}” de tu teléfono?\n\n" +
                 "📁 ${track.folder.ifBlank { "Sin carpeta" }} · ${"%.1f".format(sizeMb)} MB · ${track.formatLabel}\n\n" +
                 "Se quitará también de listas, favoritos y recientes de Tu Music Flow. " +
@@ -1044,7 +1058,7 @@ class MainActivity : AppCompatActivity() {
         val input = EditText(this).apply {
             setText(track.title); setSelection(text.length); hint = "Nuevo nombre"
         }
-        AlertDialog.Builder(this).setTitle("✏ Renombrar archivo").setView(input)
+        dlg().setTitle("✏ Renombrar archivo").setView(input)
             .setMessage(if (ext.isNotBlank()) "La extensión .$ext se conserva sola." else null)
             .setNegativeButton("Cancelar", null)
             .setPositiveButton("Renombrar") { _, _ ->
@@ -1059,7 +1073,7 @@ class MainActivity : AppCompatActivity() {
                    else listOf("Music", "Music/TuMusicFlow", "Download", "Podcasts", "Audiobooks")
         val existing = (library + videos).map { it.folder }.filter { it.isNotBlank() }.distinct().sorted()
         val folders = (base + existing).distinct().filter { it != track.folder }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("📁 Mover “${track.title}” a…")
+        dlg().setTitle("📁 Mover “${track.title}” a…")
             .setItems(folders) { _, i -> requestWrite(track, "mover", folders[i]) }
             .setNegativeButton("Cancelar", null).show()
     }
@@ -1119,7 +1133,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun askAddToPlaylist(track: Track) {
         val names = store.names().toTypedArray()
-        AlertDialog.Builder(this).setTitle("Agregar a…").setItems(names) { _, i ->
+        dlg().setTitle("Agregar a…").setItems(names) { _, i ->
             toast(if (store.add(names[i], track)) "Agregada a ${names[i]}" else "Ya estaba en ${names[i]}")
         }.show()
     }
@@ -1156,7 +1170,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Aplica ecualizador propio guardado (preset o bandas) + graves/espacial. */
     private fun applyEqualizerSettings() {
-        PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0))
+        PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0), prefs.getInt("eq_reverb", 0))
         val eq = PlayerController.equalizer() ?: return
         runCatching {
             val enabled = prefs.getBoolean("eq_enabled", false)
@@ -1304,19 +1318,107 @@ class MainActivity : AppCompatActivity() {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 prefs.edit().putInt(key, progress).apply()
-                PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0))
+                PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0), prefs.getInt("eq_reverb", 0))
             }
             override fun onStartTrackingTouch(sb: SeekBar?) {}
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         }
         graves.setOnSeekBarChangeListener(fxListener("eq_bass"))
         espacial.setOnSeekBarChangeListener(fxListener("eq_virt"))
+
+        // ---- Más efectos al reproducir: reverb, loudness, velocidad, tono, visualizador ----
+        fun chip(texto: String, activo: Boolean, onClick: () -> Unit) = Button(this).apply {
+            text = texto; textSize = 13f; maxLines = 1; isSingleLine = true
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)
+            ).apply { marginEnd = dp(8) }
+            setBackgroundResource(R.drawable.bg_chip)
+            backgroundTintList = ColorStateList.valueOf(if (activo) p.accent else p.surface)
+            setTextColor(if (activo) Color.WHITE else p.text)
+            setOnClickListener { onClick() }
+        }
+        val reverbBox = findViewById<android.widget.LinearLayout>(R.id.eqReverb)
+        reverbBox.removeAllViews()
+        val reverbs = listOf("Sin reverb", "Cuarto chico", "Cuarto", "Cuarto grande", "Sala", "Sala grande", "Plate")
+        reverbs.forEachIndexed { i, nombre ->
+            reverbBox.addView(chip(nombre, prefs.getInt("eq_reverb", 0) == i) {
+                prefs.edit().putInt("eq_reverb", i).apply()
+                PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0), i)
+                buildEqualizerPanel()
+                toast(if (i == 0) "Reverberación apagada" else "Reverb: $nombre 🏛")
+            })
+        }
+        val volumen = findViewById<SeekBar>(R.id.eqVolumen)
+        val volEtiqueta = findViewById<TextView>(R.id.eqVolumenEtiqueta)
+        fun volTexto(mb: Int) = "🔊 Volumen extra (loudness): ${if (mb == 0) "apagado" else "%+.1f dB".format(mb / 100.0)}"
+        volumen.progress = (prefs.getInt("eq_loudness_mb", 0) / 100) + 15
+        volEtiqueta.text = volTexto(prefs.getInt("eq_loudness_mb", 0))
+        volumen.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val mb = (progress - 15) * 100
+                prefs.edit().putInt("eq_loudness_mb", mb).apply()
+                PlayerController.loudnessGainMb = mb
+                volEtiqueta.text = volTexto(mb)
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        val velocidad = findViewById<SeekBar>(R.id.eqVelocidad)
+        val velEtiqueta = findViewById<TextView>(R.id.eqVelocidadEtiqueta)
+        velocidad.progress = ((prefs.getFloat("speed", 1f) - 0.5f) * 100).toInt()
+        velEtiqueta.text = "⏩ Velocidad: ${"%.2f".format(prefs.getFloat("speed", 1f))}x"
+        velocidad.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val v = 0.5f + progress / 100f
+                prefs.edit().putFloat("speed", v).apply()
+                PlayerController.speed = v
+                velEtiqueta.text = "⏩ Velocidad: ${"%.2f".format(v)}x"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        val tono = findViewById<SeekBar>(R.id.eqTono)
+        val tonoEtiqueta = findViewById<TextView>(R.id.eqTonoEtiqueta)
+        tono.progress = ((prefs.getFloat("pitch", 1f) - 0.5f) * 100).toInt()
+        tonoEtiqueta.text = "🎼 Tono (pitch): ${"%.2f".format(prefs.getFloat("pitch", 1f))}x"
+        tono.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val v = 0.5f + progress / 100f
+                prefs.edit().putFloat("pitch", v).apply()
+                PlayerController.pitch = v
+                tonoEtiqueta.text = "🎼 Tono (pitch): ${"%.2f".format(v)}x"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        val visBox = findViewById<android.widget.LinearLayout>(R.id.eqVisualizador)
+        visBox.removeAllViews()
+        listOf("Barras", "Espejo", "Círculo").forEachIndexed { i, nombre ->
+            visBox.addView(chip(nombre, prefs.getInt("vis_modo", 0) == i) {
+                prefs.edit().putInt("vis_modo", i).apply()
+                visualizador.mode = i
+                buildEqualizerPanel()
+            })
+        }
+        findViewById<Button>(R.id.btnEqRestablecer).setOnClickListener {
+            prefs.edit().putBoolean("eq_enabled", false).remove("eq_bands").remove("eq_own_preset")
+                .remove("eq_preset").putInt("eq_bass", 0).putInt("eq_virt", 0)
+                .putInt("eq_reverb", 0).putInt("eq_loudness_mb", 0)
+                .putFloat("speed", 1f).putFloat("pitch", 1f).apply()
+            PlayerController.loudnessGainMb = 0
+            PlayerController.speed = 1f; PlayerController.pitch = 1f
+            applyEqualizerSettings(); buildEqualizerPanel()
+            toast("Efectos restablecidos ↩")
+        }
         refreshEstado()
     }
 
     /** Borra caché de portadas/temporales. NO borra listas, favoritos ni ajustes. */
     private fun askClearCache() {
-        AlertDialog.Builder(this).setTitle("Borrar caché")
+        dlg().setTitle("Borrar caché")
             .setMessage("Se borran portadas en memoria y archivos temporales de la app.\n\nTus listas, favoritos, recientes y ajustes NO se borran.")
             .setPositiveButton("Borrar caché") { _, _ ->
                 ArtworkLoader.clearCache()
@@ -1338,7 +1440,10 @@ class MainActivity : AppCompatActivity() {
             prefs.getInt("crossfade_sec", 0),
             prefs.getBoolean("fade_play_pause", true),
             prefs.getFloat("speed", 1f),
-            prefs.getBoolean("normalize", false)
+            prefs.getBoolean("normalize", false),
+            prefs.getFloat("pitch", 1f),
+            prefs.getInt("eq_loudness_mb", 0),
+            prefs.getInt("eq_reverb", 0)
         )
     }
 
@@ -1356,15 +1461,17 @@ class MainActivity : AppCompatActivity() {
             "🔊 Normalización de volumen: ${if (normalize) "sí (aprox. +3 dB)" else "no"}",
             "🌙 Temporizador de sueño: ${if (sleepMin > 0) "quedan ~$sleepMin min" else "apagado"}",
             "🖥 Abrir reproductor grande al reproducir: ${if (prefs.getBoolean("abrir_reproductor_auto", true)) "sí" else "no"}",
+            "🔔 Notificación del reproductor: ${if (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) "activada" else "bloqueada, tocar para activar"}",
+            "🎼 Tono (pitch): ${"%.2f".format(prefs.getFloat("pitch", 1f))}x",
             "ℹ Gapless: siempre activo con crossfade apagado"
         )
-        AlertDialog.Builder(this).setTitle("Ajustes de reproducción")
+        dlg().setTitle("Ajustes de reproducción")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> {
                         val secs = intArrayOf(0, 2, 3, 5, 8, 10, 12)
                         val labels = secs.map { if (it == 0) "Apagado (gapless)" else "$it segundos" }.toTypedArray()
-                        AlertDialog.Builder(this).setTitle("Crossfade").setItems(labels) { _, i ->
+                        dlg().setTitle("Crossfade").setItems(labels) { _, i ->
                             prefs.edit().putInt("crossfade_sec", secs[i]).apply()
                             applyPlaybackSettings(); showPlaybackSettings()
                         }.show()
@@ -1376,7 +1483,7 @@ class MainActivity : AppCompatActivity() {
                     2 -> {
                         val speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
                         val labels = speeds.map { "${it}x" }.toTypedArray()
-                        AlertDialog.Builder(this).setTitle("Velocidad").setItems(labels) { _, i ->
+                        dlg().setTitle("Velocidad").setItems(labels) { _, i ->
                             prefs.edit().putFloat("speed", speeds[i]).apply()
                             applyPlaybackSettings(); showPlaybackSettings()
                         }.show()
@@ -1393,7 +1500,9 @@ class MainActivity : AppCompatActivity() {
                             !prefs.getBoolean("abrir_reproductor_auto", true)).apply()
                         showPlaybackSettings()
                     }
-                    6 -> toast("Gapless activo: deja crossfade apagado para paso sin hueco 🎵")
+                    6 -> { prefs.edit().putBoolean("notif_aviso_mostrado", false).apply(); ensureNotificationPermission() }
+                    7 -> showEqualizer()
+                    8 -> toast("Gapless activo: deja crossfade apagado para paso sin hueco 🎵")
                 }
             }.setNegativeButton("Cerrar", null).show()
     }
@@ -1401,7 +1510,7 @@ class MainActivity : AppCompatActivity() {
     private fun showSleepTimer() {
         val mins = intArrayOf(0, 5, 10, 15, 30, 45, 60, 90)
         val labels = mins.map { if (it == 0) "Apagado" else "$it minutos" }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Temporizador de sueño 🌙")
+        dlg().setTitle("Temporizador de sueño 🌙")
             .setMessage("Al terminar baja el volumen suave y pausa. No se guarda si cierras la app.")
             .setItems(labels) { _, i ->
                 PlayerController.setSleepTimer(mins[i])
@@ -1431,13 +1540,13 @@ class MainActivity : AppCompatActivity() {
         if (t.sizeBytes > 0) lines += "Tamaño: ${"%.2f".format(t.sizeBytes / 1048576.0)} MB"
         if (bitrateKbps > 0) lines += "Bitrate aprox.: $bitrateKbps kbps"
         lines += "URI: ${t.uri}"
-        AlertDialog.Builder(this).setTitle("Datos de la canción")
+        dlg().setTitle("Datos de la canción")
             .setMessage(lines.joinToString("\n")).setPositiveButton("Cerrar", null).show()
     }
 
     private fun askNewPlaylist() {
         val input = EditText(this).apply { hint = getString(R.string.nombre_lista) }
-        AlertDialog.Builder(this).setTitle(getString(R.string.nueva_lista)).setView(input)
+        dlg().setTitle(getString(R.string.nueva_lista)).setView(input)
             .setPositiveButton(getString(R.string.crear)) { _, _ ->
                 if (store.create(input.text.toString())) { toast(getString(R.string.lista_creada)); go(Tab.LISTAS) }
                 else toast("Ese nombre ya existe o está vacío")
@@ -1545,7 +1654,7 @@ class MainActivity : AppCompatActivity() {
             "🎤 Artistas", "💿 Álbumes", "📁 Carpetas", "🔥 Más reproducidas",
             "⭐ Listas", "📻 Radio", "🎬 Videos", "➕ Nueva lista", "📥 Importar M3U",
             "🎚 Ecualizador", "▶ Ajustes de reproducción", "🌙 Temporizador de sueño", "ℹ Datos de la canción actual", "⚙ Personalización")
-        AlertDialog.Builder(this).setTitle("Tu Music Flow").setItems(options) { _, which ->
+        dlg().setTitle("Tu Music Flow").setItems(options) { _, which ->
             when (which) {
                 0 -> go(Tab.INICIO); 1 -> go(Tab.BIBLIOTECA); 2 -> go(Tab.CATEGORIAS)
                 3 -> goCategory(Category.GENEROS); 4 -> goCategory(Category.ARTISTAS)
@@ -1563,6 +1672,43 @@ class MainActivity : AppCompatActivity() {
         }.setNegativeButton("Cerrar", null).show()
     }
 
+
+
+    /** Diálogo propio Tu Music Flow: oscuro redondeado, no el gris del sistema. */
+    private fun dlg(): AlertDialog.Builder =
+        AlertDialog.Builder(this, R.style.Theme_TuMusicFlow_Dialog)
+
+    /**
+     * Android 13+: sin POST_NOTIFICATIONS la notificación del reproductor no
+     * aparece aunque el servicio corra. Se pide al reproducir; si ya se negó
+     * para siempre, se ofrece abrir Ajustes de la app.
+     */
+    private fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED) return
+        val askedBefore = prefs.getBoolean("notif_permiso_pedido", false)
+        if (!askedBefore || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            prefs.edit().putBoolean("notif_permiso_pedido", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 78)
+        } else if (!prefs.getBoolean("notif_aviso_mostrado", false)) {
+            prefs.edit().putBoolean("notif_aviso_mostrado", true).apply()
+            dlg().setTitle("🔔 Notificación del reproductor")
+                .setMessage("Android tiene bloqueadas las notificaciones de Tu Music Flow, por eso no aparece el reproductor en la barra ni en pantalla de bloqueo.\n\nActívalas en Ajustes → Apps → Tu Music Flow → Notificaciones.")
+                .setPositiveButton("Abrir ajustes") { _, _ ->
+                    runCatching {
+                        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                    }.onFailure {
+                        runCatching {
+                            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$packageName")))
+                        }
+                    }
+                }
+                .setNegativeButton("Ahora no", null).show()
+        }
+    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun buildHomeCards() {
@@ -1607,7 +1753,7 @@ class MainActivity : AppCompatActivity() {
         val keys = listOf("inicio_continuar" to "▶ Continuar escuchando", "inicio_albumes" to "💿 Álbumes recientes",
             "inicio_recientes" to "🕘 Recientes", "inicio_mas" to "🔥 Más reproducidas")
         val labels = keys.map { (k, l) -> "$l: ${if (prefs.getBoolean(k, true)) "sí" else "no"}" }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Personalizar inicio").setItems(labels) { _, i ->
+        dlg().setTitle("Personalizar inicio").setItems(labels) { _, i ->
             val k = keys[i].first
             prefs.edit().putBoolean(k, !prefs.getBoolean(k, true)).apply(); refresh(); showHomeCustomize()
         }.setNegativeButton("Cerrar", null).show()
@@ -1668,20 +1814,20 @@ class MainActivity : AppCompatActivity() {
         var cacheBytes = 0L
         fun walk(f: java.io.File) { if (f.isDirectory) f.listFiles()?.forEach(::walk) else cacheBytes += f.length() }
         runCatching { cacheDir.listFiles()?.forEach(::walk) }
-        AlertDialog.Builder(this).setTitle("Almacenamiento")
+        dlg().setTitle("Almacenamiento")
             .setMessage("🎵 ${library.size} canciones · ${"%.1f".format(musicMb)} MB\n🎬 ${videos.size} videos · ${"%.1f".format(videoMb)} MB\n📻 ${radio.size} radios\n🧹 Caché de la app: ${"%.2f".format(cacheBytes / 1048576.0)} MB\n\nTu música vive en tu teléfono; la app no la copia.")
             .setPositiveButton("Borrar caché") { _, _ -> askClearCache() }
             .setNegativeButton("Cerrar", null).show()
     }
     private fun showBackup() {
-        AlertDialog.Builder(this).setTitle("Copia de seguridad")
+        dlg().setTitle("Copia de seguridad")
             .setMessage("Guarda listas, favoritos, recientes y conteos en un archivo JSON tuyo. No incluye tu música ni sale a internet.")
             .setPositiveButton("Exportar") { _, _ -> exportBackup.launch("tu-music-flow-copia.json") }
             .setNeutralButton("Importar") { _, _ -> importBackup.launch(arrayOf("application/json", "*/*")) }
             .setNegativeButton("Cerrar", null).show()
     }
     private fun showAbout() {
-        AlertDialog.Builder(this).setTitle("Tu Music Flow v0.7.0")
+        dlg().setTitle("Tu Music Flow v0.8.0")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
@@ -1699,11 +1845,11 @@ class MainActivity : AppCompatActivity() {
             "🧹 Borrar caché (sin borrar listas)",
             "▶ Ajustes de reproducción (crossfade, velocidad…)"
         )
-        AlertDialog.Builder(this).setTitle("Personalización").setItems(options) { _, which ->
+        dlg().setTitle("Personalización").setItems(options) { _, which ->
             when (which) {
                 0 -> {
                     val temas = arrayOf("oscuro", "claro", "morado", "verde", "naranja")
-                    AlertDialog.Builder(this).setTitle("Tema").setItems(temas) { _, i ->
+                    dlg().setTitle("Tema").setItems(temas) { _, i ->
                         prefs.edit().putString("tema", temas[i]).apply(); applyTheme(); refresh()
                     }.show()
                 }
@@ -1711,7 +1857,7 @@ class MainActivity : AppCompatActivity() {
                 2 -> { prefs.edit().putBoolean("letra_grande", !grande).apply(); recreate() }
                 3 -> {
                     val pantallas = arrayOf("INICIO", "CATEGORIAS", "BUSCAR", "AJUSTES")
-                    AlertDialog.Builder(this).setTitle("Pantalla inicial").setItems(pantallas) { _, i ->
+                    dlg().setTitle("Pantalla inicial").setItems(pantallas) { _, i ->
                         prefs.edit().putString("pantalla_inicial", pantallas[i]).apply(); toast("Queda para la próxima vez que abras la app")
                     }.show()
                 }
@@ -1720,7 +1866,7 @@ class MainActivity : AppCompatActivity() {
                 7 -> showPlaybackSettings()
                 4 -> {
                     val input = EditText(this).apply { setText(prefs.getString("nombre", "Brandon")); hint = "Tu nombre" }
-                    AlertDialog.Builder(this).setTitle("Nombre del saludo").setView(input)
+                    dlg().setTitle("Nombre del saludo").setView(input)
                         .setPositiveButton("Guardar") { _, _ ->
                             prefs.edit().putString("nombre", input.text.toString().trim()).apply(); refresh()
                         }.setNegativeButton("Cancelar", null).show()

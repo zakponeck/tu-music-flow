@@ -25,6 +25,9 @@ class VisualizerView @JvmOverloads constructor(
     private val bars = FloatArray(BARS)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#4FC3F7") }
     private val rect = RectF()
+    /** 0 barras, 1 espejo, 2 círculo. */
+    var mode: Int = 0
+        set(value) { field = value.coerceIn(0, 2); invalidate() }
     var accentColor: Int
         get() = paint.color
         set(value) { paint.color = value; invalidate() }
@@ -73,14 +76,39 @@ class VisualizerView @JvmOverloads constructor(
         super.onDraw(canvas)
         val w = width.toFloat(); val h = height.toFloat()
         if (w <= 0 || h <= 0) return
-        val slot = w / BARS
-        val barW = slot * 0.62f
-        for (b in 0 until BARS) {
-            val level = if (visualizer != null) bars[b] else 0.08f + 0.04f * kotlin.math.sin(b * 0.9f)
-            val barH = (h * level).coerceAtLeast(4f)
-            val x = b * slot + (slot - barW) / 2
-            rect.set(x, h - barH, x + barW, h)
-            canvas.drawRoundRect(rect, barW / 2, barW / 2, paint)
+        fun level(b: Int) = if (visualizer != null) bars[b]
+            else 0.10f + 0.05f * kotlin.math.sin(b * 0.9f)
+        when (mode) {
+            1 -> { // espejo desde el centro
+                val slot = w / BARS; val barW = slot * 0.62f
+                for (b in 0 until BARS) {
+                    val barH = (h * level(b)).coerceAtLeast(4f)
+                    val x = b * slot + (slot - barW) / 2
+                    rect.set(x, h / 2 - barH / 2, x + barW, h / 2 + barH / 2)
+                    canvas.drawRoundRect(rect, barW / 2, barW / 2, paint)
+                }
+            }
+            2 -> { // círculo de barras
+                val cx = w / 2; val cy = h / 2
+                val base = minOf(w, h) * 0.28f
+                paint.strokeWidth = 5f; paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.ROUND
+                for (b in 0 until BARS) {
+                    val ang = (b.toFloat() / BARS) * 2f * Math.PI.toFloat() - Math.PI.toFloat() / 2
+                    val len = base * (0.25f + level(b))
+                    canvas.drawLine(cx + kotlin.math.cos(ang) * base, cy + kotlin.math.sin(ang) * base,
+                        cx + kotlin.math.cos(ang) * (base + len), cy + kotlin.math.sin(ang) * (base + len), paint)
+                }
+                paint.style = Paint.Style.FILL
+            }
+            else -> {
+                val slot = w / BARS; val barW = slot * 0.62f
+                for (b in 0 until BARS) {
+                    val barH = (h * level(b)).coerceAtLeast(4f)
+                    val x = b * slot + (slot - barW) / 2
+                    rect.set(x, h - barH, x + barW, h)
+                    canvas.drawRoundRect(rect, barW / 2, barW / 2, paint)
+                }
+            }
         }
     }
 

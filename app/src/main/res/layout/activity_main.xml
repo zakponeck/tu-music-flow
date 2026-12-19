@@ -171,7 +171,7 @@
                 <Button android:id="@+id/btnFavoritoGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⭐\nFavorito" android:maxLines="2" android:textSize="12sp" android:minHeight="56dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
                 <Button android:id="@+id/btnAgregarGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="➕\nA lista" android:maxLines="2" android:textSize="12sp" android:minHeight="56dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
                 <Button android:id="@+id/btnPantallaCompleta" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⛶\nPantalla" android:maxLines="2" android:textSize="12sp" android:minHeight="56dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
-                <Button android:id="@+id/btnEcualizadorGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎚\nEcualiz." android:maxLines="2" android:textSize="12sp" android:minHeight="56dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
+                <Button android:id="@+id/btnEcualizadorGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎚\nEfectos" android:maxLines="2" android:textSize="12sp" android:minHeight="56dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
             </LinearLayout>
             <LinearLayout android:id="@+id/panelEcualizador" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="16dp" android:background="@drawable/bg_panel" android:orientation="vertical"
@@ -179,7 +179,7 @@
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:gravity="center_vertical" android:orientation="horizontal">
                     <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                        android:text="🎚 Ecualizador Tu Music Flow" android:textColor="@color/texto" android:textSize="17sp" android:textStyle="bold"/>
+                        android:text="🎚 Efectos Tu Music Flow" android:textColor="@color/texto" android:textSize="17sp" android:textStyle="bold"/>
                     <Button android:id="@+id/btnEqOnOff" style="?android:attr/buttonStyleSmall"
                         android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:singleLine="true" android:text="Activado"/>
                 </LinearLayout>
@@ -197,6 +197,30 @@
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:text="🎧 Espacial (Virtualizer)" android:textColor="@color/texto" android:textSize="13sp"/>
                 <SeekBar android:id="@+id/eqEspacial" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="1000"/>
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
+                    android:text="🏛 Reverberación (ambiente)" android:textColor="@color/texto" android:textSize="13sp"/>
+                <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp" android:scrollbars="none">
+                    <LinearLayout android:id="@+id/eqReverb" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
+                </HorizontalScrollView>
+                <TextView android:id="@+id/eqVolumenEtiqueta" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
+                    android:text="🔊 Volumen extra (loudness)" android:textColor="@color/texto" android:textSize="13sp"/>
+                <SeekBar android:id="@+id/eqVolumen" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="30"/>
+                <TextView android:id="@+id/eqVelocidadEtiqueta" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                    android:text="⏩ Velocidad" android:textColor="@color/texto" android:textSize="13sp"/>
+                <SeekBar android:id="@+id/eqVelocidad" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="150"/>
+                <TextView android:id="@+id/eqTonoEtiqueta" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                    android:text="🎼 Tono (pitch)" android:textColor="@color/texto" android:textSize="13sp"/>
+                <SeekBar android:id="@+id/eqTono" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="100"/>
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
+                    android:text="📊 Visualizador" android:textColor="@color/texto" android:textSize="13sp"/>
+                <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp" android:scrollbars="none">
+                    <LinearLayout android:id="@+id/eqVisualizador" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
+                </HorizontalScrollView>
+                <Button android:id="@+id/btnEqRestablecer" style="?android:attr/buttonStyleSmall"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
+                    android:maxLines="1" android:singleLine="true" android:text="↩ Restablecer efectos" android:background="@drawable/bg_chip"/>
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
