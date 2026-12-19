@@ -178,3 +178,10 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - La app se cerraba al abrir desde v0.8.0: el setter de reverberación llamaba a `applyAudioFx()` y esa función volvía a asignar la misma propiedad, en recursión infinita (StackOverflow) durante `onCreate`, antes de terminar de mostrar Inicio.
 - Ahora el valor vive en un respaldo privado y `applyAudioFx()` escribe ahí directo, sin reentrar al setter.
 - Actualización encima con la misma firma consistente; listas, favoritos y ajustes se conservan. No desinstalar ni borrar datos.
+
+## v0.9.5 — cierre al pasar entre menús
+
+- Navegación protegida: `refresh()` sin reentradas y con captura de errores (la app ya no se cierra por un dato raro al cambiar de menú; el error queda guardado y se muestra al volver).
+- Inicio y Buscar ya no reconstruyen tarjetas/chips ni recargan portadas en cada paso entre menús; portadas sin decodificaciones duplicadas.
+- Animaciones de píldora/lista se cancelan antes de reiniciar, hojas ejecutan su acción tras cerrarse y la Activity ya no se recrea por cambios de fuente/tema/densidad.
+- Actualización encima con la misma firma consistente; listas, favoritos y ajustes se conservan.

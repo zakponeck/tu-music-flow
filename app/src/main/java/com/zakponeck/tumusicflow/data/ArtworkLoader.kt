@@ -17,6 +17,7 @@ object ArtworkLoader {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private val pool = Executors.newFixedThreadPool(3)
+    private val inFlight = mutableSetOf<String>()
 
     /** Borra solo portadas en memoria; no toca listas ni ajustes. */
     fun clearCache() { cache.evictAll() }
@@ -27,12 +28,18 @@ object ArtworkLoader {
         val key = track.artworkUri + "@" + sizePx
         view.tag = key
         cache.get(key)?.let { view.setImageBitmap(it); return }
+        // Sin duplicar decodificaciones de la misma portada al pasar entre menús.
+        synchronized(inFlight) { if (!inFlight.add(key)) return }
         val app = context.applicationContext
         pool.execute {
-            val bmp = runCatching { decode(app, track, sizePx) }.getOrNull()
-            if (bmp != null) {
-                cache.put(key, bmp)
-                view.post { if (view.tag == key) view.setImageBitmap(bmp) }
+            try {
+                val bmp = runCatching { decode(app, track, sizePx) }.getOrNull()
+                if (bmp != null) {
+                    cache.put(key, bmp)
+                    view.post { if (view.tag == key) view.setImageBitmap(bmp) }
+                }
+            } finally {
+                synchronized(inFlight) { inFlight.remove(key) }
             }
         }
     }

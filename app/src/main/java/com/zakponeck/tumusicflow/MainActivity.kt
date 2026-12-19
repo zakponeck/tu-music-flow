@@ -92,6 +92,11 @@ class MainActivity : AppCompatActivity() {
     private var lastRecentUri: String? = null
     private var lastLibraryLoadMs = 0L
     private var searchFilter = "Todo"
+    private val regexAcentos = Regex("\\p{Mn}+")
+    private var refreshing = false
+    private var refreshPendiente = false
+    private var homeCardsSignature: String? = null
+    private var searchChipsSignature: String? = null
 
     private lateinit var root: View
     private lateinit var panelInicio: View
@@ -224,6 +229,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Si algo tumba la app, guardar el error para mostrarlo al volver (diagnóstico real).
+        val previo = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { hilo, error ->
+            runCatching {
+                getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE).edit()
+                    .putString("ultimo_crash", error.stackTraceToString().take(3000)).commit()
+            }
+            previo?.uncaughtException(hilo, error)
+        }
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         store = PlaylistStore(this)
@@ -385,6 +399,12 @@ class MainActivity : AppCompatActivity() {
         setupSwipeTabs()
         requestAudioIfNeeded()
         refresh(); updatePlayerUi()
+        prefs.getString("ultimo_crash", null)?.let { crash ->
+            prefs.edit().remove("ultimo_crash").apply()
+            dlg().setTitle("La app se cerró la vez pasada")
+                .setMessage("Guardé el error para corregirlo:\n\n" + crash.take(1200))
+                .setPositiveButton("Cerrar", null).show()
+        }
     }
 
     override fun onResume() {
@@ -417,6 +437,7 @@ class MainActivity : AppCompatActivity() {
     /** Transición ligera de lista: desvanecer + deslizar suave, sin librerías. */
     private fun animateList(direction: Int = 1) {
         if (!::listView.isInitialized) return
+        listView.animate().cancel(); panelInicio.animate().cancel()
         listView.alpha = 0.35f
         listView.translationX = 36f * direction
         listView.animate().alpha(1f).translationX(0f).setDuration(200).start()
@@ -426,6 +447,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun go(newTab: Tab) {
+        if (newTab == tab && openPlaylist == null && category == null) { refresh(); return }
         val direction = if (newTab.ordinal >= tab.ordinal) 1 else -1
         tab = newTab; openPlaylist = null
         if (newTab == Tab.CATEGORIAS) { category = null; categoryValue = null }
@@ -449,7 +471,7 @@ class MainActivity : AppCompatActivity() {
     /** Búsqueda sin acentos: "cancion" encuentra "Canción", "nino" encuentra "niño". */
     private fun sinAcentos(text: String): String =
         java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
-            .replace(Regex("\\p{Mn}+"), "")
+            .replace(regexAcentos, "")
 
     private var lastQueueSaveMs = 0L
     /** Recuerda última cola, índice y posición (guardado con freno de 5 s). */
@@ -992,7 +1014,22 @@ class MainActivity : AppCompatActivity() {
         return Row(t.title, t.subtitle + extra, t)
     }
 
+    /** Refresh protegido: sin reentradas ni cierres por un dato raro al pasar entre menús. */
     private fun refresh() {
+        if (refreshing) { refreshPendiente = true; return }
+        refreshing = true
+        try { refreshInternal() } catch (e: Exception) {
+            runCatching {
+                prefs.edit().putString("ultimo_crash", e.stackTraceToString().take(3000)).apply()
+            }
+            toast("Algo falló al cambiar de menú; la app sigue abierta")
+        } finally {
+            refreshing = false
+            if (refreshPendiente) { refreshPendiente = false; handler.post { refresh() } }
+        }
+    }
+
+    private fun refreshInternal() {
         if (!::listView.isInitialized) return
         updateTabUi()
         panelInicio.visibility = if (tab == Tab.INICIO && openPlaylist == null) View.VISIBLE else View.GONE
@@ -1829,6 +1866,7 @@ class MainActivity : AppCompatActivity() {
             b.setTextColor(if (active) p.accent else p.soft)
             b.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
             b.alpha = 1f
+            b.animate().cancel()
             b.animate().scaleX(if (active) 1.06f else 1f).scaleY(if (active) 1.06f else 1f)
                 .setDuration(160).start()
         }
@@ -1960,6 +1998,18 @@ class MainActivity : AppCompatActivity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun buildHomeCards() {
         val box = findViewById<android.widget.LinearLayout>(R.id.tarjetasInicio) ?: return
+        // No reconstruir tarjetas (ni recargar portadas) en cada paso entre menús:
+        // eso saturaba memoria/hilo principal en el realme C75.
+        val signature = listOf(
+            prefs.getString("tema", "oscuro"), prefs.getBoolean("inicio_continuar", true),
+            prefs.getBoolean("inicio_albumes", true), prefs.getBoolean("inicio_recientes", true),
+            prefs.getBoolean("inicio_mas", true), library.size,
+            PlayerController.current?.uri, store.recents().joinToString("|") { it.uri },
+            mostPlayed().take(6).joinToString("|") { it.uri },
+            library.distinctBy { it.album.lowercase() }.take(6).joinToString("|") { it.album }
+        ).joinToString("#")
+        if (signature == homeCardsSignature && box.childCount > 0) return
+        homeCardsSignature = signature
         box.removeAllViews()
         val p = palette()
         fun card(title: String, sub: String, track: Track?, onClick: () -> Unit) {
@@ -2022,6 +2072,10 @@ class MainActivity : AppCompatActivity() {
     private fun buildSearchChips() {
         val p = palette()
         val filtros = findViewById<android.widget.LinearLayout>(R.id.filtrosBuscar) ?: return
+        val signature = searchFilter + "#" + prefs.getString("tema", "oscuro") + "#" +
+            recentSearches().joinToString("|")
+        if (signature == searchChipsSignature && filtros.childCount > 0) return
+        searchChipsSignature = signature
         filtros.removeAllViews()
         listOf("Todo", "Pistas", "Álbumes", "Artistas", "Géneros", "Radios", "Videos").forEach { f ->
             filtros.addView(Button(this).apply {
@@ -2080,7 +2134,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cerrar", null).show()
     }
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v0.9.4")
+        dlg().setTitle("Tu Music Flow v0.9.5")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }

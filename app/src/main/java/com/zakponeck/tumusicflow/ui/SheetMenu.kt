@@ -161,7 +161,7 @@ class SheetMenu(
         if (trailing != null) row.addView(TextView(context).apply {
             text = trailing; setTextColor(cSoft); textSize = 14f
         })
-        row.setOnClickListener { dialog.dismiss(); onClick() }
+        row.setOnClickListener { dialog.dismiss(); row.post { onClick() } }
         body.addView(row); animated += row
         return this
     }

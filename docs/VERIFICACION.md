@@ -75,3 +75,8 @@ Fecha de creación: 2026-12-18.
 ## v0.9.4 (2026-12-19)
 - Causa del cierre al abrir en realme C75: recursión infinita setter de `reverbPreset` ↔ `applyAudioFx()` en PlayerController, introducida en v0.8.0 y disparada por `configure()` en `onCreate`. Corregida con respaldo privado `reverbPresetValue`.
 - Pendiente: compilar en Actions, verificar firma consistente y que Brandon instale encima y abra sin salirse.
+
+## v0.9.5 (2026-12-19)
+- Brandon reportó en realme C75: v0.9.4 abre pero se cierra al pasar entre menús. Sin log del teléfono, se reforzó la ruta completa de navegación: refresh sin reentradas y protegido, tarjetas de Inicio/chips de Buscar con caché por firma, portadas sin duplicar decodificación, animaciones canceladas antes de reiniciar, acción de hoja tras dismiss y configChanges ampliado.
+- Se guarda el último crash y se muestra al volver a abrir, para diagnóstico real si reaparece.
+- Pendiente: compilar en Actions, verificar firma consistente y prueba de Brandon pasando Inicio/Biblioteca/Buscar/Ajustes y hojas.
