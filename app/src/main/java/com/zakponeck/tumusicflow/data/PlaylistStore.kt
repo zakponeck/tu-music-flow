@@ -42,7 +42,7 @@ class PlaylistStore(context: Context) {
                         sizeBytes = o.optLong("sizeBytes"), year = o.optInt("year"),
                         trackNumber = o.optInt("trackNumber"), genre = o.optString("genre"),
                         bitrate = o.optLong("bitrate"), folder = o.optString("folder"),
-                        isVideo = o.optBoolean("isVideo"), width = o.optInt("width"), height = o.optInt("height")
+                        isVideo = o.optBoolean("isVideo"), width = o.optInt("width"), height = o.optInt("height"), composer = o.optString("composer")
                     )
                 }
                 map[name] = list
@@ -66,7 +66,7 @@ class PlaylistStore(context: Context) {
                         .put("mimeType", t.mimeType).put("sizeBytes", t.sizeBytes)
                         .put("year", t.year).put("trackNumber", t.trackNumber)
                         .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder)
-                    .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height)
+                    .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height).put("composer", t.composer)
                 )
             }
             root.put(name, arr)
@@ -114,7 +114,7 @@ fun addRecent(track: Track) {
             .put("isRadio", t.isRadio).put("albumId", t.albumId).put("mimeType", t.mimeType)
             .put("sizeBytes", t.sizeBytes).put("year", t.year).put("trackNumber", t.trackNumber)
             .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder)
-            .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height))
+            .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height).put("composer", t.composer))
     }
     prefs.edit().putString(RECENTS_KEY, arr.toString()).apply()
 }
@@ -131,11 +131,23 @@ fun recents(): List<Track> {
                 o.optBoolean("isRadio"), o.optLong("albumId"), o.optString("mimeType"),
                 o.optLong("sizeBytes"), o.optInt("year"), o.optInt("trackNumber"),
                 o.optString("genre"), o.optLong("bitrate"), o.optString("folder"),
-                o.optBoolean("isVideo"), o.optInt("width"), o.optInt("height"))
+                o.optBoolean("isVideo"), o.optInt("width"), o.optInt("height"), o.optString("composer"))
         }
     }
     return out
 }
+
+    fun exportJson(): String = JSONObject()
+        .put("app", "Tu Music Flow").put("version", 1)
+        .put("playlists", prefs.getString(KEY, "{}"))
+        .put("recents", prefs.getString(RECENTS_KEY, "[]"))
+        .put("counts", prefs.getString(COUNTS_KEY, "{}")).toString()
+    fun importJson(raw: String): Boolean = runCatching {
+        val o = JSONObject(raw); require(o.optString("app") == "Tu Music Flow")
+        prefs.edit().putString(KEY, o.optString("playlists", "{}"))
+            .putString(RECENTS_KEY, o.optString("recents", "[]"))
+            .putString(COUNTS_KEY, o.optString("counts", "{}")).apply(); true
+    }.getOrDefault(false)
 
     // Conteo local para "Más reproducidas" (solo en el teléfono).
     fun incrementPlay(track: Track) {

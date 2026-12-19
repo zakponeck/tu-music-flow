@@ -3,13 +3,13 @@
     android:id="@+id/raiz" android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@color/fondo">
     <LinearLayout android:id="@+id/contenido" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:orientation="vertical" android:padding="14dp">
+        android:orientation="vertical" android:padding="10dp">
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:gravity="center_vertical" android:orientation="horizontal">
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="@string/app_name" android:textColor="@color/texto" android:textSize="26sp" android:textStyle="bold"/>
+                android:text="@string/app_name" android:textColor="@color/texto" android:textSize="22sp" android:textStyle="bold"/>
             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:text="Tu música, sin anuncios 🎵" android:textColor="@color/texto_suave" android:textSize="13sp"/>
         </LinearLayout>
@@ -17,38 +17,43 @@
             android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="☰ Menú"/>
     </LinearLayout>
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_marginTop="10dp" android:orientation="horizontal">
-        <Button android:id="@+id/btnInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🏠 Inicio" android:textSize="11sp"/>
-        <Button android:id="@+id/btnBiblioteca" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎵 Música" android:textSize="11sp"/>
-        <Button android:id="@+id/btnCategorias" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🗂 Categorías" android:textSize="11sp"/>
-        <Button android:id="@+id/btnListas" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⭐ Listas" android:textSize="11sp"/>
-        <Button android:id="@+id/btnRadio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="📻 Radio" android:textSize="11sp"/>
-        <Button android:id="@+id/btnVideos" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎬 Videos" android:textSize="11sp"/>
-    </LinearLayout>
 
     <LinearLayout android:id="@+id/panelInicio" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_marginTop="10dp" android:background="@color/superficie" android:orientation="vertical" android:padding="12dp">
+        android:layout_marginTop="6dp" android:background="@color/superficie" android:orientation="vertical" android:padding="10dp">
         <TextView android:id="@+id/saludo" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:textColor="@color/texto" android:textSize="19sp" android:textStyle="bold"/>
+            android:textColor="@color/texto" android:textSize="17sp" android:textStyle="bold"/>
         <TextView android:id="@+id/resumen" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="4dp" android:textColor="@color/texto_suave" android:textSize="13sp"/>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="8dp" android:orientation="horizontal">
-            <Button android:id="@+id/btnAleatorioInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🔀 Aleatorio"/>
-            <Button android:id="@+id/btnFavoritosInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⭐ Favoritos"/>
-            <Button android:id="@+id/btnRadioInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="📻 Radio"/>
+            <Button android:id="@+id/btnAleatorioInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🔀 Aleatorio" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="42dp"/>
+            <Button android:id="@+id/btnFavoritosInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⭐ Favoritos" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="42dp"/>
+            <Button android:id="@+id/btnRadioInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="📻 Radio" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="42dp"/>
         </LinearLayout>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="4dp" android:orientation="horizontal">
-            <Button android:id="@+id/btnGenerosInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎸 Géneros"/>
-            <Button android:id="@+id/btnArtistasInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎤 Artistas"/>
-            <Button android:id="@+id/btnAlbumesInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="💿 Álbumes"/>
+            <Button android:id="@+id/btnGenerosInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎸 Géneros" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="42dp"/>
+            <Button android:id="@+id/btnArtistasInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎤 Artistas" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="42dp"/>
+            <Button android:id="@+id/btnAlbumesInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="💿 Álbumes" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="42dp"/>
         </LinearLayout>
         <TextView android:id="@+id/seccionInicio" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="8dp" android:textColor="@color/texto" android:textSize="15sp" android:textStyle="bold"/>
+        <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:scrollbars="none">
+            <LinearLayout android:id="@+id/tarjetasInicio" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
+        </HorizontalScrollView>
+        <Button android:id="@+id/btnPersonalizarInicio" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="end" android:maxLines="1" android:singleLine="true" android:text="⚙ Personalizar inicio" android:textSize="12sp"/>
+
     </LinearLayout>
 
+<LinearLayout android:id="@+id/panelBiblioteca" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="vertical" android:visibility="gone"><TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Biblioteca" android:textColor="@color/texto" android:textSize="18sp" android:textStyle="bold"/><LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal"><Button android:id="@+id/bibAlbumes" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:maxLines="2" android:text="💿\nÁlbumes" android:textSize="13sp"/><Button android:id="@+id/bibArtistas" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:maxLines="2" android:text="🎤\nArtistas" android:textSize="13sp"/><Button android:id="@+id/bibGeneros" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:maxLines="2" android:text="🎸\nGéneros" android:textSize="13sp"/></LinearLayout><LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal"><Button android:id="@+id/bibPistas" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:maxLines="2" android:text="🎵\nPistas" android:textSize="13sp"/><Button android:id="@+id/bibListas" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:maxLines="2" android:text="⭐\nListas" android:textSize="13sp"/><Button android:id="@+id/bibArchivos" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:maxLines="2" android:text="📁\nArchivos" android:textSize="13sp"/></LinearLayout><LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal"><Button android:id="@+id/bibRadios" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:maxLines="2" android:text="📻\nRadios" android:textSize="13sp"/><Button android:id="@+id/bibCompositores" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:maxLines="2" android:text="✍\nCompositores" android:textSize="13sp"/><Button android:id="@+id/bibAnos" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:maxLines="2" android:text="📅\nAños" android:textSize="13sp"/></LinearLayout><LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal"><Button android:id="@+id/bibVideos" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:maxLines="2" android:text="🎬\nVideos" android:textSize="13sp"/><Button android:id="@+id/bibFormatos" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:maxLines="2" android:text="🎧\nFormatos" android:textSize="13sp"/><Button android:id="@+id/bibFavoritos" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:maxLines="2" android:text="❤\nFavoritos" android:textSize="13sp"/></LinearLayout></LinearLayout>
+<LinearLayout android:id="@+id/panelBuscar" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="vertical" android:visibility="gone">
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Buscar" android:textColor="@color/texto" android:textSize="18sp" android:textStyle="bold"/>
+<HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none"><LinearLayout android:id="@+id/filtrosBuscar" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/></HorizontalScrollView>
+<HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none"><LinearLayout android:id="@+id/recientesBuscar" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/></HorizontalScrollView>
+</LinearLayout>
+<LinearLayout android:id="@+id/panelAjustes" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="vertical" android:visibility="gone">
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Ajustes" android:textColor="@color/texto" android:textSize="18sp" android:textStyle="bold"/>
+<Button android:id="@+id/ajInterfaz" style="?android:attr/buttonStyleSmall" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:gravity="start|center_vertical" android:maxLines="1" android:singleLine="true" android:text="🎨 Interfaz  ›" android:textSize="15sp"/><Button android:id="@+id/ajReproduccion" style="?android:attr/buttonStyleSmall" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:gravity="start|center_vertical" android:maxLines="1" android:singleLine="true" android:text="▶ Reproducción  ›" android:textSize="15sp"/><Button android:id="@+id/ajCache" style="?android:attr/buttonStyleSmall" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:gravity="start|center_vertical" android:maxLines="1" android:singleLine="true" android:text="🧹 Caché  ›" android:textSize="15sp"/><Button android:id="@+id/ajAlmacenamiento" style="?android:attr/buttonStyleSmall" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:gravity="start|center_vertical" android:maxLines="1" android:singleLine="true" android:text="💾 Almacenamiento  ›" android:textSize="15sp"/><Button android:id="@+id/ajCopia" style="?android:attr/buttonStyleSmall" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:gravity="start|center_vertical" android:maxLines="1" android:singleLine="true" android:text="☁ Copia de seguridad  ›" android:textSize="15sp"/><Button android:id="@+id/ajAcerca" style="?android:attr/buttonStyleSmall" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:gravity="start|center_vertical" android:maxLines="1" android:singleLine="true" android:text="ℹ Acerca de  ›" android:textSize="15sp"/></LinearLayout>
     <LinearLayout android:id="@+id/filaRuta" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="8dp" android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone">
         <Button android:id="@+id/btnAtras" style="?android:attr/buttonStyleSmall"
@@ -59,38 +64,37 @@
     </LinearLayout>
 
     <EditText android:id="@+id/buscar" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_marginTop="8dp" android:hint="@string/buscar" android:inputType="text"
+        android:layout_marginTop="4dp" android:hint="@string/buscar" android:inputType="text"
         android:textColor="@color/texto" android:textColorHint="@color/texto_suave"/>
 
     <LinearLayout android:id="@+id/filaAcciones" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-        <Button android:id="@+id/btnNuevaLista" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/nueva_lista"/>
-        <Button android:id="@+id/btnImportar" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/importar_m3u"/>
+        <Button android:id="@+id/btnNuevaLista" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/nueva_lista" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="40dp"/>
+        <Button android:id="@+id/btnImportar" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/importar_m3u" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="40dp"/>
     </LinearLayout>
 
     <TextView android:id="@+id/vacio" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:gravity="center" android:padding="24dp" android:textColor="@color/texto_suave" android:visibility="gone"/>
 
-    <ListView android:id="@+id/lista" android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:divider="#26304D" android:dividerHeight="1dp"/>
+    <ListView android:id="@+id/lista" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:clipToPadding="false" android:divider="#26304D" android:dividerHeight="1dp" android:paddingBottom="16dp"/>
 
     <LinearLayout android:id="@+id/panelReproductor" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:background="@color/superficie" android:clickable="true" android:focusable="true" android:orientation="vertical" android:padding="12dp">
+        android:background="@color/superficie" android:clickable="true" android:focusable="true" android:orientation="vertical" android:padding="8dp">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:gravity="center_vertical" android:orientation="horizontal">
-            <ImageView android:id="@+id/ahoraPortada" android:layout_width="72dp" android:layout_height="72dp"
+            <ImageView android:id="@+id/ahoraPortada" android:layout_width="48dp" android:layout_height="48dp"
                 android:contentDescription="Portada de la canción" android:scaleType="centerCrop" android:src="@drawable/ic_portada"/>
             <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
                 android:layout_marginStart="12dp" android:layout_weight="1" android:orientation="vertical">
                 <TextView android:id="@+id/ahoraTitulo" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:ellipsize="end" android:maxLines="2" android:text="@string/reproduciendo_nada"
-                    android:textColor="@color/texto" android:textSize="17sp" android:textStyle="bold"/>
+                    android:ellipsize="end" android:maxLines="1" android:text="@string/reproduciendo_nada"
+                    android:textColor="@color/texto" android:textSize="15sp" android:textStyle="bold"/>
                 <TextView android:id="@+id/ahoraArtista" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:ellipsize="end" android:maxLines="1" android:textColor="@color/texto_suave" android:textSize="13sp"/>
                 <TextView android:id="@+id/ahoraDatos" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:ellipsize="end" android:maxLines="1" android:textColor="@color/texto_suave" android:textSize="12sp"/>
             </LinearLayout>
             <Button android:id="@+id/btnDatos" style="?android:attr/buttonStyleSmall"
-                android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ℹ Datos"/>
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ℹ" android:minWidth="40dp"/>
         </LinearLayout>
         <SeekBar android:id="@+id/progreso" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"/>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
@@ -105,6 +109,8 @@
             <Button android:id="@+id/btnRepetir" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🔁"/>
         </LinearLayout>
     </LinearLayout>
+    <LinearLayout android:id="@+id/navInferior" android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="4dp" android:background="@color/superficie" android:orientation="horizontal">
+<Button android:id="@+id/navInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:maxLines="2" android:text="🏠\nInicio" android:textSize="11sp"/><Button android:id="@+id/navBiblioteca" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:maxLines="2" android:text="🎵\nBiblioteca" android:textSize="11sp"/><Button android:id="@+id/navBuscar" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:maxLines="2" android:text="🔍\nBuscar" android:textSize="11sp"/><Button android:id="@+id/navAjustes" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:maxLines="2" android:text="⚙\nAjustes" android:textSize="11sp"/></LinearLayout>
 </LinearLayout>
 
     <!-- Reproductor grande: se abre tocando el mini reproductor -->

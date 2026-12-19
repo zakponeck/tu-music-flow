@@ -16,7 +16,7 @@ object MusicRepository {
             MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.MIME_TYPE, MediaStore.Audio.Media.SIZE,
             MediaStore.Audio.Media.YEAR, MediaStore.Audio.Media.TRACK,
-            MediaStore.Audio.Media.BUCKET_DISPLAY_NAME
+            MediaStore.Audio.Media.BUCKET_DISPLAY_NAME, MediaStore.Audio.Media.COMPOSER
         )
         if (Build.VERSION.SDK_INT >= 29) projection += MediaStore.Audio.Media.RELATIVE_PATH
         if (Build.VERSION.SDK_INT >= 30) {
@@ -52,7 +52,8 @@ object MusicRepository {
                     genre = if (Build.VERSION.SDK_INT >= 30) str(MediaStore.Audio.Media.GENRE) else "",
                     bitrate = if (Build.VERSION.SDK_INT >= 30) lng(MediaStore.Audio.Media.BITRATE) else 0L,
                     folder = (if (Build.VERSION.SDK_INT >= 29) str(MediaStore.Audio.Media.RELATIVE_PATH) else "")
-                        .trim().trim('/').ifBlank { str(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME) }
+                        .trim().trim('/').ifBlank { str(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME) },
+                    composer = str(MediaStore.Audio.Media.COMPOSER).takeUnless { it == "<unknown>" }.orEmpty()
                 )
             }
         }

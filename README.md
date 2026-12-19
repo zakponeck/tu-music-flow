@@ -101,3 +101,14 @@ Se estudiaron apps abiertas como referencia de ideas (Auxio, Retro Music:
 GPL-3.0, sin copiar código) y solo se usan librerías Apache-2.0 compatibles.
 Detalle y fuentes citadas: [docs/FUENTES-Y-LICENCIAS.md](docs/FUENTES-Y-LICENCIAS.md).
 Las estaciones de radio son enlaces públicos de cada emisora; cada quien es responsable de lo que agrega a su M3U.
+
+
+## v0.5.2
+
+- Corrección urgente: la lista ya no queda tapada por el mini reproductor; pestañas de texto partido eliminadas.
+- Barra inferior de 4: Inicio, Biblioteca, Buscar y Ajustes (ideas de navegación, diseño y código propios; sin copiar Symfonium).
+- Inicio con tarjetas Continuar, álbumes, recientes y más reproducidas, personalizable.
+- Biblioteca en cuadrícula: Álbumes, Artistas, Géneros, Pistas, Listas, Archivos, Radios, Compositores, Años, Videos, Formatos y Favoritos.
+- Buscar con filtros Todo/Pistas/Álbumes/Artistas/Géneros/Radios/Videos y búsquedas recientes.
+- Ajustes por secciones: Interfaz, Reproducción, Caché, Almacenamiento, Copia de seguridad (exportar/importar JSON local) y Acerca de.
+- Mini reproductor compacto encima de la navegación inferior; actualización encima conservando listas y ajustes.

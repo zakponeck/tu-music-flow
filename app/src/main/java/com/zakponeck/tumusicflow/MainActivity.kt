@@ -44,7 +44,7 @@ import java.util.Calendar
 import kotlin.random.Random
 
 class MainActivity : AppCompatActivity() {
-    private enum class Tab { INICIO, BIBLIOTECA, CATEGORIAS, LISTAS, RADIO, VIDEOS }
+    private enum class Tab { INICIO, BIBLIOTECA, CATEGORIAS, LISTAS, RADIO, VIDEOS, BUSCAR, AJUSTES }
     private enum class Category(val label: String, val icon: String, val grouped: Boolean) {
         TODAS("Todas las canciones", "🎵", false),
         GENEROS("Géneros", "🎸", true),
@@ -55,7 +55,8 @@ class MainActivity : AppCompatActivity() {
         FORMATOS("Formatos", "🎧", true),
         FAVORITOS("Favoritos", "⭐", false),
         RECIENTES("Recientes", "🕘", false),
-        MAS("Más reproducidas", "🔥", false)
+        MAS("Más reproducidas", "🔥", false),
+        COMPOSITORES("Compositores", "✍", true)
     }
     private data class Row(val title: String, val subtitle: String, val track: Track? = null, val key: String? = null)
     private data class Palette(val bg: Int, val surface: Int, val text: Int, val soft: Int, val accent: Int)
@@ -73,6 +74,7 @@ class MainActivity : AppCompatActivity() {
     private var categoryValue: String? = null
     private var rows: List<Row> = emptyList()
     private var lastRecentUri: String? = null
+    private var searchFilter = "Todo"
 
     private lateinit var root: View
     private lateinit var panelInicio: View
@@ -148,6 +150,18 @@ class MainActivity : AppCompatActivity() {
             } ?: toast("No se pudo leer el archivo")
     }
 
+    private val exportBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        runCatching { contentResolver.openOutputStream(uri)?.use { it.write(store.exportJson().toByteArray()) } }
+            .onSuccess { toast("Copia de seguridad guardada ☁") }.onFailure { toast("No se pudo guardar la copia") }
+    }
+    private val importBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val text = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+        if (text != null && store.importJson(text)) { toast("Copia restaurada: listas y favoritos ☁"); refresh() }
+        else toast("Esa copia no es válida de Tu Music Flow")
+    }
+
     override fun attachBaseContext(newBase: Context) {
         val p = newBase.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
         if (p.getBoolean("letra_grande", false)) {
@@ -163,7 +177,7 @@ class MainActivity : AppCompatActivity() {
         store = PlaylistStore(this)
         tab = when (prefs.getString("pantalla_inicial", "INICIO")) {
             "BIBLIOTECA" -> Tab.BIBLIOTECA; "CATEGORIAS" -> Tab.CATEGORIAS
-            "LISTAS" -> Tab.LISTAS; "RADIO" -> Tab.RADIO; "VIDEOS" -> Tab.VIDEOS; else -> Tab.INICIO
+            "LISTAS" -> Tab.LISTAS; "RADIO" -> Tab.RADIO; "VIDEOS" -> Tab.VIDEOS; "BUSCAR" -> Tab.BUSCAR; "AJUSTES" -> Tab.AJUSTES; else -> Tab.INICIO
         }
         root = findViewById(R.id.raiz); panelInicio = findViewById(R.id.panelInicio)
         panelReproductor = findViewById(R.id.panelReproductor)
@@ -187,12 +201,29 @@ class MainActivity : AppCompatActivity() {
         btnRepeatGrande = findViewById(R.id.btnRepetirGrande); btnFavoritoGrande = findViewById(R.id.btnFavoritoGrande); grandeVideo = findViewById(R.id.grandeVideo)
         radio = runCatching { MusicRepository.loadBundledRadio(this) }.getOrDefault(emptyList())
 
-        findViewById<Button>(R.id.btnInicio).setOnClickListener { go(Tab.INICIO) }
-        findViewById<Button>(R.id.btnBiblioteca).setOnClickListener { go(Tab.BIBLIOTECA) }
-        findViewById<Button>(R.id.btnCategorias).setOnClickListener { go(Tab.CATEGORIAS) }
-        findViewById<Button>(R.id.btnListas).setOnClickListener { go(Tab.LISTAS) }
-        findViewById<Button>(R.id.btnRadio).setOnClickListener { go(Tab.RADIO) }
-        findViewById<Button>(R.id.btnVideos).setOnClickListener { go(Tab.VIDEOS) }
+        findViewById<Button>(R.id.navInicio).setOnClickListener { go(Tab.INICIO) }
+        findViewById<Button>(R.id.navBiblioteca).setOnClickListener { go(Tab.CATEGORIAS) }
+        findViewById<Button>(R.id.navBuscar).setOnClickListener { go(Tab.BUSCAR) }
+        findViewById<Button>(R.id.navAjustes).setOnClickListener { go(Tab.AJUSTES) }
+        findViewById<Button>(R.id.bibAlbumes).setOnClickListener { goCategory(Category.ALBUMES) }
+        findViewById<Button>(R.id.bibArtistas).setOnClickListener { goCategory(Category.ARTISTAS) }
+        findViewById<Button>(R.id.bibGeneros).setOnClickListener { goCategory(Category.GENEROS) }
+        findViewById<Button>(R.id.bibPistas).setOnClickListener { go(Tab.BIBLIOTECA) }
+        findViewById<Button>(R.id.bibListas).setOnClickListener { go(Tab.LISTAS) }
+        findViewById<Button>(R.id.bibArchivos).setOnClickListener { goCategory(Category.CARPETAS) }
+        findViewById<Button>(R.id.bibRadios).setOnClickListener { go(Tab.RADIO) }
+        findViewById<Button>(R.id.bibCompositores).setOnClickListener { goCategory(Category.COMPOSITORES) }
+        findViewById<Button>(R.id.bibAnos).setOnClickListener { goCategory(Category.ANOS) }
+        findViewById<Button>(R.id.bibVideos).setOnClickListener { go(Tab.VIDEOS) }
+        findViewById<Button>(R.id.bibFormatos).setOnClickListener { goCategory(Category.FORMATOS) }
+        findViewById<Button>(R.id.bibFavoritos).setOnClickListener { goCategory(Category.FAVORITOS) }
+        findViewById<Button>(R.id.ajInterfaz).setOnClickListener { showSettings() }
+        findViewById<Button>(R.id.ajReproduccion).setOnClickListener { showPlaybackSettings() }
+        findViewById<Button>(R.id.ajCache).setOnClickListener { askClearCache() }
+        findViewById<Button>(R.id.ajAlmacenamiento).setOnClickListener { showStorage() }
+        findViewById<Button>(R.id.ajCopia).setOnClickListener { showBackup() }
+        findViewById<Button>(R.id.ajAcerca).setOnClickListener { showAbout() }
+        findViewById<Button>(R.id.btnPersonalizarInicio).setOnClickListener { showHomeCustomize() }
         findViewById<Button>(R.id.btnAjustes).setOnClickListener { showMainMenu() }
         btnAccion1.setOnClickListener { onAction1() }
         btnAccion2.setOnClickListener { onAction2() }
@@ -272,6 +303,7 @@ class MainActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
+        searchBox.setOnEditorActionListener { _, _, _ -> saveRecentSearch(); false }
         listView.setOnItemClickListener { _, _, position, _ -> onRowClicked(position) }
         listView.setOnItemLongClickListener { _, _, position, _ -> onRowLongClicked(position) }
 
@@ -386,7 +418,7 @@ class MainActivity : AppCompatActivity() {
             Tab.LISTAS -> askNewPlaylist()
             Tab.RADIO -> importM3u.launch(arrayOf("*/*"))
             Tab.VIDEOS -> toast("${videos.size} videos en tu teléfono 🎬")
-            Tab.INICIO -> {}
+            Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
     }
     private fun onAction2() {
@@ -404,7 +436,7 @@ class MainActivity : AppCompatActivity() {
                 toast("Radios incluidas restauradas: ${radio.size} 📻"); refresh()
             }
             Tab.VIDEOS -> goCategory(Category.CARPETAS)
-            Tab.INICIO -> {}
+            Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
     }
 
@@ -457,6 +489,7 @@ class MainActivity : AppCompatActivity() {
         Category.CARPETAS -> t.folder.ifBlank { "Sin carpeta" }
         Category.ANOS -> if (t.year > 0) t.year.toString() else "Sin año"
         Category.FORMATOS -> t.formatLabel
+        Category.COMPOSITORES -> t.composer.ifBlank { "Sin compositor" }
         else -> ""
     }
 
@@ -496,7 +529,16 @@ class MainActivity : AppCompatActivity() {
         if (!::listView.isInitialized) return
         updateTabUi()
         panelInicio.visibility = if (tab == Tab.INICIO && openPlaylist == null) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.filaAcciones).visibility = if (tab == Tab.INICIO) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.panelBiblioteca).visibility =
+            if (tab == Tab.CATEGORIAS && category == null && openPlaylist == null) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.panelBuscar).visibility = if (tab == Tab.BUSCAR) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.panelAjustes).visibility = if (tab == Tab.AJUSTES) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.filaAcciones).visibility =
+            if (tab == Tab.INICIO || tab == Tab.BUSCAR || tab == Tab.AJUSTES ||
+                (tab == Tab.CATEGORIAS && category == null)) View.GONE else View.VISIBLE
+        searchBox.visibility = if (tab == Tab.AJUSTES) View.GONE else View.VISIBLE
+        if (tab == Tab.INICIO) buildHomeCards()
+        if (tab == Tab.BUSCAR) buildSearchChips()
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val greet = when (hour) { in 5..11 -> "Buenos días"; in 12..19 -> "Buenas tardes"; else -> "Buenas noches" }
         val name = prefs.getString("nombre", "Brandon").orEmpty().ifBlank { "Brandon" }
@@ -508,6 +550,7 @@ class MainActivity : AppCompatActivity() {
             Tab.RADIO -> "Buscar estación…"
             Tab.VIDEOS -> "Buscar video o carpeta…"
             Tab.LISTAS -> "Buscar lista o canción…"
+            Tab.BUSCAR -> "Buscar en todo: pistas, álbumes, artistas…"
             else -> "Buscar canción, artista o álbum…"
         }
         when (tab) {
@@ -519,7 +562,7 @@ class MainActivity : AppCompatActivity() {
             Tab.LISTAS -> { btnAccion1.text = "➕ Nueva lista"; btnAccion2.text = "⭐ Favoritos" }
             Tab.RADIO -> { btnAccion1.text = "📥 Importar M3U"; btnAccion2.text = "📻 Radios incluidas" }
             Tab.VIDEOS -> { btnAccion1.text = "🎬 ${videos.size} videos"; btnAccion2.text = "📁 Carpetas" }
-            Tab.INICIO -> {}
+            Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
 
         var rutaText: String? = null
@@ -544,14 +587,16 @@ class MainActivity : AppCompatActivity() {
                 emptyText = getString(R.string.sin_listas)
                 store.names().map { Row(it, "${store.tracks(it).size} canciones · toca para abrir", key = it) }
             }
+            tab == Tab.AJUSTES -> { emptyText = ""; emptyList() }
+            tab == Tab.BUSCAR -> {
+                emptyText = "Escribe para buscar o toca una búsqueda reciente 🔍"
+                searchRows()
+            }
             tab == Tab.CATEGORIAS && category == null -> {
-                rutaText = "🗂 Categorías"
-                emptyText = "Tu biblioteca todavía no carga."
-                Category.values().map { cat ->
-                    val n = categoryCount(cat)
-                    val unit = if (cat.grouped) "grupos" else "canciones"
-                    Row("${cat.icon} ${cat.label}", "$n $unit · toca para ver", key = cat.name)
-                }
+                rutaText = null
+                emptyText = if (library.isEmpty()) "Tu biblioteca todavía no carga." else ""
+                // La cuadrícula de Biblioteca ya muestra las categorías; abajo van recientes.
+                store.recents().take(8).map { trackRow(it) }
             }
             tab == Tab.CATEGORIAS && category!!.grouped && categoryValue == null -> {
                 val cat = category!!
@@ -592,11 +637,12 @@ class MainActivity : AppCompatActivity() {
         if (tab == Tab.CATEGORIAS && category?.grouped == true && categoryValue == null) visible = emptyList()
         listView.adapter = RowAdapter(rows)
         emptyView.text = emptyText
-        emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        emptyView.visibility = if (rows.isEmpty() && tab != Tab.AJUSTES && !(tab == Tab.CATEGORIAS && category == null)) View.VISIBLE else View.GONE
     }
 
     private fun onRowClicked(position: Int) {
         val row = rows.getOrNull(position) ?: return
+        if (tab == Tab.BUSCAR) saveRecentSearch()
         when {
             openPlaylist != null -> playRow(row)
             tab == Tab.LISTAS -> { openPlaylist = row.key; refresh(); animateList(1) }
@@ -606,6 +652,11 @@ class MainActivity : AppCompatActivity() {
             }
             tab == Tab.CATEGORIAS && category?.grouped == true && categoryValue == null -> {
                 categoryValue = row.key; refresh(); animateList(1)
+            }
+            tab == Tab.BUSCAR && row.key?.contains(":") == true -> {
+                val catName = row.key!!.substringBefore(":"); val value = row.key!!.substringAfter(":")
+                category = Category.values().firstOrNull { it.name == catName }; categoryValue = value
+                tab = Tab.CATEGORIAS; refresh(); animateList(1)
             }
             else -> playRow(row)
         }
@@ -910,11 +961,14 @@ class MainActivity : AppCompatActivity() {
     private fun updateTabUi() {
         if (!::root.isInitialized) return
         val p = palette()
-        val tabs = listOf(R.id.btnInicio to Tab.INICIO, R.id.btnBiblioteca to Tab.BIBLIOTECA,
-            R.id.btnCategorias to Tab.CATEGORIAS, R.id.btnListas to Tab.LISTAS, R.id.btnRadio to Tab.RADIO, R.id.btnVideos to Tab.VIDEOS)
+        val tabs = listOf(R.id.navInicio to Tab.INICIO, R.id.navBiblioteca to Tab.CATEGORIAS,
+            R.id.navBuscar to Tab.BUSCAR, R.id.navAjustes to Tab.AJUSTES)
         for ((id, t) in tabs) {
             val b = findViewById<Button>(id) ?: continue
-            val active = t == tab
+            val active = when (t) {
+                Tab.CATEGORIAS -> tab in listOf(Tab.BIBLIOTECA, Tab.CATEGORIAS, Tab.LISTAS, Tab.RADIO, Tab.VIDEOS)
+                else -> t == tab
+            }
             b.backgroundTintList = ColorStateList.valueOf(if (active) p.accent else p.surface)
             b.setTextColor(if (active) Color.WHITE else p.text)
             b.alpha = if (active) 1f else 0.75f
@@ -956,7 +1010,7 @@ class MainActivity : AppCompatActivity() {
         if (direction < 0 && (openPlaylist != null || categoryValue != null || category != null)) {
             goBack(); return
         }
-        val order = listOf(Tab.INICIO, Tab.BIBLIOTECA, Tab.CATEGORIAS, Tab.LISTAS, Tab.RADIO, Tab.VIDEOS)
+        val order = listOf(Tab.INICIO, Tab.CATEGORIAS, Tab.BUSCAR, Tab.AJUSTES)
         val next = (order.indexOf(tab) + direction).coerceIn(0, order.lastIndex)
         if (order[next] != tab) go(order[next])
     }
@@ -985,6 +1039,129 @@ class MainActivity : AppCompatActivity() {
         }.setNegativeButton("Cerrar", null).show()
     }
 
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun buildHomeCards() {
+        val box = findViewById<android.widget.LinearLayout>(R.id.tarjetasInicio) ?: return
+        box.removeAllViews()
+        val p = palette()
+        fun card(title: String, sub: String, track: Track?, onClick: () -> Unit) {
+            val col = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                layoutParams = android.widget.LinearLayout.LayoutParams(dp(112), dp(148)).apply { marginEnd = dp(8) }
+                setBackgroundColor(p.surface); setPadding(dp(6), dp(6), dp(6), dp(6)); isClickable = true
+                setOnClickListener { onClick() }
+            }
+            val img = ImageView(this).apply { layoutParams = android.widget.LinearLayout.LayoutParams(dp(100), dp(92)); scaleType = ImageView.ScaleType.CENTER_CROP }
+            ArtworkLoader.load(this, track, img, 288)
+            col.addView(img)
+            col.addView(TextView(this).apply { text = title; setTextColor(p.text); textSize = 12f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            col.addView(TextView(this).apply { text = sub; setTextColor(p.soft); textSize = 11f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            box.addView(col)
+        }
+        if (prefs.getBoolean("inicio_continuar", true)) {
+            val cont = PlayerController.current ?: store.recents().firstOrNull()
+            if (cont != null) card("▶ Continuar", cont.title, cont) {
+                if (PlayerController.current?.uri == cont.uri) openFullPlayer()
+                else PlayerController.playQueue(this, listOf(cont), 0)
+            }
+        }
+        if (prefs.getBoolean("inicio_albumes", true)) {
+            library.distinctBy { it.album.lowercase() }.filter { it.album.isNotBlank() }.take(6).forEach { t ->
+                card(t.album, t.artist.ifBlank { "Álbum" }, t) { goCategory(Category.ALBUMES); categoryValue = t.album; refresh() }
+            }
+        }
+        if (prefs.getBoolean("inicio_recientes", true)) {
+            store.recents().take(6).forEach { t -> card(t.title, "🕘 Reciente", t) { PlayerController.playQueue(this, store.recents(), store.recents().indexOf(t).coerceAtLeast(0)) } }
+        }
+        if (prefs.getBoolean("inicio_mas", true)) {
+            mostPlayed().take(6).forEach { t -> card(t.title, "🔥 Más reproducida", t) { PlayerController.playQueue(this, mostPlayed(), mostPlayed().indexOf(t).coerceAtLeast(0)) } }
+        }
+        if (box.childCount == 0) card("🎵 Tu biblioteca", "${library.size} canciones", library.firstOrNull()) { go(Tab.BIBLIOTECA) }
+    }
+    private fun showHomeCustomize() {
+        val keys = listOf("inicio_continuar" to "▶ Continuar escuchando", "inicio_albumes" to "💿 Álbumes recientes",
+            "inicio_recientes" to "🕘 Recientes", "inicio_mas" to "🔥 Más reproducidas")
+        val labels = keys.map { (k, l) -> "$l: ${if (prefs.getBoolean(k, true)) "sí" else "no"}" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Personalizar inicio").setItems(labels) { _, i ->
+            val k = keys[i].first
+            prefs.edit().putBoolean(k, !prefs.getBoolean(k, true)).apply(); refresh(); showHomeCustomize()
+        }.setNegativeButton("Cerrar", null).show()
+    }
+    private fun recentSearches(): List<String> =
+        prefs.getString("busquedas_recientes", "").orEmpty().split("\n").filter { it.isNotBlank() }
+    private fun saveRecentSearch() {
+        val q = searchBox.text?.toString()?.trim().orEmpty()
+        if (q.length < 2) return
+        val list = (listOf(q) + recentSearches().filter { !it.equals(q, true) }).take(8)
+        prefs.edit().putString("busquedas_recientes", list.joinToString("\n")).apply()
+    }
+    private fun buildSearchChips() {
+        val p = palette()
+        val filtros = findViewById<android.widget.LinearLayout>(R.id.filtrosBuscar) ?: return
+        filtros.removeAllViews()
+        listOf("Todo", "Pistas", "Álbumes", "Artistas", "Géneros", "Radios", "Videos").forEach { f ->
+            filtros.addView(Button(this).apply {
+                text = f; isSingleLine = true; textSize = 12f
+                layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(40)).apply { marginEnd = dp(6) }
+                backgroundTintList = ColorStateList.valueOf(if (f == searchFilter) p.accent else p.surface)
+                setTextColor(if (f == searchFilter) Color.WHITE else p.text)
+                setOnClickListener { searchFilter = f; refresh() }
+            })
+        }
+        val rec = findViewById<android.widget.LinearLayout>(R.id.recientesBuscar) ?: return
+        rec.removeAllViews()
+        recentSearches().forEach { q ->
+            rec.addView(Button(this).apply {
+                text = "🕘 $q"; isSingleLine = true; textSize = 12f
+                layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(6) }
+                backgroundTintList = ColorStateList.valueOf(p.surface); setTextColor(p.soft)
+                setOnClickListener { searchBox.setText(q); searchBox.setSelection(q.length); refresh() }
+            })
+        }
+    }
+    private fun searchRows(): List<Row> {
+        val q = searchBox.text?.toString()?.trim().orEmpty().lowercase()
+        if (q.isEmpty()) return store.recents().take(10).map { trackRow(it) }
+        fun match(t: Track) = listOf(t.title, t.artist, t.album, t.genre, t.composer, t.folder, t.formatLabel)
+            .any { it.lowercase().contains(q) }
+        return when (searchFilter) {
+            "Pistas" -> library.filter(::match).map { trackRow(it) }
+            "Álbumes" -> categoryGroups(Category.ALBUMES).filter { it.first.lowercase().contains(q) }
+                .map { Row("💿 ${it.first}", "${it.second.size} canciones", it.second.firstOrNull(), key = "ALBUMES:${it.first}") }
+            "Artistas" -> categoryGroups(Category.ARTISTAS).filter { it.first.lowercase().contains(q) }
+                .map { Row("🎤 ${it.first}", "${it.second.size} canciones", it.second.firstOrNull(), key = "ARTISTAS:${it.first}") }
+            "Géneros" -> categoryGroups(Category.GENEROS).filter { it.first.lowercase().contains(q) }
+                .map { Row("🎸 ${it.first}", "${it.second.size} canciones", it.second.firstOrNull(), key = "GENEROS:${it.first}") }
+            "Radios" -> radio.filter(::match).map { trackRow(it) }
+            "Videos" -> videos.filter(::match).map { trackRow(it) }
+            else -> (library.filter(::match) + radio.filter(::match) + videos.filter(::match)).map { trackRow(it) }
+        }
+    }
+    private fun showStorage() {
+        val musicMb = library.sumOf { it.sizeBytes } / 1048576.0
+        val videoMb = videos.sumOf { it.sizeBytes } / 1048576.0
+        var cacheBytes = 0L
+        fun walk(f: java.io.File) { if (f.isDirectory) f.listFiles()?.forEach(::walk) else cacheBytes += f.length() }
+        runCatching { cacheDir.listFiles()?.forEach(::walk) }
+        AlertDialog.Builder(this).setTitle("Almacenamiento")
+            .setMessage("🎵 ${library.size} canciones · ${"%.1f".format(musicMb)} MB\n🎬 ${videos.size} videos · ${"%.1f".format(videoMb)} MB\n📻 ${radio.size} radios\n🧹 Caché de la app: ${"%.2f".format(cacheBytes / 1048576.0)} MB\n\nTu música vive en tu teléfono; la app no la copia.")
+            .setPositiveButton("Borrar caché") { _, _ -> askClearCache() }
+            .setNegativeButton("Cerrar", null).show()
+    }
+    private fun showBackup() {
+        AlertDialog.Builder(this).setTitle("Copia de seguridad")
+            .setMessage("Guarda listas, favoritos, recientes y conteos en un archivo JSON tuyo. No incluye tu música ni sale a internet.")
+            .setPositiveButton("Exportar") { _, _ -> exportBackup.launch("tu-music-flow-copia.json") }
+            .setNeutralButton("Importar") { _, _ -> importBackup.launch(arrayOf("application/json", "*/*")) }
+            .setNegativeButton("Cerrar", null).show()
+    }
+    private fun showAbout() {
+        AlertDialog.Builder(this).setTitle("Tu Music Flow v0.5.2")
+            .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow")
+            .setPositiveButton("Cerrar", null).show()
+    }
+
     private fun showSettings() {
         val tema = prefs.getString("tema", "oscuro")
         val portadas = prefs.getBoolean("portadas", true)
@@ -1009,7 +1186,7 @@ class MainActivity : AppCompatActivity() {
                 1 -> { prefs.edit().putBoolean("portadas", !portadas).apply(); refresh(); showSettings() }
                 2 -> { prefs.edit().putBoolean("letra_grande", !grande).apply(); recreate() }
                 3 -> {
-                    val pantallas = arrayOf("INICIO", "BIBLIOTECA", "CATEGORIAS", "LISTAS", "RADIO", "VIDEOS")
+                    val pantallas = arrayOf("INICIO", "CATEGORIAS", "BUSCAR", "AJUSTES")
                     AlertDialog.Builder(this).setTitle("Pantalla inicial").setItems(pantallas) { _, i ->
                         prefs.edit().putString("pantalla_inicial", pantallas[i]).apply(); toast("Queda para la próxima vez que abras la app")
                     }.show()

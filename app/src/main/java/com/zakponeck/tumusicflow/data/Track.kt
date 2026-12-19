@@ -19,7 +19,8 @@ data class Track(
     val folder: String = "",
     val isVideo: Boolean = false,
     val width: Int = 0,
-    val height: Int = 0
+    val height: Int = 0,
+    val composer: String = ""
 ) {
     val isFlac: Boolean get() = mimeType.contains("flac", true) || uri.endsWith(".flac", true)
     val formatLabel: String get() = when {
