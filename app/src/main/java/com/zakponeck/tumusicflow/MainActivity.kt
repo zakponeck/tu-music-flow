@@ -2295,6 +2295,13 @@ class MainActivity : AppCompatActivity() {
     }
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
+    private class RowHolder(view: View) {
+        val titulo: TextView = view.findViewById(R.id.itemTitulo)
+        val subtitulo: TextView = view.findViewById(R.id.itemSubtitulo)
+        val dato: TextView = view.findViewById(R.id.itemDato)
+        val portada: ImageView = view.findViewById(R.id.itemPortada)
+    }
+
     private inner class RowAdapter(
         initialRows: List<Row>,
         initialState: RowState
@@ -2313,17 +2320,10 @@ class MainActivity : AppCompatActivity() {
         override fun getItem(position: Int) = items[position]
         override fun getItemId(position: Int) = position.toLong()
 
-        private class Holder(view: View) {
-            val titulo: TextView = view.findViewById(R.id.itemTitulo)
-            val subtitulo: TextView = view.findViewById(R.id.itemSubtitulo)
-            val dato: TextView = view.findViewById(R.id.itemDato)
-            val portada: ImageView = view.findViewById(R.id.itemPortada)
-        }
-
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val view = convertView ?: LayoutInflater.from(this@MainActivity)
-                .inflate(R.layout.item_track, parent, false).also { it.tag = Holder(it) }
-            val holder = view.tag as? Holder ?: Holder(view).also { view.tag = it }
+                .inflate(R.layout.item_track, parent, false).also { it.tag = RowHolder(it) }
+            val holder = view.tag as? RowHolder ?: RowHolder(view).also { view.tag = it }
             val row = items[position]
             val p = palette()
             holder.titulo.apply { text = row.title; setTextColor(p.text) }
