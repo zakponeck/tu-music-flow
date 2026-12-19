@@ -9,7 +9,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      TMF_KEYSTORE_FILE: ${{ runner.temp }}/tumusicflow.keystore
+      TMF_KEYSTORE_FILE: /tmp/tumusicflow.keystore
       TMF_KEYSTORE_PASSWORD: ${{ secrets.TMF_KEYSTORE_PASSWORD }}
       TMF_KEY_ALIAS: ${{ secrets.TMF_KEY_ALIAS }}
       TMF_KEY_PASSWORD: ${{ secrets.TMF_KEY_PASSWORD }}
