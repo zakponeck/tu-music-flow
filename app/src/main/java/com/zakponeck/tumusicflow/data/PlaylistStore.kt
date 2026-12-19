@@ -146,6 +146,74 @@ class PlaylistStore(context: Context) {
         return true
     }
 
+    private fun trackJson(t: Track): JSONObject = JSONObject()
+        .put("id", t.id).put("title", t.title).put("artist", t.artist)
+        .put("album", t.album).put("durationMs", t.durationMs).put("uri", t.uri)
+        .put("isRadio", t.isRadio).put("albumId", t.albumId).put("mimeType", t.mimeType)
+        .put("sizeBytes", t.sizeBytes).put("year", t.year).put("trackNumber", t.trackNumber)
+        .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder)
+        .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height)
+        .put("composer", t.composer)
+
+    /** Misma canción aunque cambie su id de MediaStore: título, duración (±1.5 s) y tamaño. */
+    private fun sameFile(a: Track, b: Track): Boolean {
+        if (a.isVideo != b.isVideo) return false
+        if (a.title.trim().lowercase() != b.title.trim().lowercase()) return false
+        if (a.durationMs > 0 && b.durationMs > 0 && kotlin.math.abs(a.durationMs - b.durationMs) > 1500) return false
+        if (a.sizeBytes > 0 && b.sizeBytes > 0 && a.sizeBytes != b.sizeBytes) return false
+        return true
+    }
+
+    /**
+     * Tras restaurar una copia (o reinstalar / cambiar de teléfono) los ids de MediaStore
+     * guardados pueden apuntar a otro archivo o a ninguno. Re-vincula listas, recientes y
+     * conteos con los archivos reales del teléfono. Devuelve cuántas canciones se corrigieron.
+     */
+    fun relink(files: List<Track>): Int {
+        if (files.isEmpty()) return 0
+        val byUri = files.associateBy { it.uri }
+        val remap = HashMap<String, String>()
+        fun resolve(t: Track): Track? {
+            if (t.isRadio) return null
+            val same = byUri[t.uri]
+            if (same != null && sameFile(same, t)) return null
+            val match = files.firstOrNull { sameFile(it, t) } ?: return null
+            if (match.uri == t.uri) return null
+            remap[t.uri] = match.uri
+            return match
+        }
+        val map = loadAll()
+        var fixed = 0
+        val rebuilt = mutableMapOf<String, MutableList<Track>>()
+        for ((name, list) in map) {
+            val out = mutableListOf<Track>()
+            for (t in list) {
+                val m = resolve(t)
+                if (m != null) fixed++
+                val chosen = m ?: t
+                if (out.none { it.uri == chosen.uri }) out += chosen
+            }
+            rebuilt[name] = out
+        }
+        val newRecents = recents().map { resolve(it) ?: it }.distinctBy { it.uri }
+        if (remap.isEmpty()) return 0
+        saveAll(rebuilt)
+        val arr = JSONArray()
+        newRecents.forEach { arr.put(trackJson(it)) }
+        prefs.edit().putString(RECENTS_KEY, arr.toString()).apply()
+        cachedRecents = newRecents
+        val counts = HashMap<String, Int>()
+        for ((uri, n) in playCounts()) {
+            val key = remap[uri] ?: uri
+            counts[key] = (counts[key] ?: 0) + n
+        }
+        val obj = JSONObject()
+        counts.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString(COUNTS_KEY, obj.toString()).apply()
+        cachedCounts = counts
+        return fixed
+    }
+
     /** Quita un archivo borrado de todas las listas, favoritos y recientes. */
     fun removeTrack(uri: String) {
         val map = loadAll()

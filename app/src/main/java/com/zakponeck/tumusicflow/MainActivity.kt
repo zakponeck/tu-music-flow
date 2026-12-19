@@ -186,7 +186,14 @@ class MainActivity : AppCompatActivity() {
     private val importBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         val text = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
-        if (text != null && store.importJson(text)) { toast("Copia restaurada: listas, favoritos y ajustes ☁"); applyTheme(); refresh() }
+        if (text != null && store.importJson(text)) {
+            // Los ids de MediaStore pueden no coincidir (otro teléfono / reinstalación):
+            // se re-vinculan con tus archivos al recargar la biblioteca, y se descarta la
+            // última cola de la copia porque apunta a esos ids.
+            prefs.edit().putBoolean("relink_pendiente", true)
+                .remove("ultima_cola_uris").remove("ultima_cola_indice").remove("ultima_cola_posicion").apply()
+            toast("Copia restaurada: listas, favoritos y ajustes ☁"); applyTheme(); refresh(); loadLibrary()
+        }
         else toast("Esa copia no es válida de Tu Music Flow")
     }
 
@@ -907,7 +914,13 @@ class MainActivity : AppCompatActivity() {
         Thread {
             val loaded = runCatching { MusicRepository.loadLocalMusic(this) }.getOrDefault(emptyList())
             val loadedVideos = runCatching { MusicRepository.loadLocalVideos(this) }.getOrDefault(emptyList())
+            var relinked = 0
+            if (prefs.getBoolean("relink_pendiente", false) && (loaded.isNotEmpty() || loadedVideos.isNotEmpty())) {
+                relinked = runCatching { store.relink(loaded + loadedVideos) }.getOrDefault(0)
+                prefs.edit().putBoolean("relink_pendiente", false).apply()
+            }
             runOnUiThread {
+                if (relinked > 0) toast("Se re-vincularon $relinked canciones de la copia con tus archivos 🔗")
                 library = loaded; videos = loadedVideos
                 lastLibraryLoadMs = System.currentTimeMillis()
                 restoreLastQueue()
@@ -2040,7 +2053,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cerrar", null).show()
     }
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v0.9.0")
+        dlg().setTitle("Tu Music Flow v0.9.1")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }

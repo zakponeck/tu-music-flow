@@ -127,6 +127,8 @@ object PlayerController {
 
     fun setSleepTimer(minutes: Int) {
         sleepEndsAtMs = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
+        // Si se cancela durante el fundido final, devolver el volumen (antes se quedaba bajo).
+        if (minutes <= 0 && !crossfading) player?.volume = 1f
         onChanged?.invoke()
     }
 
@@ -426,6 +428,25 @@ object PlayerController {
         next.addListener(listenerFor(next))
         next.volume = 0f
         next.setMediaItems(queue.map { MediaItem.fromUri(it.uri) }, nextIndex, 0L)
+        // Con aleatorio, el segundo reproductor sortearía otro orden: copiar el del actual.
+        if (shuffle) {
+            runCatching {
+                val timeline = exo.currentTimeline
+                val order = mutableListOf<Int>()
+                var w = timeline.getFirstWindowIndex(true)
+                while (w != C.INDEX_UNSET && order.size <= timeline.windowCount) {
+                    order += w
+                    w = timeline.getNextWindowIndex(w, Player.REPEAT_MODE_OFF, true)
+                }
+                if (order.size == queue.size) {
+                    next.setShuffleOrder(
+                        androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(
+                            order.toIntArray(), System.nanoTime()
+                        )
+                    )
+                }
+            }
+        }
         next.prepare()
         next.play()
         val totalMs = remaining.coerceAtLeast(400).toLong()

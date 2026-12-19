@@ -59,3 +59,10 @@ Fecha de creación: 2026-12-18.
 - v0.9.0: revisión de bugs (foco/noisy, listas, radio guardada, última cola,
   copia con ajustes validada, caché JSON, carreras, singleTop, cleartext
   limitado). Pendiente prueba en realme C75 de todo lo anterior.
+
+## v0.9.1 (2026-12-19)
+- Arreglos de la revisión: re-vinculación de copia, cierre del servicio al pausar o sin cola,
+  volumen al cancelar el temporizador de sueño y orden aleatorio en crossfade.
+- Sin compilar localmente (sin SDK en el entorno de edición): pendiente correr Actions sobre
+  la rama `fix/v0.9.1` y probar en el realme C75 (importar copia, pausar y deslizar la notificación,
+  crossfade con aleatorio).

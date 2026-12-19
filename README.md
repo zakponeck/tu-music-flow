@@ -3,10 +3,10 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.9.0 — foco de audio, listas completas, radio guardada, última cola y copia con ajustes.**
-> El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) al publicar el repo; falta probarlo en el teléfono. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
+> Estado: **v0.9.1 — copia que re-vincula tus canciones, servicio que se cierra solo y dos bugs de fundido/aleatorio.**
+> El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) en cada push a `main` o a mano (Actions → Compilar APK debug → Run workflow, también sobre otra rama). Pendiente probar v0.9.x en el realme C75. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
-## Qué hace hoy (v0.5.1)
+## Qué hace (base v0.5.1; los cambios posteriores están en el historial al final)
 
 - **Ajustes de reproducción** (menú ☰ / Personalización, ideas tipo Symfonium sin copiar código): crossfade configurable 0/2/3/5/8/10/12 s con segundo reproductor (solo audio local), gapless de ExoPlayer con crossfade apagado (mejor mismo códec/muestreo; MP3 puede traer hueco del propio archivo), fundido al pausar/reproducir, velocidad 0.5x–2x, temporizador de sueño con fundido final (no persiste si cierras la app) y normalización aproximada +3 dB con LoudnessEnhancer del sistema (no es ReplayGain por pista y puede saturar pistas ya altas).
 - **Video**: pestaña 🎬 Videos con tu biblioteca de videos, miniatura, carpeta, duración, formato y resolución; toca un video y se abre en el reproductor grande con controles y botón ⛶ Pantalla completa (horizontal + barras ocultas). Contenedores que Media3/ExoPlayer sabe abrir: MP4, MKV, WebM, MOV, MPEG-TS y streams HLS; códecs según tu teléfono (H.264/H.265/VP9/AV1 y AAC/MP3/Opus/FLAC según hardware). **No es VLC**: no se copió VLC/libVLC (licencia distinta) y los decodificadores por software de Media3 (FFmpeg/AV1/VP9/FLAC/Opus) no se publican en Maven oficial, así que AVI/WMV/RM y códecs raros pueden no reproducir; el aviso dirá que es el archivo, no tu conexión.
@@ -157,3 +157,10 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - **Búsqueda sin acentos:** "cancion" encuentra "Canción". Textos de accesibilidad en botones de icono. Tema claro con iconos/barras legibles.
 - **Cleartext limitado:** http prohibido en general; solo los dos hosts http de las radios incluidas sin https. Radios importadas http de otros hosts quedan bloqueadas por Android: usa su versión https si existe.
 - Actualización encima de v0.8.1 con la misma firma consistente.
+
+## v0.9.1 — arreglos de la revisión
+
+- **Copia de seguridad que re-vincula:** al importar una copia (otro teléfono, reinstalación o ids de MediaStore distintos) las listas, favoritos, recientes y conteos se re-vinculan con tus archivos reales por título, duración (±1.5 s) y tamaño. Lo que no se encuentra se queda como estaba. La última cola de la copia se descarta porque apunta a esos ids.
+- **Servicio y notificación:** al pausar, la notificación ya se puede descartar deslizando; si no hay nada que reproducir (cola vaciada o proceso reciclado) el servicio se cierra solo en vez de dejar una notificación vacía.
+- **Temporizador de sueño:** cancelarlo durante el fundido final devuelve el volumen.
+- **Crossfade con aleatorio:** el segundo reproductor copia el orden aleatorio del actual, ya no sortea otro.

@@ -106,10 +106,26 @@ class PlaybackService : Service() {
         }
         updateMediaSession(title, artist, album, duration, position, playing, art)
         val notification = buildNotification(title, subtitle, playing, position, duration, art)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else startForeground(NOTIF_ID, notification)
-        return START_STICKY
+        // Android 12+ puede negar pasar a primer plano desde segundo plano: no tumbar la app.
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else startForeground(NOTIF_ID, notification)
+        }
+        if (track == null) {
+            // Servicio reiniciado o cola vaciada (p. ej. se borró el archivo que sonaba):
+            // no dejar una notificación vacía ni el servicio vivo sin motivo.
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!playing) {
+            // En pausa la notificación se queda pero se puede descartar deslizando.
+            stopForeground(STOP_FOREGROUND_DETACH)
+        }
+        // El estado del reproductor vive en memoria: si el sistema mata el proceso,
+        // reiniciar el servicio sin cola no serviría de nada.
+        return START_NOT_STICKY
     }
 
     private fun updateMediaSession(
