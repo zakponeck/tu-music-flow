@@ -326,7 +326,19 @@ object PlayerController {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
-        val exo = ExoPlayer.Builder(context.applicationContext)
+        val app = context.applicationContext
+        // Fábrica con el ecualizador propio de 10 bandas dentro de la cadena de audio.
+        val factory = object : androidx.media3.exoplayer.DefaultRenderersFactory(app) {
+            override fun buildAudioSink(
+                context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean
+            ): androidx.media3.exoplayer.audio.AudioSink =
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(EqProcessor()))
+                    .build()
+        }
+        val exo = ExoPlayer.Builder(app, factory)
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()

@@ -30,6 +30,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.ListView
+import android.widget.HorizontalScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.ScrollView
@@ -52,6 +53,7 @@ import com.zakponeck.tumusicflow.data.MusicRepository
 import com.zakponeck.tumusicflow.data.PlaylistStore
 import com.zakponeck.tumusicflow.data.Track
 import com.zakponeck.tumusicflow.player.PlaybackService
+import com.zakponeck.tumusicflow.player.Eq10
 import com.zakponeck.tumusicflow.player.PlayerController
 import com.zakponeck.tumusicflow.ui.SheetMenu
 import com.zakponeck.tumusicflow.ui.VisualizerView
@@ -248,6 +250,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         store = PlaylistStore(this)
+        loadEq10()
         tab = when (prefs.getString("pantalla_inicial", "INICIO")) {
             "BIBLIOTECA" -> Tab.BIBLIOTECA; "CATEGORIAS" -> Tab.CATEGORIAS
             "LISTAS" -> Tab.LISTAS; "RADIO" -> Tab.RADIO; "VIDEOS" -> Tab.VIDEOS; "BUSCAR" -> Tab.BUSCAR; "AJUSTES" -> Tab.AJUSTES; else -> Tab.INICIO
@@ -1519,7 +1522,128 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- ecualizador propio de 10 bandas ----------
+    private fun eq10Gains(): FloatArray {
+        val g = FloatArray(10)
+        prefs.getString("eq10_gains", null)?.split(",")?.forEachIndexed { i, v ->
+            if (i < 10) g[i] = v.toFloatOrNull() ?: 0f
+        }
+        return g
+    }
+
+    private fun loadEq10() {
+        Eq10.protect = prefs.getBoolean("eq10_protect", true)
+        Eq10.set(prefs.getBoolean("eq10_on", false), prefs.getFloat("eq10_pre", 0f), eq10Gains())
+    }
+
+    private fun saveEq10(on: Boolean, pre: Float, g: FloatArray, preset: String?) {
+        prefs.edit().putBoolean("eq10_on", on).putFloat("eq10_pre", pre)
+            .putString("eq10_gains", g.joinToString(",") { "%.1f".format(java.util.Locale.US, it) })
+            .apply { if (preset != null) putString("eq10_preset", preset) else remove("eq10_preset") }
+            .apply()
+        Eq10.set(on, pre, g)
+    }
+
+    private fun buildEq10Section() {
+        val box = findViewById<android.widget.LinearLayout>(R.id.eq10Box) ?: return
+        box.removeAllViews()
+        val p = palette()
+        var on = prefs.getBoolean("eq10_on", false)
+        var pre = prefs.getFloat("eq10_pre", 0f)
+        var preset: String? = prefs.getString("eq10_preset", null)
+        val titulo = TextView(this).apply {
+            text = "🎛 Ecualizador de 10 bandas"; setTextColor(p.text); textSize = 15f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        val btn = Button(this).apply {
+            textSize = 12f; maxLines = 1; isSingleLine = true
+            setBackgroundResource(R.drawable.bg_chip)
+        }
+        fun paintBtn() {
+            btn.text = if (on) "Activado ✓" else "Apagado"
+            btn.backgroundTintList = ColorStateList.valueOf(if (on) p.accent else p.surface)
+            btn.setTextColor(if (on) Color.WHITE else p.text)
+        }
+        val head = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(titulo, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(btn, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
+        }
+        box.addView(head)
+        val vista = com.zakponeck.tumusicflow.ui.Eq10View(this, p.accent, p.text, p.soft)
+        vista.setNow(eq10Gains())
+        val chips = mutableListOf<Pair<String, Button>>()
+        fun paintChips() {
+            for ((n, b) in chips) {
+                val a = n == preset
+                b.backgroundTintList = ColorStateList.valueOf(if (a) p.accent else p.surface)
+                b.setTextColor(if (a) Color.WHITE else p.text)
+            }
+        }
+        vista.onChange = { g ->
+            val copia = g.copyOf()
+            val manual = vista.isDragging()
+            if (manual && preset != null) { preset = null; paintChips() }
+            saveEq10(on, pre, copia, preset)
+        }
+        btn.setOnClickListener {
+            on = !on; paintBtn(); saveEq10(on, pre, vista.gains.copyOf(), preset)
+        }
+        paintBtn()
+        box.addView(vista, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // presets
+        val fila = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        for ((nombre, curva) in eqPresetsPropios) {
+            val chip = Button(this).apply {
+                text = nombre; textSize = 13f; maxLines = 1; isSingleLine = true
+                layoutParams = android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { marginEnd = dp(8) }
+                setBackgroundResource(R.drawable.bg_chip)
+                setOnClickListener {
+                    preset = nombre; on = true; paintBtn(); paintChips()
+                    vista.animateTo(curva)
+                }
+            }
+            chips += nombre to chip; fila.addView(chip)
+        }
+        paintChips()
+        box.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(fila) },
+            android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        // preamp
+        val etiqueta = TextView(this).apply { setTextColor(p.text); textSize = 13f }
+        fun paintPre() { etiqueta.text = "Preamp: %+.1f dB".format(java.util.Locale.US, pre) }
+        paintPre()
+        val barra = SeekBar(this).apply {
+            max = 240; progress = ((pre + 12f) * 10).toInt()
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    pre = v / 10f - 12f; paintPre(); saveEq10(on, pre, vista.gains.copyOf(), preset)
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        box.addView(etiqueta, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        box.addView(barra)
+        val prot = TextView(this).apply {
+            setTextColor(p.soft); textSize = 12f
+            fun t() { text = if (Eq10.protect) "🛡 Protección contra distorsión: activada (toca para cambiar)" else "🛡 Protección contra distorsión: apagada (toca para cambiar)" }
+            t()
+            setPadding(0, dp(6), 0, dp(6))
+            setOnClickListener {
+                Eq10.protect = !Eq10.protect; prefs.edit().putBoolean("eq10_protect", Eq10.protect).apply()
+                Eq10.version++; t()
+            }
+        }
+        box.addView(prot)
+        box.addView(TextView(this).apply {
+            text = "Abajo siguen los efectos del sistema (ecualizador del teléfono, graves, espacial). Si usas ambos, baja un poco el preamp."
+            setTextColor(p.soft); textSize = 11f
+        })
+    }
+
     private fun buildEqualizerPanel() {
+        buildEq10Section()
         val eq = PlayerController.equalizer()
         val estado = findViewById<TextView>(R.id.eqEstado)
         val btnOnOff = findViewById<Button>(R.id.btnEqOnOff)
