@@ -3,7 +3,7 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.2.0 — inicio, personalización, portadas, datos y FLAC con Media3.**
+> Estado: **v0.2.1 — inicio, personalización, portadas, datos y FLAC con Media3.**
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) al publicar el repo; falta probarlo en el teléfono. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
 ## Qué hace hoy (v0.2.0)
@@ -23,7 +23,7 @@ Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra
   `app/src/main/assets/radios-puebla.m3u`, el mismo M3U que ya usaba Brandon en Symfonium.
   - También importa cualquier archivo **.m3u / .m3u8** desde el teléfono (botón **Importar M3U**).
   - Ojo: la radio sí usa datos/Wi-Fi; la música local no.
-- **Segundo plano básico**: servicio en primer plano con notificación para que Android no mate la reproducción al salir de la app.
+- **Notificación con controles**: portada, anterior, play/pausa y siguiente sin abrir la app.
 - **Ligera**: sin Compose. AndroidX Core/AppCompat + Media3 ExoPlayer (Apache-2.0).
   Meta de tamaño: APK de pocos MB.
 

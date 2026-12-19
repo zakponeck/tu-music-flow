@@ -60,7 +60,7 @@ object PlayerController {
                 current?.let { appContext?.let { ctx -> PlaybackService.start(ctx, it) } }
                 onChanged?.invoke()
             }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { onChanged?.invoke() }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { appContext?.let { PlaybackService.refresh(it) }; onChanged?.invoke() }
             override fun onPlaybackStateChanged(state: Int) { onChanged?.invoke() }
             override fun onPlayerError(error: PlaybackException) {
                 val track = current
