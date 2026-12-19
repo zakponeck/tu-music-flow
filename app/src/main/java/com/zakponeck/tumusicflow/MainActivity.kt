@@ -87,6 +87,7 @@ class MainActivity : AppCompatActivity() {
     private var categoryValue: String? = null
     private var rows: List<Row> = emptyList()
     private var lastRecentUri: String? = null
+    private var lastLibraryLoadMs = 0L
     private var searchFilter = "Todo"
 
     private lateinit var root: View
@@ -146,6 +147,7 @@ class MainActivity : AppCompatActivity() {
                     seek.max = dur; seek.progress = PlayerController.positionMs
                     if (::grandeSeek.isInitialized) { grandeSeek.max = dur; grandeSeek.progress = PlayerController.positionMs }
                 }
+                saveLastQueue()
                 if (::grandeTiempoActual.isInitialized) {
                     grandeTiempoActual.text = formatTime(PlayerController.positionMs.toLong())
                     grandeTiempoTotal.text = if (PlayerController.current?.isRadio == true) "EN VIVO" else formatTime(dur.toLong())
@@ -165,8 +167,13 @@ class MainActivity : AppCompatActivity() {
             .getOrNull()?.let { text ->
                 val parsed = M3uParser.parse(text)
                 if (parsed.isNotEmpty()) {
-                    radio = parsed; tab = Tab.RADIO; openPlaylist = null; refresh()
-                    toast("Radio importada: ${parsed.size} estaciones 📻")
+                    // Se guarda y se fusiona: no reemplaza las incluidas ni se pierde al cerrar.
+                    val saved = prefs.getString("radio_importada_m3u", "").orEmpty()
+                    val mergedText = (saved + "\n" + text).trim()
+                    prefs.edit().putString("radio_importada_m3u", mergedText).apply()
+                    radio = mergedRadio()
+                    tab = Tab.RADIO; openPlaylist = null; refresh()
+                    toast("Radio importada y guardada: ${parsed.size} estaciones, ${radio.size} en total 📻")
                 } else toast("Ese archivo no traía estaciones válidas")
             } ?: toast("No se pudo leer el archivo")
     }
@@ -179,7 +186,7 @@ class MainActivity : AppCompatActivity() {
     private val importBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         val text = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
-        if (text != null && store.importJson(text)) { toast("Copia restaurada: listas y favoritos ☁"); refresh() }
+        if (text != null && store.importJson(text)) { toast("Copia restaurada: listas, favoritos y ajustes ☁"); applyTheme(); refresh() }
         else toast("Esa copia no es válida de Tu Music Flow")
     }
 
@@ -235,7 +242,7 @@ class MainActivity : AppCompatActivity() {
         marcoVideo = findViewById(R.id.marcoVideo); indicadorVideo = findViewById(R.id.indicadorVideo)
         filaVideoOpciones = findViewById(R.id.filaVideoOpciones); visualizador = findViewById(R.id.visualizador)
         setupVideoGestures()
-        radio = runCatching { MusicRepository.loadBundledRadio(this) }.getOrDefault(emptyList())
+        radio = mergedRadio()
 
         findViewById<Button>(R.id.navInicio).setOnClickListener { go(Tab.INICIO) }
         findViewById<Button>(R.id.navBiblioteca).setOnClickListener { go(Tab.CATEGORIAS) }
@@ -306,8 +313,11 @@ class MainActivity : AppCompatActivity() {
         }
         btnFavoritoGrande.setOnClickListener {
             val t = PlayerController.current ?: return@setOnClickListener
-            toast(if (store.addFavorite(t)) getString(R.string.agregada_favoritos) else "Ya estaba en Favoritos ⭐")
-            updatePlayerUi()
+            if (store.isFavorite(t)) {
+                store.removeFrom(PlaylistStore.FAVORITES, t.uri)
+                toast("Quitada de Favoritos")
+            } else toast(getString(R.string.agregada_favoritos)).also { store.addFavorite(t) }
+            updatePlayerUi(); refresh()
         }
         findViewById<Button>(R.id.btnAgregarGrande).setOnClickListener {
             PlayerController.current?.let { askAddToPlaylist(it) } ?: toast("Elige una canción primero")
@@ -342,6 +352,7 @@ class MainActivity : AppCompatActivity() {
                 if (tab == Tab.INICIO) refresh()
             }
             applyEqualizerSettings()
+            saveLastQueue()
             updatePlayerUi()
         } }
         PlayerController.configure(
@@ -359,14 +370,39 @@ class MainActivity : AppCompatActivity() {
         } }
 
         applyTheme()
+        setupAccessibility()
         applyWindowInsets()
         setupSwipeTabs()
         requestAudioIfNeeded()
         refresh(); updatePlayerUi()
     }
 
-    override fun onResume() { super.onResume(); handler.post(ticker); updatePlayerUi() }
-    override fun onPause() { handler.removeCallbacks(ticker); super.onPause() }
+    override fun onResume() {
+        super.onResume(); handler.post(ticker); updatePlayerUi()
+        // Refresca biblioteca si lleva más de 5 min (canciones nuevas/borradas).
+        if (lastLibraryLoadMs > 0 && System.currentTimeMillis() - lastLibraryLoadMs > 300_000 &&
+            (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED ||
+             ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED)) loadLibrary()
+    }
+    override fun onPause() { saveLastQueue(force = true); handler.removeCallbacks(ticker); super.onPause() }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (PlayerController.current != null) openFullPlayer()
+    }
+    override fun onDestroy() {
+        saveLastQueue(force = true)
+        handler.removeCallbacks(ticker)
+        if (::visualizador.isInitialized) visualizador.release()
+        // No fugar la Activity: el controlador es objeto global.
+        PlayerController.onChanged = null
+        PlayerController.onError = null
+        PlayerController.onSleepEnd = null
+        showSystemBars()
+        super.onDestroy()
+    }
 
     /** Transición ligera de lista: desvanecer + deslizar suave, sin librerías. */
     private fun animateList(direction: Int = 1) {
@@ -390,6 +426,77 @@ class MainActivity : AppCompatActivity() {
         refresh(); animateList(1)
     }
     /** Al reproducir se abre el reproductor grande (ajustable); el mini solo queda al salir. */
+
+    /** Radios incluidas + importadas guardadas, sin duplicar por URL. */
+    private fun mergedRadio(): List<Track> {
+        val bundled = runCatching { MusicRepository.loadBundledRadio(this) }.getOrDefault(emptyList())
+        val importedText = prefs.getString("radio_importada_m3u", "").orEmpty()
+        val imported = if (importedText.isBlank()) emptyList()
+            else runCatching { M3uParser.parse(importedText) }.getOrDefault(emptyList())
+        return (bundled + imported).distinctBy { it.uri.lowercase() }
+    }
+
+    /** Búsqueda sin acentos: "cancion" encuentra "Canción", "nino" encuentra "niño". */
+    private fun sinAcentos(text: String): String =
+        java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+
+    private var lastQueueSaveMs = 0L
+    /** Recuerda última cola, índice y posición (guardado con freno de 5 s). */
+    private fun saveLastQueue(force: Boolean = false) {
+        val queue = PlayerController.queue
+        if (queue.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastQueueSaveMs < 5000) return
+        lastQueueSaveMs = now
+        prefs.edit()
+            .putString("ultima_cola_uris", queue.joinToString("\n") { it.uri })
+            .putInt("ultima_cola_indice", PlayerController.index)
+            .putInt("ultima_cola_posicion", PlayerController.positionMs)
+            .putBoolean("ultima_cola_aleatorio", PlayerController.shuffle)
+            .putString("ultima_cola_repetir", PlayerController.repeat.name)
+            .apply()
+    }
+    private var queueRestored = false
+    private fun restoreLastQueue() {
+        if (queueRestored || PlayerController.current != null) return
+        val uris = prefs.getString("ultima_cola_uris", "").orEmpty()
+            .split("\n").filter { it.isNotBlank() }
+        if (uris.isEmpty()) return
+        val byUri = (library + videos + radio + store.recents() +
+            store.names().flatMap { store.tracks(it) }).associateBy { it.uri }
+        val tracks = uris.mapNotNull { byUri[it] }
+        if (tracks.isEmpty()) return
+        queueRestored = true
+        PlayerController.shuffle = prefs.getBoolean("ultima_cola_aleatorio", false)
+        PlayerController.repeat = runCatching {
+            PlayerController.Repeat.valueOf(prefs.getString("ultima_cola_repetir", "OFF") ?: "OFF")
+        }.getOrDefault(PlayerController.Repeat.OFF)
+        val savedIndex = prefs.getInt("ultima_cola_indice", 0)
+        val savedUri = uris.getOrNull(savedIndex)
+        val index = tracks.indexOfFirst { it.uri == savedUri }.coerceAtLeast(0)
+        PlayerController.restoreQueue(this, tracks, index,
+            prefs.getInt("ultima_cola_posicion", 0).toLong())
+    }
+
+    /** Textos de accesibilidad para botones de solo icono. */
+    private fun setupAccessibility() {
+        val labels = mapOf(
+            R.id.btnPlay to "Reproducir o pausar", R.id.btnSiguiente to "Siguiente canción",
+            R.id.btnPlayGrande to "Reproducir o pausar", R.id.btnSiguienteGrande to "Siguiente canción",
+            R.id.btnAnteriorGrande to "Canción anterior", R.id.btnAleatorioGrande to "Aleatorio",
+            R.id.btnRepetirGrande to "Repetir", R.id.btnCerrarGrande to "Cerrar reproductor grande",
+            R.id.btnDatosGrande to "Datos de la canción", R.id.btnAtras to "Atrás",
+            R.id.navInicio to "Inicio", R.id.navBiblioteca to "Biblioteca",
+            R.id.navBuscar to "Buscar", R.id.navAjustes to "Ajustes",
+            R.id.grandeProgreso to "Progreso de la canción",
+            R.id.progreso to "Progreso de la canción",
+            R.id.visualizador to "Visualizador de audio",
+            R.id.buscar to "Buscar música"
+        )
+        for ((id, label) in labels) findViewById<View>(id)?.contentDescription = label
+        panelReproductor.contentDescription = "Reproductor actual, toca para abrir en grande"
+    }
     private fun playAndOpen(tracks: List<Track>, index: Int) {
         ensureNotificationPermission()
         PlayerController.playQueue(this, tracks, index)
@@ -778,8 +885,10 @@ class MainActivity : AppCompatActivity() {
             }
             Tab.LISTAS -> { openPlaylist = PlaylistStore.FAVORITES; refresh() }
             Tab.RADIO -> {
-                radio = runCatching { MusicRepository.loadBundledRadio(this) }.getOrDefault(radio)
-                toast("Radios incluidas restauradas: ${radio.size} 📻"); refresh()
+                // Quita solo las importadas guardadas; las incluidas quedan.
+                prefs.edit().remove("radio_importada_m3u").apply()
+                radio = mergedRadio()
+                toast("Importadas borradas; quedan las incluidas: ${radio.size} 📻"); refresh()
             }
             Tab.VIDEOS -> goCategory(Category.CARPETAS)
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
@@ -798,7 +907,12 @@ class MainActivity : AppCompatActivity() {
         Thread {
             val loaded = runCatching { MusicRepository.loadLocalMusic(this) }.getOrDefault(emptyList())
             val loadedVideos = runCatching { MusicRepository.loadLocalVideos(this) }.getOrDefault(emptyList())
-            runOnUiThread { library = loaded; videos = loadedVideos; refresh() }
+            runOnUiThread {
+                library = loaded; videos = loadedVideos
+                lastLibraryLoadMs = System.currentTimeMillis()
+                restoreLastQueue()
+                refresh()
+            }
         }.start()
     }
 
@@ -906,7 +1020,7 @@ class MainActivity : AppCompatActivity() {
             }
             Tab.CATEGORIAS -> { btnAccion1.text = "← Atrás"; btnAccion2.text = "🔀 Reproducir todo" }
             Tab.LISTAS -> { btnAccion1.text = "➕ Nueva lista"; btnAccion2.text = "⭐ Favoritos" }
-            Tab.RADIO -> { btnAccion1.text = "📥 Importar M3U"; btnAccion2.text = "📻 Radios incluidas" }
+            Tab.RADIO -> { btnAccion1.text = "📥 Importar M3U"; btnAccion2.text = "📻 Quitar importadas" }
             Tab.VIDEOS -> { btnAccion1.text = "🎬 ${videos.size} videos"; btnAccion2.text = "📁 Carpetas" }
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
@@ -969,12 +1083,13 @@ class MainActivity : AppCompatActivity() {
         ruta.text = rutaText.orEmpty()
         filaRuta.visibility = if (rutaText != null) View.VISIBLE else View.GONE
 
-        val query = searchBox.text?.toString()?.trim().orEmpty().lowercase()
+        val query = sinAcentos(searchBox.text?.toString()?.trim().orEmpty())
         rows = if (query.isEmpty()) allRows else allRows.filter { row ->
-            row.title.lowercase().contains(query) || row.subtitle.lowercase().contains(query) ||
+            sinAcentos(row.title).contains(query) || sinAcentos(row.subtitle).contains(query) ||
                 (row.track?.let {
-                    it.genre.lowercase().contains(query) || it.folder.lowercase().contains(query) ||
-                        it.formatLabel.lowercase().contains(query) || it.year.toString().contains(query)
+                    sinAcentos(it.genre).contains(query) || sinAcentos(it.folder).contains(query) ||
+                        sinAcentos(it.formatLabel).contains(query) || it.year.toString().contains(query) ||
+                        sinAcentos(it.artist).contains(query) || sinAcentos(it.album).contains(query)
                 } ?: false)
         }
         visible = rows.mapNotNull { it.track }
@@ -1017,25 +1132,63 @@ class MainActivity : AppCompatActivity() {
 
     private fun onRowLongClicked(position: Int): Boolean {
         val row = rows.getOrNull(position) ?: return false
-        // En menús de grupos/listas, mantener presionado no abre opciones de canción.
-        if (openPlaylist == null && (tab == Tab.LISTAS ||
-            (tab == Tab.CATEGORIAS && (category == null || (category?.grouped == true && categoryValue == null))))) return false
-        val track = row.track ?: return false
-        val options = if (track.isRadio)
-            arrayOf("⭐ Agregar a Favoritos", "➕ Agregar a una lista…", "ℹ Ver datos de la canción")
-        else arrayOf("⭐ Agregar a Favoritos", "➕ Agregar a una lista…", "ℹ Ver datos del archivo",
-            "✏ Renombrar archivo…", "📁 Mover a carpeta…", "🗑 Borrar archivo…")
-        dlg().setTitle(track.title).setItems(options) { _, which ->
-            when (which) {
-                0 -> toast(if (store.addFavorite(track)) getString(R.string.agregada_favoritos) else "Ya estaba en Favoritos ⭐")
-                1 -> askAddToPlaylist(track)
-                2 -> showTrackData(track)
-                3 -> askRenameFile(track)
-                4 -> askMoveFile(track)
-                5 -> askDeleteFile(track)
+        // Lista propia: renombrar o borrar la lista (Favoritos no).
+        if (openPlaylist == null && tab == Tab.LISTAS) {
+            val name = row.key ?: return false
+            if (name == PlaylistStore.FAVORITES) {
+                toast("Favoritos no se renombra ni se borra ⭐"); return true
             }
-        }.show()
+            dlg().setTitle(name).setItems(arrayOf("✏ Renombrar lista…", "🗑 Borrar lista…")) { _, which ->
+                if (which == 0) askRenamePlaylist(name) else askDeletePlaylist(name)
+            }.show()
+            return true
+        }
+        if (openPlaylist == null && tab == Tab.CATEGORIAS &&
+            (category == null || (category?.grouped == true && categoryValue == null))) return false
+        val track = row.track ?: return false
+        val labels = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+        if (store.isFavorite(track)) {
+            labels += "💔 Quitar de Favoritos"
+            actions += { store.removeFrom(PlaylistStore.FAVORITES, track.uri); toast("Quitada de Favoritos"); refresh(); updatePlayerUi() }
+        } else {
+            labels += "⭐ Agregar a Favoritos"
+            actions += { store.addFavorite(track); toast(getString(R.string.agregada_favoritos)); refresh(); updatePlayerUi() }
+        }
+        labels += "➕ Agregar a una lista…"; actions += { askAddToPlaylist(track) }
+        val currentList = openPlaylist
+        if (currentList != null && currentList != PlaylistStore.FAVORITES) {
+            labels += "➖ Quitar de esta lista"
+            actions += { store.removeFrom(currentList, track.uri); toast("Quitada de $currentList"); refresh() }
+        }
+        labels += if (track.isRadio) "ℹ Ver datos de la canción" else "ℹ Ver datos del archivo"
+        actions += { showTrackData(track) }
+        if (!track.isRadio) {
+            labels += "✏ Renombrar archivo…"; actions += { askRenameFile(track) }
+            labels += "📁 Mover a carpeta…"; actions += { askMoveFile(track) }
+            labels += "🗑 Borrar archivo…"; actions += { askDeleteFile(track) }
+        }
+        dlg().setTitle(track.title).setItems(labels.toTypedArray()) { _, which -> actions[which]() }.show()
         return true
+    }
+
+    private fun askRenamePlaylist(name: String) {
+        val input = EditText(this).apply { setText(name); setSelection(text.length); hint = "Nuevo nombre" }
+        dlg().setTitle("✏ Renombrar lista").setView(input)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Renombrar") { _, _ ->
+                val newName = input.text.toString().trim()
+                if (store.renamePlaylist(name, newName)) { toast("Lista renombrada a $newName"); refresh() }
+                else toast("Ese nombre ya existe o está vacío")
+            }.show()
+    }
+    private fun askDeletePlaylist(name: String) {
+        dlg().setTitle("🗑 Borrar lista")
+            .setMessage("¿Borrar la lista “$name”?\n\nSolo se borra la lista; tus canciones no se tocan.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Borrar lista") { _, _ ->
+                if (store.deletePlaylist(name)) { toast("Lista borrada"); refresh() }
+            }.show()
     }
 
 
@@ -1619,6 +1772,12 @@ class MainActivity : AppCompatActivity() {
     private fun applyTheme() {
         val p = palette()
         root.setBackgroundColor(p.bg); panelInicio.setBackgroundColor(p.surface); panelReproductor.setBackgroundColor(p.surface)
+        findViewById<View>(R.id.panelEcualizador)?.backgroundTintList = ColorStateList.valueOf(p.surface)
+        findViewById<View>(R.id.navInferior)?.backgroundTintList = ColorStateList.valueOf(p.surface)
+        WindowInsetsControllerCompat(window, root).isAppearanceLightStatusBars =
+            prefs.getString("tema", "oscuro") == "claro"
+        WindowInsetsControllerCompat(window, root).isAppearanceLightNavigationBars =
+            prefs.getString("tema", "oscuro") == "claro"
         if (::panelGrande.isInitialized) panelGrande.setBackgroundColor(p.bg)
         window.statusBarColor = p.bg; window.navigationBarColor = p.bg
         fun walk(v: View) {
@@ -1845,17 +2004,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun searchRows(): List<Row> {
-        val q = searchBox.text?.toString()?.trim().orEmpty().lowercase()
+        val q = sinAcentos(searchBox.text?.toString()?.trim().orEmpty())
         if (q.isEmpty()) return store.recents().take(10).map { trackRow(it) }
         fun match(t: Track) = listOf(t.title, t.artist, t.album, t.genre, t.composer, t.folder, t.formatLabel)
-            .any { it.lowercase().contains(q) }
+            .any { sinAcentos(it).contains(q) }
         return when (searchFilter) {
             "Pistas" -> library.filter(::match).map { trackRow(it) }
-            "Álbumes" -> categoryGroups(Category.ALBUMES).filter { it.first.lowercase().contains(q) }
+            "Álbumes" -> categoryGroups(Category.ALBUMES).filter { sinAcentos(it.first).contains(q) }
                 .map { Row("💿 ${it.first}", "${it.second.size} canciones", it.second.firstOrNull(), key = "ALBUMES:${it.first}") }
-            "Artistas" -> categoryGroups(Category.ARTISTAS).filter { it.first.lowercase().contains(q) }
+            "Artistas" -> categoryGroups(Category.ARTISTAS).filter { sinAcentos(it.first).contains(q) }
                 .map { Row("🎤 ${it.first}", "${it.second.size} canciones", it.second.firstOrNull(), key = "ARTISTAS:${it.first}") }
-            "Géneros" -> categoryGroups(Category.GENEROS).filter { it.first.lowercase().contains(q) }
+            "Géneros" -> categoryGroups(Category.GENEROS).filter { sinAcentos(it.first).contains(q) }
                 .map { Row("🎸 ${it.first}", "${it.second.size} canciones", it.second.firstOrNull(), key = "GENEROS:${it.first}") }
             "Radios" -> radio.filter(::match).map { trackRow(it) }
             "Videos" -> videos.filter(::match).map { trackRow(it) }
@@ -1875,13 +2034,13 @@ class MainActivity : AppCompatActivity() {
     }
     private fun showBackup() {
         dlg().setTitle("Copia de seguridad")
-            .setMessage("Guarda listas, favoritos, recientes y conteos en un archivo JSON tuyo. No incluye tu música ni sale a internet.")
+            .setMessage("Guarda listas, favoritos, recientes, conteos y ajustes (tema, efectos, radios importadas) en un archivo JSON tuyo. No incluye tu música ni sale a internet. Al importar se valida antes de tocar nada.")
             .setPositiveButton("Exportar") { _, _ -> exportBackup.launch("tu-music-flow-copia.json") }
             .setNeutralButton("Importar") { _, _ -> importBackup.launch(arrayOf("application/json", "*/*")) }
             .setNegativeButton("Cerrar", null).show()
     }
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v0.8.1")
+        dlg().setTitle("Tu Music Flow v0.9.0")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
@@ -1897,6 +2056,7 @@ class MainActivity : AppCompatActivity() {
             "👋 Nombre del saludo: ${prefs.getString("nombre", "Brandon")}",
             "🎚 Ecualizador: ${if (prefs.getBoolean("eq_enabled", false)) "activado" else "apagado"}",
             "🧹 Borrar caché (sin borrar listas)",
+            "🔄 Refrescar biblioteca",
             "▶ Ajustes de reproducción (crossfade, velocidad…)"
         )
         dlg().setTitle("Personalización").setItems(options) { _, which ->
@@ -1917,7 +2077,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 5 -> showEqualizer()
                 6 -> askClearCache()
-                7 -> showPlaybackSettings()
+                7 -> { loadLibrary(); toast("Refrescando biblioteca 🔄") }
+                8 -> showPlaybackSettings()
                 4 -> {
                     val input = EditText(this).apply { setText(prefs.getString("nombre", "Brandon")); hint = "Tu nombre" }
                     dlg().setTitle("Nombre del saludo").setView(input)

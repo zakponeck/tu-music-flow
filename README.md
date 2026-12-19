@@ -3,7 +3,7 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.8.1 — reproductor grande en una pantalla, inmersivo, notificación con MediaSession y más efectos.**
+> Estado: **v0.9.0 — foco de audio, listas completas, radio guardada, última cola y copia con ajustes.**
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) al publicar el repo; falta probarlo en el teléfono. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
 ## Qué hace hoy (v0.5.1)
@@ -142,3 +142,18 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - **Cabe sin jalar abajo:** portada adaptable al tamaño de pantalla (tope según alto), visualizador compacto, título/artista/datos en una línea, progreso y controles más compactos; Favorito, A lista, Pantalla y Efectos visibles sin desplazar. El panel de Efectos sigue abriéndose hacia abajo con desplazamiento, como debe ser.
 - **Inmersivo:** al abrir el reproductor grande (audio o video) se ocultan teclas de navegación Android y barra de estado; deslizar desde el borde las muestra temporalmente y se vuelven a ocultar solas. Al cerrar el reproductor o volver de un diálogo/notificación, los controles no quedan tapados (insets + reaplicar inmersivo al recuperar foco). En Ajustes de reproducción se puede elegir mantener las barras siempre visibles.
 - Actualización encima de v0.8.0 con la misma firma consistente.
+
+## v0.9.0 — revisión de bugs y comodidad
+
+- **Foco de audio y auriculares:** ExoPlayer pide foco de audio (baja/pausa con llamadas y otras apps) y pausa al desconectar auriculares (becoming noisy), sin sonar por bocina de golpe. Wake lock según fuente: red en radio, local en archivos.
+- **Listas completas:** quitar de Favoritos (botón ⭐ alterna), quitar de la lista abierta, renombrar y borrar listas propias (mantén presionada la lista). Favoritos no se renombra ni se borra; borrar lista no borra canciones.
+- **Radio importada guardada:** importar M3U se guarda y se fusiona con las incluidas sin duplicar; ya no reemplaza ni se pierde al cerrar. Botón en Radio para quitar solo las importadas. Reintento automático de radio (3 veces) y título ICY en vivo cuando la estación lo manda.
+- **Última cola:** recuerda cola, índice, posición, aleatorio y repetir; al abrir restaura en pausa donde ibas.
+- **Copia estable:** exporta también ajustes (tema, efectos, radios importadas) con tipos; importar valida la estructura antes de tocar nada, una copia mala no borra lo bueno. Copias v1 anteriores siguen importando.
+- **Rendimiento:** listas/recientes/conteos con caché en memoria, ya no se reparsea todo el JSON en cada pantalla. Portada de la notificación en hilo de fondo con caché; pausar desde la notificación ya no se bloquea decodificando.
+- **Carreras corregidas:** fundidos play/pausa con generación (un fundido viejo no pausa tras reanudar), crossfade y temporizador de sueño cancelan fundidos al interrumpirse.
+- **singleTop y fugas:** tocar la notificación reusa la misma pantalla; al destruirse se limpian callbacks del reproductor global, visualizador y barras.
+- **Biblioteca fresca:** refresco automático al volver si pasaron 5 minutos y botón 🔄 en Personalización.
+- **Búsqueda sin acentos:** "cancion" encuentra "Canción". Textos de accesibilidad en botones de icono. Tema claro con iconos/barras legibles.
+- **Cleartext limitado:** http prohibido en general; solo los dos hosts http de las radios incluidas sin https. Radios importadas http de otros hosts quedan bloqueadas por Android: usa su versión https si existe.
+- Actualización encima de v0.8.1 con la misma firma consistente.

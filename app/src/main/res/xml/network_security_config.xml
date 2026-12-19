@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext limitado: prohibido en general; solo los dos hosts http de las
+     radios incluidas que no ofrecen https. Radios importadas http de otros
+     hosts quedarán bloqueadas por Android (usa su versión https si existe). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">14223.live.streamtheworld.com</domain>
+        <domain includeSubdomains="false">195.150.20.5</domain>
+    </domain-config>
+</network-security-config>

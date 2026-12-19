@@ -49,3 +49,13 @@ Fecha de creación: 2026-12-18.
   Media3 ExoPlayer, mensajes de error local vs radio separados.
 - Pendiente tras compilar en Actions: instalar encima y probar FLAC real,
   portadas, temas y que ya no salga aviso de conexión en locales.
+
+## v0.8.0–v0.9.0 (2026-12-19)
+- v0.8.0: notificación MediaSession + permiso Android 13+, efectos (reverb,
+  loudness, velocidad, tono, visualizador) y diálogos propios oscuros.
+  Actions success, certificado consistente verificado en log.
+- v0.8.1: reproductor grande en una pantalla e inmersivo sin teclas.
+  Actions success, mismo certificado.
+- v0.9.0: revisión de bugs (foco/noisy, listas, radio guardada, última cola,
+  copia con ajustes validada, caché JSON, carreras, singleTop, cleartext
+  limitado). Pendiente prueba en realme C75 de todo lo anterior.

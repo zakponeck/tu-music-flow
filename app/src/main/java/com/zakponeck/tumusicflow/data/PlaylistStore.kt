@@ -10,7 +10,12 @@ import org.json.JSONObject
  */
 class PlaylistStore(context: Context) {
 
-    private val prefs = context.getSharedPreferences("tu_music_flow", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("tu_music_flow", Context.MODE_PRIVATE)
+    // Caché en memoria: antes cada tracks()/names() reparseaba todo el JSON.
+    private var cachedAll: MutableMap<String, MutableList<Track>>? = null
+    private var cachedRecents: List<Track>? = null
+    private var cachedCounts: Map<String, Int>? = null
 
     companion object {
         const val FAVORITES = "⭐ Favoritos"
@@ -21,7 +26,9 @@ class PlaylistStore(context: Context) {
 
     // nombre -> lista de Track serializados
     private fun loadAll(): MutableMap<String, MutableList<Track>> {
+        cachedAll?.let { return it }
         val raw = prefs.getString(KEY, null) ?: return mutableMapOf(FAVORITES to mutableListOf())
+            .also { cachedAll = it }
         val map = mutableMapOf<String, MutableList<Track>>()
         runCatching {
             val root = JSONObject(raw)
@@ -49,6 +56,7 @@ class PlaylistStore(context: Context) {
             }
         }
         if (FAVORITES !in map) map[FAVORITES] = mutableListOf()
+        cachedAll = map
         return map
     }
 
@@ -72,13 +80,14 @@ class PlaylistStore(context: Context) {
             root.put(name, arr)
         }
         prefs.edit().putString(KEY, root.toString()).apply()
+        cachedAll = map.mapValues { it.value.toMutableList() }.toMutableMap()
     }
 
     fun names(): List<String> = loadAll().keys.sortedWith(
         compareByDescending<String> { it == FAVORITES }.thenBy { it.lowercase() }
     )
 
-    fun tracks(name: String): List<Track> = loadAll()[name].orEmpty()
+    fun tracks(name: String): List<Track> = loadAll()[name]?.toList().orEmpty()
 
     fun create(name: String): Boolean {
         val clean = name.trim()
@@ -101,6 +110,37 @@ class PlaylistStore(context: Context) {
     }
 
     fun addFavorite(track: Track): Boolean = add(FAVORITES, track)
+    fun isFavorite(track: Track): Boolean = loadAll()[FAVORITES]?.any { it.uri == track.uri } == true
+
+    /** Quita una canción de una lista (o de Favoritos). */
+    fun removeFrom(playlist: String, uri: String): Boolean {
+        val map = loadAll()
+        val removed = map[playlist]?.removeAll { it.uri == uri } == true
+        if (removed) saveAll(map)
+        return removed
+    }
+
+    /** Renombra una lista propia (Favoritos no). Falla si el nombre ya existe. */
+    fun renamePlaylist(old: String, new: String): Boolean {
+        val clean = new.trim()
+        if (clean.isEmpty() || old == FAVORITES) return false
+        val map = loadAll()
+        if (old !in map || (clean != old && clean in map)) return false
+        if (clean == old) return true
+        val rebuilt = mutableMapOf<String, MutableList<Track>>()
+        for ((name, tracks) in map) rebuilt[if (name == old) clean else name] = tracks
+        saveAll(rebuilt)
+        return true
+    }
+
+    /** Borra una lista propia completa (Favoritos no; las canciones no se borran). */
+    fun deletePlaylist(name: String): Boolean {
+        if (name == FAVORITES) return false
+        val map = loadAll()
+        if (map.remove(name) == null) return false
+        saveAll(map)
+        return true
+    }
 
     /** Quita un archivo borrado de todas las listas, favoritos y recientes. */
     fun removeTrack(uri: String) {
@@ -120,6 +160,7 @@ class PlaylistStore(context: Context) {
                     .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height).put("composer", t.composer))
             }
             prefs.edit().putString(RECENTS_KEY, arr.toString()).apply()
+            cachedRecents = rec
         }
         val counts = playCounts().toMutableMap()
         if (counts.remove(uri) != null) {
@@ -142,6 +183,7 @@ class PlaylistStore(context: Context) {
     // Recientes para la pantalla de inicio (máx. 12, sin duplicar).
 fun addRecent(track: Track) {
     val list = recents().toMutableList()
+    cachedRecents = null
     list.removeAll { it.uri == track.uri }
     list.add(0, track)
     val arr = JSONArray()
@@ -154,9 +196,11 @@ fun addRecent(track: Track) {
             .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height).put("composer", t.composer))
     }
     prefs.edit().putString(RECENTS_KEY, arr.toString()).apply()
+    cachedRecents = list.take(12)
 }
 
 fun recents(): List<Track> {
+    cachedRecents?.let { return it }
     val raw = prefs.getString(RECENTS_KEY, null) ?: return emptyList()
     val out = mutableListOf<Track>()
     runCatching {
@@ -171,19 +215,76 @@ fun recents(): List<Track> {
                 o.optBoolean("isVideo"), o.optInt("width"), o.optInt("height"), o.optString("composer"))
         }
     }
+    cachedRecents = out
     return out
 }
 
-    fun exportJson(): String = JSONObject()
-        .put("app", "Tu Music Flow").put("version", 1)
-        .put("playlists", prefs.getString(KEY, "{}"))
-        .put("recents", prefs.getString(RECENTS_KEY, "[]"))
-        .put("counts", prefs.getString(COUNTS_KEY, "{}")).toString()
+    /**
+     * Copia v2: listas, recientes, conteos y ajustes de la app.
+     * Los ajustes van con tipo para restaurarlos tal cual (tema, efectos…).
+     */
+    fun exportJson(): String {
+        val settings = JSONObject()
+        val sp = appContext.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
+        for ((k, v) in sp.all) {
+            val entry = when (v) {
+                is Boolean -> JSONObject().put("t", "b").put("v", v)
+                is Int -> JSONObject().put("t", "i").put("v", v)
+                is Long -> JSONObject().put("t", "l").put("v", v)
+                is Float -> JSONObject().put("t", "f").put("v", v.toDouble())
+                is String -> JSONObject().put("t", "s").put("v", v)
+                else -> null
+            }
+            if (entry != null) settings.put(k, entry)
+        }
+        return JSONObject()
+            .put("app", "Tu Music Flow").put("version", 2)
+            .put("playlists", prefs.getString(KEY, "{}"))
+            .put("recents", prefs.getString(RECENTS_KEY, "[]"))
+            .put("counts", prefs.getString(COUNTS_KEY, "{}"))
+            .put("settings", settings.toString()).toString()
+    }
+
+    /** Valida estructura antes de tocar nada: una copia mala no borra lo bueno. */
     fun importJson(raw: String): Boolean = runCatching {
         val o = JSONObject(raw); require(o.optString("app") == "Tu Music Flow")
-        prefs.edit().putString(KEY, o.optString("playlists", "{}"))
-            .putString(RECENTS_KEY, o.optString("recents", "[]"))
-            .putString(COUNTS_KEY, o.optString("counts", "{}")).apply(); true
+        val playlistsRaw = o.optString("playlists", "{}")
+        val recentsRaw = o.optString("recents", "[]")
+        val countsRaw = o.optString("counts", "{}")
+        val playlists = JSONObject(playlistsRaw)
+        playlists.keys().forEach { name ->
+            val arr = playlists.getJSONArray(name)
+            for (i in 0 until arr.length()) {
+                val t = arr.getJSONObject(i)
+                require(t.optString("uri").isNotBlank() && t.has("title"))
+            }
+        }
+        val recents = JSONArray(recentsRaw)
+        for (i in 0 until recents.length()) require(recents.getJSONObject(i).optString("uri").isNotBlank())
+        val counts = JSONObject(countsRaw)
+        counts.keys().forEach { require(counts.opt(it) is Number) }
+        val settingsRaw = o.optString("settings", "")
+        val settings = if (settingsRaw.isBlank()) null else JSONObject(settingsRaw)
+        prefs.edit().putString(KEY, playlistsRaw)
+            .putString(RECENTS_KEY, recentsRaw)
+            .putString(COUNTS_KEY, countsRaw).apply()
+        cachedAll = null; cachedRecents = null; cachedCounts = null
+        if (settings != null) {
+            val sp = appContext.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
+            val editor = sp.edit()
+            settings.keys().forEach { k ->
+                val e = settings.optJSONObject(k) ?: return@forEach
+                when (e.optString("t")) {
+                    "b" -> editor.putBoolean(k, e.optBoolean("v"))
+                    "i" -> editor.putInt(k, e.optInt("v"))
+                    "l" -> editor.putLong(k, e.optLong("v"))
+                    "f" -> editor.putFloat(k, e.optDouble("v").toFloat())
+                    "s" -> editor.putString(k, e.optString("v"))
+                }
+            }
+            editor.apply()
+        }
+        true
     }.getOrDefault(false)
 
     // Conteo local para "Más reproducidas" (solo en el teléfono).
@@ -194,15 +295,18 @@ fun recents(): List<Track> {
         val obj = JSONObject()
         counts.entries.sortedByDescending { it.value }.take(500).forEach { obj.put(it.key, it.value) }
         prefs.edit().putString(COUNTS_KEY, obj.toString()).apply()
+        cachedCounts = null
     }
 
     fun playCounts(): Map<String, Int> {
+        cachedCounts?.let { return it }
         val raw = prefs.getString(COUNTS_KEY, null) ?: return emptyMap()
         val out = mutableMapOf<String, Int>()
         runCatching {
             val obj = JSONObject(raw)
             obj.keys().forEach { out[it] = obj.optInt(it) }
         }
+        cachedCounts = out
         return out
     }
 }

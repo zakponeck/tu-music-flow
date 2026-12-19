@@ -34,3 +34,15 @@ Descripción sugerida para GitHub:
 "🎵 Tu Music Flow — reproductor de música offline ligero para Android, sin anuncios. Listas locales y radio M3U (Puebla). Código propio, MIT."
 
 Topics sugeridos: `android`, `kotlin`, `music-player`, `offline`, `radio`, `m3u`
+
+## Release opcional (sin romper firma)
+- El APK que se entrega sale de `assembleDebug` firmado con la llave
+  consistente de secretos `TMF_KEYSTORE_*`; esa es la firma que Android
+  acepta para actualizar encima. No cambiarla.
+- `assembleRelease` ya usa la misma llave cuando Actions pasa los secretos
+  (ver `app/build.gradle.kts`), con minify/shrink. Para publicar un release
+  firmado igual: correr manualmente un workflow que ejecute
+  `./gradlew assembleRelease` restaurando la llave desde los mismos secretos
+  y verificar el certificado SHA-256 en el log antes de entregar.
+  Ojo: el token OAuth actual no tiene alcance `workflow`, así que crear o
+  editar workflows se hace desde la web de GitHub, no por push.

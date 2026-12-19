@@ -34,6 +34,9 @@ import com.zakponeck.tumusicflow.data.Track
  */
 class PlaybackService : Service() {
     private var mediaSession: MediaSessionCompat? = null
+    private val artExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var cachedArtKey: String? = null
+    @Volatile private var cachedArt: Bitmap? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -53,6 +56,7 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { artExecutor.shutdownNow() }
         runCatching { mediaSession?.isActive = false; mediaSession?.release() }
         mediaSession = null
         super.onDestroy()
@@ -75,7 +79,31 @@ class PlaybackService : Service() {
         val position = PlayerController.positionMs.toLong()
         val duration = PlayerController.durationMs.toLong()
             .takeIf { it > 0 } ?: (track?.durationMs ?: 0L)
-        val art = loadArtwork(uri, artworkUri)
+        // Portada: caché o hilo de fondo; onStartCommand no se bloquea
+        // decodificando (antes pausar desde la notificación se sentía lento).
+        val artKey = artworkUri ?: uri
+        val art = if (artKey != null && artKey == cachedArtKey) cachedArt else null
+        if (art == null && artKey != null) {
+            artExecutor.execute {
+                val loaded = loadArtwork(uri, artworkUri)
+                if (loaded != null) {
+                    cachedArtKey = artKey; cachedArt = loaded
+                    // Solo actualiza si sigue sonando la misma pista.
+                    if (PlayerController.current?.let { it.artworkUri == artKey || it.uri == artKey } == true) {
+                        val nowPlaying = PlayerController.isPlaying
+                        updateMediaSession(title, artist, album,
+                            PlayerController.durationMs.toLong().takeIf { it > 0 } ?: duration,
+                            PlayerController.positionMs.toLong(), nowPlaying, loaded)
+                        val updated = buildNotification(title, subtitle, nowPlaying,
+                            PlayerController.positionMs.toLong(),
+                            PlayerController.durationMs.toLong().takeIf { it > 0 } ?: duration, loaded)
+                        runCatching {
+                            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, updated)
+                        }
+                    }
+                }
+            }
+        }
         updateMediaSession(title, artist, album, duration, position, playing, art)
         val notification = buildNotification(title, subtitle, playing, position, duration, art)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
