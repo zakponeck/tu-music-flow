@@ -80,7 +80,10 @@ tu-music-flow/
 Repo pensado para `zakponeck/tu-music-flow`, **todavía no publicado**.
 Pasos y verificaciones antes de subir: [docs/GITHUB.md](docs/GITHUB.md).
 
-## Licencia
+## Licencia y fuentes
 
 MIT — ver [LICENSE](LICENSE). Código escrito desde cero para este proyecto.
+Se estudiaron apps abiertas como referencia de ideas (Auxio, Retro Music:
+GPL-3.0, sin copiar código) y solo se usan librerías Apache-2.0 compatibles.
+Detalle y fuentes citadas: [docs/FUENTES-Y-LICENCIAS.md](docs/FUENTES-Y-LICENCIAS.md).
 Las estaciones de radio son enlaces públicos de cada emisora; cada quien es responsable de lo que agrega a su M3U.
