@@ -33,8 +33,11 @@ class SheetMenu(
     private val cSurface: Int,
     private val cText: Int,
     private val cSoft: Int,
-    private val cAccent: Int
+    private val cAccent: Int,
+    private val style: String = "hoja"
 ) {
+    private val compact = style == "compacto"
+    private val rounded = style == "flotante" || style == "centro"
     private val dialog = Dialog(context, R.style.Theme_TuMusicFlow_Sheet)
     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val animated = mutableListOf<View>()
@@ -122,7 +125,7 @@ class SheetMenu(
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(10), dp(20), dp(10))
+            setPadding(dp(20), if (compact) dp(5) else dp(10), dp(20), if (compact) dp(5) else dp(10))
             val tv = TypedValue()
             if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
                 setBackgroundResource(tv.resourceId)
@@ -130,12 +133,12 @@ class SheetMenu(
             isClickable = true
             isFocusable = true
             contentDescription = listOf(title, subtitle).filter { !it.isNullOrBlank() }.joinToString(". ")
-            minimumHeight = dp(56)
+            minimumHeight = if (compact) dp(44) else dp(56)
         }
         val tint = if (danger) Color.parseColor("#EF5350") else cAccent
         row.addView(TextView(context).apply {
-            text = icon; textSize = 18f; gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(14) }
+            text = icon; textSize = if (compact) 15f else 18f; gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(if (compact) dp(32) else dp(40), if (compact) dp(32) else dp(40)).apply { marginEnd = dp(14) }
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(withAlpha(tint, 0x26)) }
         })
         val col = LinearLayout(context).apply {
@@ -146,7 +149,7 @@ class SheetMenu(
             text = title; textSize = 16f
             setTextColor(if (danger) Color.parseColor("#EF5350") else cText)
         })
-        if (!subtitle.isNullOrBlank()) col.addView(TextView(context).apply {
+        if (!subtitle.isNullOrBlank() && !compact) col.addView(TextView(context).apply {
             text = subtitle; setTextColor(cSoft); textSize = 12f
         })
         row.addView(col)
@@ -200,14 +203,25 @@ class SheetMenu(
             orientation = LinearLayout.VERTICAL
             val r = dp(26).toFloat()
             background = GradientDrawable().apply {
-                setColor(cSurface); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setColor(cSurface)
+                if (rounded) cornerRadius = r else cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
             setPadding(0, dp(10), 0, dp(16))
             // Que las teclas de navegación de 3 botones no tapen la última fila.
-            setOnApplyWindowInsetsListener { v, insets ->
+            if (!rounded) setOnApplyWindowInsetsListener { v, insets ->
                 v.setPadding(0, dp(10), 0, dp(16) + insets.systemWindowInsetBottom)
                 insets
             }
+        }
+        val outer = android.widget.FrameLayout(context).apply {
+            if (style == "flotante") {
+                setPadding(dp(12), 0, dp(12), dp(12))
+                setOnApplyWindowInsetsListener { v, insets ->
+                    v.setPadding(dp(12), 0, dp(12), dp(12) + insets.systemWindowInsetBottom); insets
+                }
+            } else if (style == "centro") setPadding(dp(24), dp(24), dp(24), dp(24))
+            addView(root, android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         root.addView(View(context).apply {
             contentDescription = "Cerrar menú"
@@ -226,10 +240,10 @@ class SheetMenu(
             addView(body)
         }
         root.addView(scroll)
-        dialog.setContentView(root)
+        dialog.setContentView(outer)
         dialog.window?.apply {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            setGravity(Gravity.BOTTOM)
+            setGravity(if (style == "centro") Gravity.CENTER else Gravity.BOTTOM)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setDimAmount(0.55f)
         }

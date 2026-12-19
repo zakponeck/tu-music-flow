@@ -218,7 +218,7 @@ class MainActivity : AppCompatActivity() {
     private val deleteRequest = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         val track = pendienteArchivo; pendienteArchivo = null
         if (result.resultCode == RESULT_OK && track != null) onArchivoBorrado(track)
-        else if (track != null) toast("No se borró el archivo")
+        else if (track != null) toast("No se borró. Si Android no deja, activa Ajustes → Borrado directo")
     }
     // Renombrar/mover con permiso de escritura del sistema (Android 11+).
     private val writeRequest = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -1300,14 +1300,49 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun puedeBorrarDirecto() =
+        Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()
+
+    private fun pedirBorradoDirecto() {
+        if (Build.VERSION.SDK_INT < 30) { toast("En tu Android ya se borra directo cuando das permiso de archivos"); return }
+        if (puedeBorrarDirecto()) { toast("Borrado directo ya está activo. Se quita en los ajustes de Android."); return }
+        dlg().setTitle("Borrado directo")
+            .setMessage("Android abrirá la pantalla “Acceso a todos los archivos”. Si lo activas, Tu Music Flow borra, renombra y mueve archivos sin el diálogo de confirmación del sistema.\n\nSolo se usa cuando tú eliges borrar un archivo.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Abrir ajustes") { _, _ ->
+                runCatching {
+                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:$packageName")))
+                }.onFailure {
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+                }
+            }.show()
+    }
+
+    /** Borrado sin diálogo: requiere el permiso de todos los archivos. */
+    private fun borrarDirecto(track: Track): Boolean {
+        val uri = Uri.parse(track.uri)
+        val ruta = runCatching {
+            contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull()
+        val archivoBorrado = ruta?.let { java.io.File(it).let { f -> !f.exists() || f.delete() } } ?: false
+        val filaBorrada = runCatching { contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+        if (ruta != null) runCatching { android.media.MediaScannerConnection.scanFile(this, arrayOf(ruta), null, null) }
+        if (archivoBorrado || filaBorrada) { onArchivoBorrado(track); return true }
+        return false
+    }
+
     private fun deleteFile(track: Track) {
         val uri = Uri.parse(track.uri)
+        if (puedeBorrarDirecto() && borrarDirecto(track)) return
         if (Build.VERSION.SDK_INT >= 30) {
             pendienteArchivo = track
             runCatching {
                 val sender = MediaStore.createDeleteRequest(contentResolver, listOf(uri)).intentSender
                 deleteRequest.launch(IntentSenderRequest.Builder(sender).build())
-            }.onFailure { pendienteArchivo = null; toast("Android no permitió pedir el borrado") }
+            }.onFailure { e -> pendienteArchivo = null; toast("Android no permitió pedir el borrado (${e.javaClass.simpleName}). Prueba Ajustes → Borrado directo") }
             return
         }
         // Android 10 y anteriores: borrado directo o permiso recuperable del sistema.
@@ -1975,12 +2010,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- personalización ----------
-    private fun palette(): Palette = when (prefs.getString("tema", "oscuro")) {
-        "claro" -> Palette(Color.parseColor("#F4F6FB"), Color.WHITE, Color.parseColor("#172033"), Color.parseColor("#5B6B82"), Color.parseColor("#1565C0"))
-        "morado" -> Palette(Color.parseColor("#1B102E"), Color.parseColor("#2C1B4D"), Color.WHITE, Color.parseColor("#C9B8E8"), Color.parseColor("#BA68C8"))
-        "verde" -> Palette(Color.parseColor("#0C1F18"), Color.parseColor("#173529"), Color.WHITE, Color.parseColor("#A9CBBB"), Color.parseColor("#2ECC71"))
-        "naranja" -> Palette(Color.parseColor("#211408"), Color.parseColor("#38220F"), Color.WHITE, Color.parseColor("#E4C39A"), Color.parseColor("#FF9800"))
-        else -> Palette(Color.parseColor("#0E1220"), Color.parseColor("#1A2138"), Color.parseColor("#F2F5FA"), Color.parseColor("#9AA7BD"), Color.parseColor("#4FC3F7"))
+    private val temasLista = listOf("oscuro", "amoled", "claro", "morado", "verde", "naranja", "rojo", "rosa", "oceano", "grafito", "dorado")
+    private val acentos = listOf(
+        "Cian" to "#4FC3F7", "Azul" to "#42A5F5", "Turquesa" to "#26C6DA", "Verde" to "#2ECC71",
+        "Lima" to "#C6FF00", "Amarillo" to "#FFD54F", "Naranja" to "#FF9800", "Rojo" to "#EF5350",
+        "Rosa" to "#EC407A", "Morado" to "#BA68C8"
+    )
+    private val menuEstilos = listOf(
+        "hoja" to "Hoja inferior", "flotante" to "Tarjeta flotante", "centro" to "Centrado", "compacto" to "Compacto"
+    )
+
+    private fun pal(bg: String, sf: String, tx: String, so: String, ac: String) = Palette(
+        Color.parseColor(bg), Color.parseColor(sf), Color.parseColor(tx), Color.parseColor(so), Color.parseColor(ac))
+
+    private fun palette(): Palette {
+        val base = when (prefs.getString("tema", "oscuro")) {
+            "amoled" -> pal("#000000", "#0D0D0F", "#F2F5FA", "#8D96A8", "#4FC3F7")
+            "claro" -> pal("#F4F6FB", "#FFFFFF", "#172033", "#5B6B82", "#1565C0")
+            "morado" -> pal("#1B102E", "#2C1B4D", "#FFFFFF", "#C9B8E8", "#BA68C8")
+            "verde" -> pal("#0C1F18", "#173529", "#FFFFFF", "#A9CBBB", "#2ECC71")
+            "naranja" -> pal("#211408", "#38220F", "#FFFFFF", "#E4C39A", "#FF9800")
+            "rojo" -> pal("#1F0C0F", "#38161B", "#FFFFFF", "#E4B4BA", "#EF5350")
+            "rosa" -> pal("#220E19", "#3A1A2D", "#FFFFFF", "#E8BAD2", "#EC407A")
+            "oceano" -> pal("#071A24", "#0F2E3F", "#FFFFFF", "#9FC5D6", "#26C6DA")
+            "grafito" -> pal("#121212", "#1F1F1F", "#EDEDED", "#9E9E9E", "#B0BEC5")
+            "dorado" -> pal("#1A1608", "#2E2710", "#FFFFFF", "#D8CB9A", "#FFD54F")
+            else -> pal("#0E1220", "#1A2138", "#F2F5FA", "#9AA7BD", "#4FC3F7")
+        }
+        val ac = prefs.getString("acento", null)
+        return if (ac != null && ac != "auto") runCatching { base.copy(accent = Color.parseColor(ac)) }.getOrDefault(base) else base
     }
 
     private fun applyTheme() {
@@ -2120,7 +2178,7 @@ class MainActivity : AppCompatActivity() {
     /** Hoja inferior propia con los colores del tema actual. */
     private fun sheet(): SheetMenu {
         val p = palette()
-        return SheetMenu(this, p.surface, p.text, p.soft, p.accent)
+        return SheetMenu(this, p.surface, p.text, p.soft, p.accent, prefs.getString("estilo_menu", "hoja") ?: "hoja")
     }
 
     /** Hoja con una lista de opciones; marca la elegida con ✓. */
@@ -2249,7 +2307,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildSearchChips() {
         val p = palette()
         val filtros = findViewById<android.widget.LinearLayout>(R.id.filtrosBuscar) ?: return
-        val signature = searchFilter + "#" + prefs.getString("tema", "oscuro") + "#" +
+        val signature = searchFilter + "#" + prefs.getString("tema", "oscuro") + "#" + prefs.getString("acento", "auto") + "#" +
             recentSearches().joinToString("|")
         if (signature == searchChipsSignature && filtros.childCount > 0) return
         searchChipsSignature = signature
@@ -2312,7 +2370,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun showAbout() {
         dlg().setTitle("Tu Music Flow v0.9.6")
-            .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
+            .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad; el acceso a todos los archivos es opcional (Ajustes → Borrado directo). La accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
 
@@ -2322,12 +2380,28 @@ class MainActivity : AppCompatActivity() {
         val nombre = prefs.getString("nombre", "Brandon").orEmpty()
         sheet().title("Personalización", "Tema, inicio y mantenimiento")
             .section("Apariencia")
-            .item("🎨", "Tema", null, trailing = tema.replaceFirstChar { it.uppercase() }) {
-                val temas = listOf("oscuro", "claro", "morado", "verde", "naranja")
-                showChoiceSheet("Tema", null, temas.map { it.replaceFirstChar { c -> c.uppercase() } }, temas.indexOf(tema)) { i ->
-                    prefs.edit().putString("tema", temas[i]).apply(); applyTheme(); refresh()
+            .item("🎨", "Tema", "Fondo y estilo general", trailing = tema.replaceFirstChar { it.uppercase() }) {
+                showChoiceSheet("Tema", null, temasLista.map { it.replaceFirstChar { c -> c.uppercase() } }, temasLista.indexOf(tema)) { i ->
+                    prefs.edit().putString("tema", temasLista[i]).apply(); applyTheme(); refresh()
                 }
             }
+            .item("🌈", "Color de acento", "Botones, selección y barras",
+                trailing = acentos.firstOrNull { it.second == prefs.getString("acento", "auto") }?.first ?: "Del tema") {
+                val etiquetas = listOf("Del tema") + acentos.map { it.first }
+                val actual = acentos.indexOfFirst { it.second == prefs.getString("acento", "auto") } + 1
+                showChoiceSheet("Color de acento", null, etiquetas, actual) { i ->
+                    prefs.edit().putString("acento", if (i == 0) "auto" else acentos[i - 1].second).apply(); applyTheme(); refresh()
+                }
+            }
+            .item("🗂", "Estilo de menú", "Cómo se ven los menús como este",
+                trailing = menuEstilos.firstOrNull { it.first == prefs.getString("estilo_menu", "hoja") }?.second ?: "Hoja inferior") {
+                val actual = menuEstilos.indexOfFirst { it.first == prefs.getString("estilo_menu", "hoja") }.coerceAtLeast(0)
+                showChoiceSheet("Estilo de menú", null, menuEstilos.map { it.second }, actual) { i ->
+                    prefs.edit().putString("estilo_menu", menuEstilos[i].first).apply(); showSettings()
+                }
+            }
+            .item("🗑", "Borrado directo", "Borra sin el diálogo de Android (pide “acceso a todos los archivos”)",
+                trailing = if (puedeBorrarDirecto()) "Sí" else "No") { pedirBorradoDirecto() }
             .toggle("🖼", "Portadas en la lista", null, checked = prefs.getBoolean("portadas", true)) { on ->
                 prefs.edit().putBoolean("portadas", on).apply(); refresh()
             }
