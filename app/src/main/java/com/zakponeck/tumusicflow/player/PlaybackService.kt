@@ -90,13 +90,9 @@ class PlaybackService : Service() {
                     cachedArtKey = artKey; cachedArt = loaded
                     // Solo actualiza si sigue sonando la misma pista.
                     if (PlayerController.current?.let { it.artworkUri == artKey || it.uri == artKey } == true) {
-                        val nowPlaying = PlayerController.isPlaying
-                        updateMediaSession(title, artist, album,
-                            PlayerController.durationMs.toLong().takeIf { it > 0 } ?: duration,
-                            PlayerController.positionMs.toLong(), nowPlaying, loaded)
-                        val updated = buildNotification(title, subtitle, nowPlaying,
-                            PlayerController.positionMs.toLong(),
-                            PlayerController.durationMs.toLong().takeIf { it > 0 } ?: duration, loaded)
+                        // ExoPlayer solo se toca en main: usar valores capturados antes del hilo.
+                        updateMediaSession(title, artist, album, duration, position, playing, loaded)
+                        val updated = buildNotification(title, subtitle, playing, position, duration, loaded)
                         runCatching {
                             getSystemService(NotificationManager::class.java).notify(NOTIF_ID, updated)
                         }
