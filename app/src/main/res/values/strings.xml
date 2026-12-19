@@ -17,7 +17,9 @@
     <string name="crear">Crear</string>
     <string name="cancelar">Cancelar</string>
     <string name="lista_creada">Lista creada</string>
-    <string name="error_reproducir">No se pudo reproducir. Revisa el archivo o tu conexión.</string>
+    <string name="error_reproducir">No se pudo reproducir.</string>
+    <string name="error_local">No se pudo reproducir este archivo local. Puede estar dañado o en un formato no compatible; no es tu conexión.</string>
+    <string name="error_radio">No se pudo conectar con esta estación de radio. Revisa tu conexión o prueba otra estación.</string>
     <string name="radio_en_vivo">Radio en vivo</string>
     <string name="notif_canal">Reproducción</string>
 </resources>

@@ -40,3 +40,12 @@ Fecha de creación: 2026-12-18.
 5. Radio: probar 3-4 estaciones de Puebla con Wi-Fi y con datos.
 6. Salir de la app con música sonando: ¿sigue y sale la notificación?
 7. Anotar errores con captura y corregir en v0.1.1.
+
+
+## v0.2.0 (2026-12-18 noche)
+- Probado por Brandon en realme C75 v0.1.0: biblioteca y radio visibles; aviso
+  genérico de conexión al reproducir y falta de inicio/personalizacion/portada.
+- Cambios: inicio, temas, portadas, ficha de datos, FLAC en MediaStore,
+  Media3 ExoPlayer, mensajes de error local vs radio separados.
+- Pendiente tras compilar en Actions: instalar encima y probar FLAC real,
+  portadas, temas y que ya no salga aviso de conexión en locales.

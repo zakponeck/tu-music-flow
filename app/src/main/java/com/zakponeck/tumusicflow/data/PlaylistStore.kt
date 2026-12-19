@@ -15,6 +15,7 @@ class PlaylistStore(context: Context) {
     companion object {
         const val FAVORITES = "⭐ Favoritos"
         private const val KEY = "playlists_json"
+        private const val RECENTS_KEY = "recents_json"
     }
 
     // nombre -> lista de Track serializados
@@ -35,7 +36,11 @@ class PlaylistStore(context: Context) {
                         album = o.optString("album"),
                         durationMs = o.optLong("durationMs"),
                         uri = o.optString("uri"),
-                        isRadio = o.optBoolean("isRadio")
+                        isRadio = o.optBoolean("isRadio"),
+                        albumId = o.optLong("albumId"), mimeType = o.optString("mimeType"),
+                        sizeBytes = o.optLong("sizeBytes"), year = o.optInt("year"),
+                        trackNumber = o.optInt("trackNumber"), genre = o.optString("genre"),
+                        bitrate = o.optLong("bitrate")
                     )
                 }
                 map[name] = list
@@ -55,7 +60,10 @@ class PlaylistStore(context: Context) {
                         .put("id", t.id).put("title", t.title)
                         .put("artist", t.artist).put("album", t.album)
                         .put("durationMs", t.durationMs).put("uri", t.uri)
-                        .put("isRadio", t.isRadio)
+                        .put("isRadio", t.isRadio).put("albumId", t.albumId)
+                        .put("mimeType", t.mimeType).put("sizeBytes", t.sizeBytes)
+                        .put("year", t.year).put("trackNumber", t.trackNumber)
+                        .put("genre", t.genre).put("bitrate", t.bitrate)
                 )
             }
             root.put(name, arr)
@@ -90,4 +98,37 @@ class PlaylistStore(context: Context) {
     }
 
     fun addFavorite(track: Track): Boolean = add(FAVORITES, track)
+
+    // Recientes para la pantalla de inicio (máx. 12, sin duplicar).
+fun addRecent(track: Track) {
+    val list = recents().toMutableList()
+    list.removeAll { it.uri == track.uri }
+    list.add(0, track)
+    val arr = JSONArray()
+    list.take(12).forEach { t ->
+        arr.put(JSONObject().put("id", t.id).put("title", t.title).put("artist", t.artist)
+            .put("album", t.album).put("durationMs", t.durationMs).put("uri", t.uri)
+            .put("isRadio", t.isRadio).put("albumId", t.albumId).put("mimeType", t.mimeType)
+            .put("sizeBytes", t.sizeBytes).put("year", t.year).put("trackNumber", t.trackNumber)
+            .put("genre", t.genre).put("bitrate", t.bitrate))
+    }
+    prefs.edit().putString(RECENTS_KEY, arr.toString()).apply()
+}
+
+fun recents(): List<Track> {
+    val raw = prefs.getString(RECENTS_KEY, null) ?: return emptyList()
+    val out = mutableListOf<Track>()
+    runCatching {
+        val arr = JSONArray(raw)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            out += Track(o.optString("id"), o.optString("title"), o.optString("artist"),
+                o.optString("album"), o.optLong("durationMs"), o.optString("uri"),
+                o.optBoolean("isRadio"), o.optLong("albumId"), o.optString("mimeType"),
+                o.optLong("sizeBytes"), o.optInt("year"), o.optInt("trackNumber"),
+                o.optString("genre"), o.optLong("bitrate"))
+        }
+    }
+    return out
+}
 }

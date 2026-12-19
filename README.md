@@ -3,12 +3,16 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.1.0 — base funcional en código, con GitHub Actions para compilar el APK gratis.**
+> Estado: **v0.2.0 — inicio, personalización, portadas, datos y FLAC con Media3.**
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) al publicar el repo; falta probarlo en el teléfono. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
-## Qué hace hoy (v0.1.0)
+## Qué hace hoy (v0.2.0)
 
-- **Biblioteca local**: lee la música del teléfono con `MediaStore` (MP3, M4A, FLAC, OGG, WAV… según lo que soporte Android).
+- **Pantalla de inicio**: saludo, resumen, aleatorio, favoritos, radio y recientes.
+- **Personalización**: temas oscuro/claro/morado/verde/naranja, portadas en lista sí/no, letra grande, pantalla inicial y nombre del saludo.
+- **Portadas y datos**: foto de la canción en lista, reproductor y notificación; ficha con artista, álbum, año, pista, género, formato, duración, tamaño y bitrate aprox. (mantén presionada una canción → Ver datos, o botón ℹ Datos).
+- **Biblioteca local**: lee la música del teléfono con `MediaStore` (MP3, M4A, FLAC, OGG, WAV… según lo que soporte Android). **FLAC sí**: se incluye aunque no esté marcado como música y se reproduce con Media3 ExoPlayer; si un FLAC concreto falla, el aviso dice que es el archivo local, no tu conexión.
+- **Errores claros**: local y radio tienen mensajes distintos; un error viejo de radio ya no aparece sobre canciones locales.
 - **Reproductor**: reproducir/pausar, siguiente, anterior, barra de progreso, aleatorio y repetir.
 - **Listas**: Favoritos y listas propias guardadas en el teléfono (`SharedPreferences`, sin nube).
   - Toca una canción para reproducirla.
@@ -19,14 +23,14 @@ Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra
   - También importa cualquier archivo **.m3u / .m3u8** desde el teléfono (botón **Importar M3U**).
   - Ojo: la radio sí usa datos/Wi-Fi; la música local no.
 - **Segundo plano básico**: servicio en primer plano con notificación para que Android no mate la reproducción al salir de la app.
-- **Ligera de verdad**: sin Compose, sin librerías de terceros. Solo AndroidX Core/AppCompat y el `MediaPlayer` del sistema.
+- **Ligera**: sin Compose. AndroidX Core/AppCompat + Media3 ExoPlayer (Apache-2.0).
   Meta de tamaño: APK de pocos MB.
 
 ## Qué NO hace todavía
 
 - No descarga música ni trae servidores de música: es para tu propia biblioteca y tus radios.
 - Sin ecualizador, sin letras sincronizadas, sin Chromecast/DLNA, sin widget (ver [docs/ROADMAP.md](docs/ROADMAP.md)).
-- Controles en la notificación/lockscreen completos (MediaSession) quedan para la v0.2.
+- Controles en la notificación/lockscreen completos (MediaSession) quedan para una versión siguiente.
 
 ## Requisitos
 
@@ -79,7 +83,7 @@ tu-music-flow/
 
 ## GitHub
 
-Repo pensado para `zakponeck/tu-music-flow`, **todavía no publicado**.
+Repo público: https://github.com/zakponeck/tu-music-flow
 Pasos y verificaciones antes de subir: [docs/GITHUB.md](docs/GITHUB.md).
 
 ## Licencia y fuentes

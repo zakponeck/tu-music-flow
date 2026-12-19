@@ -8,12 +8,14 @@
 - [x] Servicio en primer plano con notificación
 - [ ] **Compilar APK y probar en realme C75** (pendiente, ver VERIFICACION.md)
 
-## v0.2 — controles de verdad
-- [ ] Migrar a **Media3 ExoPlayer + MediaSession** (Apache-2.0, compatible MIT):
-      controles en notificación, lockscreen, auriculares y Android Auto básico
-- [ ] Portadas de álbum (MediaStore / metadatos)
-- [ ] Agregar canciones a cualquier lista (no solo Favoritos), quitar de lista, borrar lista
-- [ ] Ordenar por artista/álbum/carpetas
+## v0.2.0 — inicio, portadas y FLAC
+- [x] Pantalla de inicio con saludo, resumen, recientes, aleatorio/favoritos/radio
+- [x] Personalización: temas, portadas en lista, letra grande, pantalla inicial, nombre
+- [x] Portadas en lista/reproductor/notificación y ficha de datos de la canción
+- [x] FLAC incluido en biblioteca + Media3 ExoPlayer; errores local/radio separados
+- [x] Agregar a cualquier lista desde menú de mantener presionado
+- [ ] MediaSession completa: lockscreen, auriculares y Android Auto básico
+- [ ] Quitar de lista, borrar lista, ordenar por artista/álbum/carpetas
 
 ## v0.3 — comodidad
 - [ ] Widget de pantalla de inicio

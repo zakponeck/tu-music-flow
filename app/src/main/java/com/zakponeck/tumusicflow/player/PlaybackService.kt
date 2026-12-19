@@ -10,6 +10,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.net.Uri
+import android.os.Build
+import android.util.Size
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.zakponeck.tumusicflow.MainActivity
@@ -27,7 +30,7 @@ class PlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: getString(R.string.app_name)
         val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE).orEmpty()
-        val notification = buildNotification(title, subtitle)
+        val notification = buildNotification(title, subtitle, intent?.getStringExtra(EXTRA_URI))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
@@ -36,7 +39,7 @@ class PlaybackService : Service() {
         return START_STICKY
     }
 
-    private fun buildNotification(title: String, subtitle: String): Notification {
+    private fun buildNotification(title: String, subtitle: String, uri: String?): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -52,14 +55,18 @@ class PlaybackService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title)
             .setContentText(subtitle)
             .setContentIntent(openApp)
             .setOngoing(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .build()
+        if (uri != null && Build.VERSION.SDK_INT >= 29) {
+            runCatching { contentResolver.loadThumbnail(Uri.parse(uri), Size(256, 256), null) }
+                .getOrNull()?.let { builder.setLargeIcon(it) }
+        }
+        return builder.build()
     }
 
     companion object {
@@ -67,11 +74,13 @@ class PlaybackService : Service() {
         private const val NOTIF_ID = 1001
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_SUBTITLE = "subtitle"
+        private const val EXTRA_URI = "uri"
 
         fun start(context: Context, track: Track) {
             val intent = Intent(context, PlaybackService::class.java)
                 .putExtra(EXTRA_TITLE, track.title)
                 .putExtra(EXTRA_SUBTITLE, track.subtitle)
+                .putExtra(EXTRA_URI, if (track.isRadio) null else track.uri)
             ContextCompat.startForegroundService(context, intent)
         }
     }
