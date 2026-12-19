@@ -186,6 +186,8 @@
                 </LinearLayout>
                 <TextView android:id="@+id/eqEstado" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:layout_marginTop="4dp" android:textColor="@color/texto_suave" android:textSize="12sp"/>
+                <LinearLayout android:id="@+id/eq10Box" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp" android:orientation="vertical"/>
                 <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:layout_marginTop="10dp" android:scrollbars="none">
                     <LinearLayout android:id="@+id/eqPresets" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
