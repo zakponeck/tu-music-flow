@@ -3,10 +3,10 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.5.0 — categorías, video, ecualizador, crossfade/gapless y ajustes de reproducción.**
+> Estado: **v0.5.1 — categorías, video, ecualizador, crossfade/gapless y ajustes de reproducción.**
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) al publicar el repo; falta probarlo en el teléfono. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
-## Qué hace hoy (v0.5.0)
+## Qué hace hoy (v0.5.1)
 
 - **Ajustes de reproducción** (menú ☰ / Personalización, ideas tipo Symfonium sin copiar código): crossfade configurable 0/2/3/5/8/10/12 s con segundo reproductor (solo audio local), gapless de ExoPlayer con crossfade apagado (mejor mismo códec/muestreo; MP3 puede traer hueco del propio archivo), fundido al pausar/reproducir, velocidad 0.5x–2x, temporizador de sueño con fundido final (no persiste si cierras la app) y normalización aproximada +3 dB con LoudnessEnhancer del sistema (no es ReplayGain por pista y puede saturar pistas ya altas).
 - **Video**: pestaña 🎬 Videos con tu biblioteca de videos, miniatura, carpeta, duración, formato y resolución; toca un video y se abre en el reproductor grande con controles y botón ⛶ Pantalla completa (horizontal + barras ocultas). Contenedores que Media3/ExoPlayer sabe abrir: MP4, MKV, WebM, MOV, MPEG-TS y streams HLS; códecs según tu teléfono (H.264/H.265/VP9/AV1 y AAC/MP3/Opus/FLAC según hardware). **No es VLC**: no se copió VLC/libVLC (licencia distinta) y los decodificadores por software de Media3 (FFmpeg/AV1/VP9/FLAC/Opus) no se publican en Maven oficial, así que AVI/WMV/RM y códecs raros pueden no reproducir; el aviso dirá que es el archivo, no tu conexión.
