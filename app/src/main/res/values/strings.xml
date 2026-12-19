@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tu Music Flow</string>
+    <string name="tab_biblioteca">Biblioteca</string>
+    <string name="tab_listas">Listas</string>
+    <string name="tab_radio">Radio</string>
+    <string name="buscar">Buscar canción, artista o estación…</string>
+    <string name="nueva_lista">＋ Lista</string>
+    <string name="importar_m3u">Importar M3U</string>
+    <string name="favoritos">⭐ Favoritos</string>
+    <string name="sin_canciones">No se encontró música en el teléfono.\nRevisa el permiso de audio o copia canciones a la carpeta Music.</string>
+    <string name="sin_listas">Todavía no hay listas. Crea una con ＋ Lista\ny mantén presionada una canción para agregarla a Favoritos.</string>
+    <string name="reproduciendo_nada">Elige una canción o una estación 🎵</string>
+    <string name="permiso_denegado">Sin permiso de audio no puedo leer tu música local. La radio sí funciona.</string>
+    <string name="agregada_favoritos">Agregada a Favoritos ⭐</string>
+    <string name="nombre_lista">Nombre de la lista</string>
+    <string name="crear">Crear</string>
+    <string name="cancelar">Cancelar</string>
+    <string name="lista_creada">Lista creada</string>
+    <string name="error_reproducir">No se pudo reproducir. Revisa el archivo o tu conexión.</string>
+    <string name="radio_en_vivo">Radio en vivo</string>
+    <string name="notif_canal">Reproducción</string>
+</resources>

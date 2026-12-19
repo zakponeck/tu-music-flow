@@ -1,0 +1,45 @@
+#EXTM3U
+#EXTINF:-1,Match 90.1 Puebla
+https://playerservices.streamtheworld.com/api/livestream-redirect/XHRSFMAAC.aac
+#EXTINF:-1,Mix 91.7 Puebla
+https://playerservices.streamtheworld.com/api/livestream-redirect/XHRCFMAAC.aac
+#EXTINF:-1,W Radio 92.1 Puebla
+https://streaming.servicioswebmx.com/8212/stream
+#EXTINF:-1,Ultra 92.5 Puebla
+https://icecastultra.duckdns.org/livepue
+#EXTINF:-1,UP! 92.5 HD2 Puebla
+https://icecastultra.duckdns.org/ultraup
+#EXTINF:-1,Radio Disney 92.9 Puebla
+https://playerservices.streamtheworld.com/api/livestream-redirect/XHECDFMAAC.aac
+#EXTINF:-1,Exa FM 94.1 Puebla
+https://playerservices.streamtheworld.com/api/livestream-redirect/XHJEFMAAC.aac
+#EXTINF:-1,La Tropical Caliente 102.1 Puebla
+https://sonic.sistemahost.es/8038/stream
+#EXTINF:-1,Amor 103.3 Puebla
+https://playerservices.streamtheworld.com/api/livestream-redirect/XHRHFMAAC.aac
+#EXTINF:-1,La Comadre 105.5 Puebla
+https://playerservices.streamtheworld.com/api/livestream-redirect/XEHITAAC.aac
+#EXTINF:-1,La HR 1090 AM Puebla
+https://sg.centrocibernetico.com/lahr1090am
+#EXTINF:-1,Red Ciudadana 1120 AM Puebla
+https://sg.centrocibernetico.com/formula1120am
+#EXTINF:-1,Sol FM 101.3 Atlixco
+https://sg.centrocibernetico.com/solfm1013
+#EXTINF:-1,Stereo Max 98.1 Texmelucan
+https://sg.centrocibernetico.com/stereomaxx981
+#EXTINF:-1,La Grupera 89.3 Puebla (probar)
+https://stream.zeno.fm/zpd5he3sz7zuv
+#EXTINF:-1,La Magnífica 95.5 Puebla (probar)
+https://stream.zeno.fm/zskjbd7n200tv
+#EXTINF:-1,LOS40 98.7 Puebla (probar)
+https://stream.zeno.fm/g1hl4jzallnvv
+#EXTINF:-1,Pasión FM 104.3 Puebla (probar)
+https://stream.zeno.fm/1qhuwrman5zuv
+#EXTINF:-1,RMF FM Polonia
+http://195.150.20.5/rmf_fm
+#EXTINF:-1,ESKA Gorąca 20 Polonia
+https://waw.ic.smcdn.pl/6130-1.mp3
+#EXTINF:-1,La Ke Buena CDMX
+https://streaming.servicioswebmx.com/8218/stream
+#EXTINF:-1,Exa FM 104.9 CDMX
+http://14223.live.streamtheworld.com/XHEXA_SC
