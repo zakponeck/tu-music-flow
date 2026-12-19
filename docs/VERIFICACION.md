@@ -70,3 +70,8 @@ Fecha de creación: 2026-12-18.
 ## v0.9.2–v0.9.3 (2026-12-19)
 - Ramas `fix/v0.9.1` y `feat/menu-hojas` compiladas en Actions (workflow_dispatch) y fusionadas a `main`; v0.9.3 sube versionCode a 15 porque la rama de menús no había subido la versión.
 - Pendiente prueba en realme C75: hojas de menú/canción/Reproducción/Personalización/video, interruptores sin cerrar, última fila libre de las teclas de navegación, píldora de navegación y actualización encima conservando listas.
+
+
+## v0.9.4 (2026-12-19)
+- Causa del cierre al abrir en realme C75: recursión infinita setter de `reverbPreset` ↔ `applyAudioFx()` en PlayerController, introducida en v0.8.0 y disparada por `configure()` en `onCreate`. Corregida con respaldo privado `reverbPresetValue`.
+- Pendiente: compilar en Actions, verificar firma consistente y que Brandon instale encima y abra sin salirse.

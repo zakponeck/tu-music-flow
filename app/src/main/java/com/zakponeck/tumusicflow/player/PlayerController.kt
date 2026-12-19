@@ -62,8 +62,16 @@ object PlayerController {
     var loudnessGainMb: Int = 0
         set(value) { field = value.coerceIn(-1500, 1500); applyNormalize() }
     /** Preset de reverberación del sistema: 0 ninguno, 1 cuarto chico … 6 plate. */
-    var reverbPreset: Int = 0
-        set(value) { field = value.coerceIn(0, 6); applyAudioFx(bassStrength.toInt(), virtualizerStrength.toInt(), field) }
+    // Respaldo separado: applyAudioFx() escribe aquí directo. Si escribiera en
+    // reverbPreset, su setter llamaría applyAudioFx() otra vez y la app se
+    // cerraba al abrir por recursión infinita (StackOverflow en onCreate).
+    private var reverbPresetValue: Int = 0
+    var reverbPreset: Int
+        get() = reverbPresetValue
+        set(value) {
+            reverbPresetValue = value.coerceIn(0, 6)
+            applyAudioFx(bassStrength.toInt(), virtualizerStrength.toInt(), reverbPresetValue)
+        }
     var normalize: Boolean = false
         set(value) { field = value; applyNormalize() }
     var sleepEndsAtMs: Long = 0L; private set
@@ -172,7 +180,7 @@ object PlayerController {
     fun applyAudioFx(bass: Int, espacial: Int, reverb: Int = reverbPreset) {
         bassStrength = bass.coerceIn(0, 1000).toShort()
         virtualizerStrength = espacial.coerceIn(0, 1000).toShort()
-        reverbPreset = reverb.coerceIn(0, 6)
+        reverbPresetValue = reverb.coerceIn(0, 6)
         val session = player?.audioSessionId ?: return
         if (session == 0) return
         if (fxSession != session) {

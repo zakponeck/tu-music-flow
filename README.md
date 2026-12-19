@@ -3,7 +3,7 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.9.3 — menús como hojas inferiores suaves en toda la app, navegación con píldora y arreglos v0.9.1.**
+> Estado: **v0.9.4 — corrección urgente: la app ya no se cierra al abrir (recursión infinita de reverberación desde v0.8.0); menús como hojas inferiores y arreglos v0.9.1.**
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) en cada push a `main` o a mano (Actions → Compilar APK debug → Run workflow, también sobre otra rama). Pendiente probar v0.9.x en el realme C75. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
 ## Qué hace (base v0.5.1; los cambios posteriores están en el historial al final)
@@ -171,3 +171,10 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - v0.9.3 completa los que faltaban: pantalla del video (ajustar/llenar/estirar, zoom y relación, reabriendo para seguir ajustando), pistas de audio/subtítulos, mover a carpeta, agregar a lista y personalizar inicio con interruptores.
 - La hoja respeta las teclas de navegación de 3 botones (inset inferior), filas e interruptores con descripción de accesibilidad y asa tocable para cerrar.
 - Actualización encima con la misma firma consistente; listas, favoritos y ajustes se conservan.
+
+
+## v0.9.4 — corrección urgente de arranque
+
+- La app se cerraba al abrir desde v0.8.0: el setter de reverberación llamaba a `applyAudioFx()` y esa función volvía a asignar la misma propiedad, en recursión infinita (StackOverflow) durante `onCreate`, antes de terminar de mostrar Inicio.
+- Ahora el valor vive en un respaldo privado y `applyAudioFx()` escribe ahí directo, sin reentrar al setter.
+- Actualización encima con la misma firma consistente; listas, favoritos y ajustes se conservan. No desinstalar ni borrar datos.
