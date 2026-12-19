@@ -27,8 +27,12 @@ class PlaylistStore(context: Context) {
     // nombre -> lista de Track serializados
     private fun loadAll(): MutableMap<String, MutableList<Track>> {
         cachedAll?.let { return it }
-        val raw = prefs.getString(KEY, null) ?: return mutableMapOf(FAVORITES to mutableListOf())
-            .also { cachedAll = it }
+        val raw = prefs.getString(KEY, null) ?: run {
+            val empty: MutableMap<String, MutableList<Track>> =
+                mutableMapOf(FAVORITES to mutableListOf())
+            cachedAll = empty
+            return empty
+        }
         val map = mutableMapOf<String, MutableList<Track>>()
         runCatching {
             val root = JSONObject(raw)
