@@ -22,18 +22,19 @@ object ArtworkLoader {
     /** Borra solo portadas en memoria; no toca listas ni ajustes. */
     fun clearCache() { cache.evictAll() }
 
-    fun load(context: Context, track: Track?, view: ImageView, sizePx: Int = 192) {
+    fun load(context: Context, track: Track?, view: ImageView, sizePx: Int = 192, onBitmap: ((Bitmap?) -> Unit)? = null) {
         view.setImageResource(R.drawable.ic_portada)
-        if (track == null || track.isRadio) { view.tag = null; return }
+        if (track == null || track.isRadio) { view.tag = null; onBitmap?.invoke(null); return }
         // Clave por URI de pista: artworkUri puede venir vacío y compartir
         // clave entre canciones mostraba portada ajena o placeholder atorado.
         val key = track.uri + "@" + sizePx
         view.tag = key
-        cache.get(key)?.let { view.setImageBitmap(it); return }
+        cache.get(key)?.let { view.setImageBitmap(it); onBitmap?.invoke(it); return }
         synchronized(waiters) {
             val existing = waiters[key]
             if (existing != null) {
                 if (view !in existing) existing += view
+                if (onBitmap != null) pool.execute { /* el color se calcula al llegar la portada */ }
                 return
             }
             waiters[key] = mutableListOf(view)
@@ -44,9 +45,25 @@ object ArtworkLoader {
             if (bmp != null) cache.put(key, bmp)
             val views = synchronized(waiters) { waiters.remove(key).orEmpty() }
             if (bmp != null) views.forEach { v ->
-                v.post { if (v.tag == key) v.setImageBitmap(bmp) }
+                v.post { if (v.tag == key) { v.setImageBitmap(bmp); onBitmap?.invoke(bmp) } }
             }
         }
+    }
+
+    /** Color dominante vivo de una portada (promedio ponderado por saturación en 12x12). */
+    fun dominantColor(bmp: Bitmap): Int {
+        val small = Bitmap.createScaledBitmap(bmp, 12, 12, true)
+        var r = 0.0; var g = 0.0; var b = 0.0; var w = 0.0
+        val hsv = FloatArray(3)
+        for (y in 0 until 12) for (x in 0 until 12) {
+            val c = small.getPixel(x, y)
+            android.graphics.Color.colorToHSV(c, hsv)
+            val wt = 0.05 + hsv[1] * hsv[2]
+            r += android.graphics.Color.red(c) * wt; g += android.graphics.Color.green(c) * wt
+            b += android.graphics.Color.blue(c) * wt; w += wt
+        }
+        if (small !== bmp) small.recycle()
+        return android.graphics.Color.rgb((r / w).toInt(), (g / w).toInt(), (b / w).toInt())
     }
 
     private fun decode(context: Context, track: Track, sizePx: Int): Bitmap? {

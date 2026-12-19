@@ -2010,6 +2010,96 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- personalización ----------
+    // ---------- estilo elegante: fondo con color de portada y mini reproductor ----------
+    private var colorArte: Int = 0
+    private var fondoAnim: android.animation.ValueAnimator? = null
+
+    private fun redondear(v: View, radiusDp: Int) {
+        v.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, dp(radiusDp).toFloat())
+            }
+        }
+        v.clipToOutline = true
+    }
+
+    private fun mezcla(a: Int, b: Int, t: Float): Int = androidx.core.graphics.ColorUtils.blendARGB(a, b, t)
+
+    private fun fondoPortadaActivo() =
+        prefs.getBoolean("fondo_portada", true) && prefs.getString("tema", "oscuro") != "claro"
+
+    private fun pintarFondoGrande(bg: Int, arte: Int) {
+        val top = if (arte == 0) bg else mezcla(bg, arte, if (bg == Color.BLACK) 0.40f else 0.45f)
+        panelGrande.background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bg, bg))
+    }
+
+    private fun aplicarFondoGrande(bg: Int) {
+        pintarFondoGrande(bg, if (fondoPortadaActivo()) colorArte else 0)
+    }
+
+    private fun colorPortada(bmp: android.graphics.Bitmap?) {
+        if (!::panelGrande.isInitialized) return
+        val bg = palette().bg
+        val nuevo = if (bmp == null || !fondoPortadaActivo()) 0 else runCatching { ArtworkLoader.dominantColor(bmp) }.getOrDefault(0)
+        val antes = colorArte
+        colorArte = nuevo
+        fondoAnim?.cancel()
+        fondoAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 500
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                val a = if (antes == 0) bg else antes
+                val b = if (nuevo == 0) bg else nuevo
+                pintarFondoGrande(bg, if (antes == 0 && nuevo == 0) 0 else mezcla(a, b, t))
+            }
+            start()
+        }
+    }
+
+    private fun aplicarEstiloMini(p: Palette) {
+        val panel = findViewById<View>(R.id.panelReproductor) ?: return
+        val art = findViewById<View>(R.id.ahoraPortada) ?: return
+        val datos = findViewById<View>(R.id.ahoraDatos)
+        val sig = findViewById<View>(R.id.btnSiguiente) ?: return
+        val play = findViewById<View>(R.id.btnPlay) ?: return
+        val barra = findViewById<View>(R.id.progreso) ?: return
+        fun lp(v: View, w: Int, h: Int) { v.layoutParams = v.layoutParams.apply { width = w; height = h } }
+        val mp = panel.layoutParams as? ViewGroup.MarginLayoutParams
+        fun fondo(radius: Int) {
+            panel.background = android.graphics.drawable.GradientDrawable().apply { setColor(p.surface); cornerRadius = dp(radius).toFloat() }
+        }
+        when (prefs.getString("estilo_mini", "clasico")) {
+            "flotante" -> {
+                fondo(30); panel.elevation = dp(8).toFloat()
+                panel.setPadding(dp(12), dp(10), dp(12), dp(6))
+                mp?.setMargins(dp(8), dp(6), dp(8), dp(4))
+                lp(art, dp(56), dp(56)); redondear(art, 28)
+                lp(play, dp(52), dp(52)); lp(sig, dp(44), dp(52))
+                datos?.visibility = View.GONE; sig.visibility = View.VISIBLE
+            }
+            "minimo" -> {
+                fondo(14); panel.elevation = 0f
+                panel.setPadding(dp(8), dp(4), dp(8), dp(0))
+                mp?.setMargins(0, dp(6), 0, 0)
+                lp(art, dp(38), dp(38)); redondear(art, 8)
+                lp(play, dp(42), dp(42)); lp(sig, dp(40), dp(42))
+                datos?.visibility = View.GONE; sig.visibility = View.GONE
+            }
+            else -> {
+                fondo(18); panel.elevation = 0f
+                panel.setPadding(dp(10), dp(8), dp(10), dp(4))
+                mp?.setMargins(0, dp(6), 0, 0)
+                lp(art, dp(52), dp(52)); art.clipToOutline = false
+                lp(play, dp(56), dp(56)); lp(sig, dp(48), dp(56))
+                datos?.visibility = View.VISIBLE; sig.visibility = View.VISIBLE
+            }
+        }
+        panel.requestLayout()
+        // Portada grande con esquinas redondeadas y sombra suave.
+        if (::grandePortada.isInitialized) { redondear(grandePortada, 22); grandePortada.elevation = dp(10).toFloat() }
+    }
+
     private val temasLista = listOf("oscuro", "amoled", "claro", "morado", "verde", "naranja", "rojo", "rosa", "oceano", "grafito", "dorado")
     private val acentos = listOf(
         "Cian" to "#4FC3F7", "Azul" to "#42A5F5", "Turquesa" to "#26C6DA", "Verde" to "#2ECC71",
@@ -2050,7 +2140,7 @@ class MainActivity : AppCompatActivity() {
             prefs.getString("tema", "oscuro") == "claro"
         WindowInsetsControllerCompat(window, root).isAppearanceLightNavigationBars =
             prefs.getString("tema", "oscuro") == "claro"
-        if (::panelGrande.isInitialized) panelGrande.setBackgroundColor(p.bg)
+        if (::panelGrande.isInitialized) aplicarFondoGrande(p.bg)
         window.statusBarColor = p.bg; window.navigationBarColor = p.bg
         fun walk(v: View) {
             when (v) {
@@ -2072,6 +2162,7 @@ class MainActivity : AppCompatActivity() {
             btnPlayGrande.backgroundTintList = ColorStateList.valueOf(p.accent)
             btnPlayGrande.setTextColor(Color.WHITE)
         }
+        aplicarEstiloMini(p)
         updateTabUi()
     }
 
@@ -2402,6 +2493,18 @@ class MainActivity : AppCompatActivity() {
             }
             .item("🗑", "Borrado directo", "Borra sin el diálogo de Android (pide “acceso a todos los archivos”)",
                 trailing = if (puedeBorrarDirecto()) "Sí" else "No") { pedirBorradoDirecto() }
+            .item("🎵", "Mini reproductor", "Clásico, flotante o mínimo",
+                trailing = when (prefs.getString("estilo_mini", "clasico")) { "flotante" -> "Flotante"; "minimo" -> "Mínimo"; else -> "Clásico" }) {
+                val ids = listOf("clasico", "flotante", "minimo")
+                showChoiceSheet("Mini reproductor", null, listOf("Clásico", "Flotante (redondo)", "Mínimo (una fila)"),
+                    ids.indexOf(prefs.getString("estilo_mini", "clasico")).coerceAtLeast(0)) { i ->
+                    prefs.edit().putString("estilo_mini", ids[i]).apply(); applyTheme(); showSettings()
+                }
+            }
+            .toggle("🌅", "Fondo con color de la portada", "El reproductor grande se tiñe con la portada", checked = prefs.getBoolean("fondo_portada", true)) { on ->
+                prefs.edit().putBoolean("fondo_portada", on).apply(); colorArte = 0; applyTheme()
+                PlayerController.current?.let { ArtworkLoader.load(this, it, grandePortada, 720) { b -> colorPortada(b) } }
+            }
             .toggle("🖼", "Portadas en la lista", null, checked = prefs.getBoolean("portadas", true)) { on ->
                 prefs.edit().putBoolean("portadas", on).apply(); refresh()
             }
@@ -2467,7 +2570,7 @@ class MainActivity : AppCompatActivity() {
                 if (grandeVideo.player !== PlayerController.exoPlayer) grandeVideo.player = PlayerController.exoPlayer
                 applyVideoScreenMode()
             } else if (grandeVideo.player != null) grandeVideo.player = null
-            ArtworkLoader.load(this, track, grandePortada, 720)
+            ArtworkLoader.load(this, track, grandePortada, 720) { bmp -> colorPortada(bmp) }
             btnPlayGrande.text = btnPlay.text
             btnShuffleGrande.alpha = if (PlayerController.shuffle) 1f else 0.45f
             btnRepeatGrande.alpha = if (PlayerController.repeat == PlayerController.Repeat.OFF) 0.45f else 1f
