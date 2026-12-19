@@ -3,7 +3,7 @@
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.8.0 — notificación con MediaSession, más efectos y diálogos propios oscuros.**
+> Estado: **v0.8.1 — reproductor grande en una pantalla, inmersivo, notificación con MediaSession y más efectos.**
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) al publicar el repo; falta probarlo en el teléfono. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
 
 ## Qué hace hoy (v0.5.1)
@@ -136,3 +136,9 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - **Más efectos al reproducir** (botón 🎚 Efectos en el reproductor grande): ecualizador con presets propios y bandas manuales, graves extra (BassBoost), espacial (Virtualizer), **reverberación** por ambiente (cuarto chico/cuarto/sala/plate…), **volumen extra** loudness −15…+15 dB, **velocidad** 0.50x–2.00x y **tono (pitch)** 0.50x–1.50x independientes, **visualizador** en barras/espejo/círculo y botón restablecer. Todo guardado; reverb y bandas dependen del fabricante/Bluetooth, y loudness alto puede saturar pistas ya altas.
 - **Diálogos propios:** datos de la canción, menús y confirmaciones usan tema propio oscuro redondeado de Tu Music Flow, no la pantalla gris del sistema. El diálogo de permiso de Android para borrar/modificar archivos sigue siendo del sistema, como debe ser.
 - Actualización encima de v0.7.0 con la misma firma consistente; listas, favoritos y ajustes se conservan. Falta verificar en el realme C75 que la notificación aparece y responde.
+
+## v0.8.1 — reproductor grande en una pantalla e inmersivo
+
+- **Cabe sin jalar abajo:** portada adaptable al tamaño de pantalla (tope según alto), visualizador compacto, título/artista/datos en una línea, progreso y controles más compactos; Favorito, A lista, Pantalla y Efectos visibles sin desplazar. El panel de Efectos sigue abriéndose hacia abajo con desplazamiento, como debe ser.
+- **Inmersivo:** al abrir el reproductor grande (audio o video) se ocultan teclas de navegación Android y barra de estado; deslizar desde el borde las muestra temporalmente y se vuelven a ocultar solas. Al cerrar el reproductor o volver de un diálogo/notificación, los controles no quedan tapados (insets + reaplicar inmersivo al recuperar foco). En Ajustes de reproducción se puede elegir mantener las barras siempre visibles.
+- Actualización encima de v0.8.0 con la misma firma consistente.

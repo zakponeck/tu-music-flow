@@ -112,7 +112,7 @@
     <ScrollView android:id="@+id/panelGrande" android:layout_width="match_parent" android:layout_height="match_parent"
         android:background="@color/fondo" android:fillViewport="true" android:visibility="gone">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:gravity="center_horizontal" android:orientation="vertical" android:padding="18dp">
+            android:gravity="center_horizontal" android:orientation="vertical" android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="6dp" android:paddingBottom="8dp">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:gravity="center_vertical" android:orientation="horizontal">
                 <Button android:id="@+id/btnCerrarGrande" style="?android:attr/buttonStyleSmall"
@@ -141,37 +141,38 @@
                 <Button android:id="@+id/btnVideoPantalla" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⛶ Pantalla y zoom" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="48dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
                 <Button android:id="@+id/btnVideoPistas" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎧 Audio · 💬 Subtítulos" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="48dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
             </LinearLayout>
-            <ImageView android:id="@+id/grandePortada" android:layout_width="320dp" android:layout_height="320dp"
-                android:layout_marginTop="14dp" android:contentDescription="Portada grande de la canción"
+            <ImageView android:id="@+id/grandePortada" android:layout_width="260dp" android:layout_height="260dp"
+                android:layout_marginTop="6dp" android:contentDescription="Portada grande de la canción"
                 android:scaleType="centerCrop" android:src="@drawable/ic_portada"/>
             <com.zakponeck.tumusicflow.ui.VisualizerView android:id="@+id/visualizador"
-                android:layout_width="match_parent" android:layout_height="64dp" android:layout_marginTop="10dp"/>
+                android:layout_width="match_parent" android:layout_height="34dp" android:layout_marginTop="4dp"/>
             <TextView android:id="@+id/grandeTitulo" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="16dp" android:gravity="center" android:text="@string/reproduciendo_nada"
-                android:textColor="@color/texto" android:textSize="24sp" android:textStyle="bold"/>
+                android:layout_marginTop="6dp" android:gravity="center" android:text="@string/reproduciendo_nada"
+                android:maxLines="1" android:ellipsize="end"
+                android:textColor="@color/texto" android:textSize="20sp" android:textStyle="bold"/>
             <TextView android:id="@+id/grandeArtista" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="4dp" android:gravity="center" android:textColor="@color/texto_suave" android:textSize="16sp"/>
+                android:layout_marginTop="2dp" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:textColor="@color/texto_suave" android:textSize="14sp"/>
             <TextView android:id="@+id/grandeDatos" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="4dp" android:gravity="center" android:textColor="@color/texto_suave" android:textSize="13sp"/>
-            <SeekBar android:id="@+id/grandeProgreso" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp"/>
+                android:layout_marginTop="1dp" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:textColor="@color/texto_suave" android:textSize="12sp"/>
+            <SeekBar android:id="@+id/grandeProgreso" android:layout_width="match_parent" android:layout_height="34dp" android:layout_marginTop="4dp"/>
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
                 <TextView android:id="@+id/grandeTiempoActual" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="0:00" android:textColor="@color/texto_suave"/>
                 <TextView android:id="@+id/grandeTiempoTotal" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0:00" android:textColor="@color/texto_suave"/>
             </LinearLayout>
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="8dp" android:gravity="center" android:orientation="horizontal">
+                android:layout_marginTop="2dp" android:gravity="center" android:orientation="horizontal">
                 <Button android:id="@+id/btnAleatorioGrande" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🔀" android:textSize="20sp"/>
                 <Button android:id="@+id/btnAnteriorGrande" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⏮" android:textSize="24sp"/>
-                <Button android:id="@+id/btnPlayGrande" android:layout_width="76dp" android:layout_height="76dp" android:minWidth="76dp" android:padding="0dp" android:background="@drawable/bg_circular" android:text="▶" android:textColor="#FFFFFF" android:textSize="32sp"/>
+                <Button android:id="@+id/btnPlayGrande" android:layout_width="64dp" android:layout_height="64dp" android:minWidth="64dp" android:padding="0dp" android:background="@drawable/bg_circular" android:text="▶" android:textColor="#FFFFFF" android:textSize="28sp"/>
                 <Button android:id="@+id/btnSiguienteGrande" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⏭" android:textSize="24sp"/>
                 <Button android:id="@+id/btnRepetirGrande" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🔁" android:textSize="20sp"/>
             </LinearLayout>
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="10dp" android:orientation="horizontal">
-                <Button android:id="@+id/btnFavoritoGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⭐\nFavorito" android:maxLines="2" android:textSize="12sp" android:minHeight="56dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
-                <Button android:id="@+id/btnAgregarGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="➕\nA lista" android:maxLines="2" android:textSize="12sp" android:minHeight="56dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
-                <Button android:id="@+id/btnPantallaCompleta" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⛶\nPantalla" android:maxLines="2" android:textSize="12sp" android:minHeight="56dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
-                <Button android:id="@+id/btnEcualizadorGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎚\nEfectos" android:maxLines="2" android:textSize="12sp" android:minHeight="56dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
+                android:layout_marginTop="6dp" android:orientation="horizontal">
+                <Button android:id="@+id/btnFavoritoGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⭐\nFavorito" android:maxLines="2" android:textSize="12sp" android:minHeight="48dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
+                <Button android:id="@+id/btnAgregarGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="➕\nA lista" android:maxLines="2" android:textSize="12sp" android:minHeight="48dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
+                <Button android:id="@+id/btnPantallaCompleta" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⛶\nPantalla" android:maxLines="2" android:textSize="12sp" android:minHeight="48dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
+                <Button android:id="@+id/btnEcualizadorGrande" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎚\nEfectos" android:maxLines="2" android:textSize="12sp" android:minHeight="48dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
             </LinearLayout>
             <LinearLayout android:id="@+id/panelEcualizador" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="16dp" android:background="@drawable/bg_panel" android:orientation="vertical"

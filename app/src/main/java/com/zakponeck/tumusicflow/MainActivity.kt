@@ -398,11 +398,54 @@ class MainActivity : AppCompatActivity() {
     private fun openFullPlayer() {
         if (PlayerController.current == null) { toast("Elige una canción y luego toca el reproductor para abrirlo en grande 🎵"); return }
         if (panelGrande.visibility == View.VISIBLE) { updatePlayerUi(); return }
-        panelGrande.visibility = View.VISIBLE; updatePlayerUi()
+        panelGrande.visibility = View.VISIBLE; fitFullPlayer(); updatePlayerUi()
+        applyImmersive()
         panelGrande.alpha = 0f; panelGrande.translationY = 90f; panelGrande.scaleX = 0.97f; panelGrande.scaleY = 0.97f
         panelGrande.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
             .setDuration(300).setInterpolator(DecelerateInterpolator()).start()
         attachVisualizer()
+    }
+
+    /**
+     * Inmersivo en reproductor grande/video: oculta teclas de navegación y
+     * barra de estado; deslizar desde el borde las muestra temporalmente.
+     * Ajuste "mantener barras visibles" lo apaga.
+     */
+    private fun applyImmersive() {
+        if (prefs.getBoolean("barras_siempre_visibles", false)) { showSystemBars(); return }
+        val controller = WindowInsetsControllerCompat(window, root)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+    private fun showSystemBars() {
+        val controller = WindowInsetsControllerCompat(window, root)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        ViewCompat.requestApplyInsets(root)
+    }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Al volver (notificación, diálogo de permiso) reaplica inmersivo sin
+        // tapar controles: los insets de root dejan el espacio de las barras.
+        if (hasFocus && ::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE) {
+            fitFullPlayer(); applyImmersive()
+        }
+    }
+    /** Portada adaptable para que el reproductor grande quepa en una pantalla. */
+    private fun fitFullPlayer() {
+        if (!::grandePortada.isInitialized) return
+        val metrics = resources.displayMetrics
+        val landscape = metrics.widthPixels > metrics.heightPixels
+        val byWidth = metrics.widthPixels - dp(28)
+        val byHeight = (metrics.heightPixels * if (landscape) 0.30f else 0.34f).toInt()
+        val size = minOf(byWidth, byHeight).coerceIn(dp(150), dp(300))
+        if (grandePortada.layoutParams.width != size) {
+            grandePortada.layoutParams = grandePortada.layoutParams.apply {
+                width = size; height = size
+            }
+            grandePortada.requestLayout()
+        }
     }
     private fun attachVisualizer() {
         if (PlayerController.current?.isVideo == true) { visualizador.visibility = View.GONE; return }
@@ -432,6 +475,7 @@ class MainActivity : AppCompatActivity() {
     }
     /** Atrás por niveles: reproductor grande → grupo → categorías → lista. */
     private fun closeFullPlayer() {
+        showSystemBars()
         if (pantallaCompleta) toggleFullscreen()
         brilloOriginal?.let { window.attributes = window.attributes.apply { screenBrightness = it } }
         brilloOriginal = null
@@ -447,13 +491,16 @@ class MainActivity : AppCompatActivity() {
         pantallaCompleta = !pantallaCompleta
         val controller = WindowInsetsControllerCompat(window, root)
         if (pantallaCompleta) {
-            controller.hide(WindowInsetsCompat.Type.systemBars())
+            applyImmersive()
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             marcoVideo.layoutParams = marcoVideo.layoutParams.apply {
-                height = (resources.displayMetrics.heightPixels * 0.62f).toInt()
+                height = (resources.displayMetrics.heightPixels * 0.72f).toInt()
             }
         } else {
-            controller.show(WindowInsetsCompat.Type.systemBars())
+            // Al salir de pantalla completa de video se queda el inmersivo del
+            // reproductor grande (si el ajuste no pide barras siempre visibles).
+            if (::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE) applyImmersive()
+            else showSystemBars()
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             marcoVideo.layoutParams = marcoVideo.layoutParams.apply {
                 height = videoHeightForRatio()
@@ -570,7 +617,7 @@ class MainActivity : AppCompatActivity() {
             else -> if (track != null && track.width > 0 && track.height > 0)
                 track.width.toFloat() / track.height else 16f / 9f
         }
-        return (width / ratio).toInt().coerceIn(dp(180), (resources.displayMetrics.heightPixels * 0.62f).toInt())
+        return (width / ratio).toInt().coerceIn(dp(150), (resources.displayMetrics.heightPixels * 0.40f).toInt())
     }
 
     /** Ajustar / llenar-recortar / estirar + zoom + relación de aspecto guardados. */
@@ -1463,6 +1510,7 @@ class MainActivity : AppCompatActivity() {
             "🖥 Abrir reproductor grande al reproducir: ${if (prefs.getBoolean("abrir_reproductor_auto", true)) "sí" else "no"}",
             "🔔 Notificación del reproductor: ${if (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) "activada" else "bloqueada, tocar para activar"}",
             "🎼 Tono (pitch): ${"%.2f".format(prefs.getFloat("pitch", 1f))}x",
+            "🖥 Inmersivo sin teclas de navegación: ${if (prefs.getBoolean("barras_siempre_visibles", false)) "no, barras siempre visibles" else "sí, desliza del borde para verlas"}",
             "ℹ Gapless: siempre activo con crossfade apagado"
         )
         dlg().setTitle("Ajustes de reproducción")
@@ -1502,7 +1550,13 @@ class MainActivity : AppCompatActivity() {
                     }
                     6 -> { prefs.edit().putBoolean("notif_aviso_mostrado", false).apply(); ensureNotificationPermission() }
                     7 -> showEqualizer()
-                    8 -> toast("Gapless activo: deja crossfade apagado para paso sin hueco 🎵")
+                    8 -> {
+                        prefs.edit().putBoolean("barras_siempre_visibles",
+                            !prefs.getBoolean("barras_siempre_visibles", false)).apply()
+                        if (::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE) applyImmersive()
+                        showPlaybackSettings()
+                    }
+                    9 -> toast("Gapless activo: deja crossfade apagado para paso sin hueco 🎵")
                 }
             }.setNegativeButton("Cerrar", null).show()
     }
@@ -1827,7 +1881,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cerrar", null).show()
     }
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v0.8.0")
+        dlg().setTitle("Tu Music Flow v0.8.1")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
