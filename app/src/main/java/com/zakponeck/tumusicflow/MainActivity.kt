@@ -215,9 +215,11 @@ class MainActivity : AppCompatActivity() {
                     ultimaEscuchaGuardadaMs = ahora
                 }
             }
-            if (::visualizador.isInitialized) visualizador.playing = PlayerController.isPlaying
-            if (::portadaOverlay.isInitialized) portadaOverlay.playing = PlayerController.isPlaying
-            animatePlayerPulse()
+            abTick()
+            val ahorro = ahorroActivo()
+            if (::visualizador.isInitialized) visualizador.playing = PlayerController.isPlaying && !ahorro
+            if (::portadaOverlay.isInitialized) portadaOverlay.playing = PlayerController.isPlaying && !ahorro
+            if (!ahorro) animatePlayerPulse()
             updateLyricsOverlay()
             val curPod = PlayerController.current
             if (curPod != null && PlayerController.isPlaying && isPodcastLike(curPod)) {
@@ -1871,6 +1873,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun deleteFile(track: Track) {
+        if (necesitaPin()) { pedirPin { deleteFile(track) }; return }
         val uri = Uri.parse(track.uri)
         if (Build.VERSION.SDK_INT >= 30) {
             pendienteArchivo = track
@@ -1917,6 +1920,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun askRenameFile(track: Track) {
+        if (necesitaPin()) { pedirPin { askRenameFile(track) }; return }
         val ext = extensionOf(track)
         val input = EditText(this).apply {
             setText(track.title); setSelection(text.length); hint = "Nuevo nombre"
@@ -1962,6 +1966,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun askMoveFile(track: Track) {
+        if (necesitaPin()) { pedirPin { askMoveFile(track) }; return }
         val base = if (track.isVideo) listOf("Movies", "Movies/TuMusicFlow", "DCIM", "Download")
                    else listOf("Music", "Music/TuMusicFlow", "Download", "Podcasts", "Audiobooks")
         val existing = (library + videos).map { it.folder }.filter { it.isNotBlank() }.distinct().sorted()
@@ -2860,6 +2865,7 @@ class MainActivity : AppCompatActivity() {
             .item("🚗", "Modo coche", "Botones grandes") { showCarMode() }
             .item("📺", "Enviar a Chromecast", "Música, video o radio") { showCast() }
             .item("🎨", "Personalizar reproductor", "Visualizador, fondo, botones, animaciones") { showPlayerCustomize() }
+            .item("🔁", "Repetir un tramo (A–B)", "Para practicar o aprender una parte") { showAB() }
             .item("🧹", "Duplicados", "Canciones repetidas en tu biblioteca") { showDuplicates() }
             .item("ℹ", "Datos de la canción actual") {
                 PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
@@ -3605,6 +3611,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettings() {
+        if (necesitaPin()) { pedirPin { showSettings() }; return }
         val tema = prefs.getString("tema", "oscuro") ?: "oscuro"
         val inicial = prefs.getString("pantalla_inicial", "INICIO") ?: "INICIO"
         val nombre = prefs.getString("nombre", "Brandon").orEmpty()
@@ -3652,6 +3659,10 @@ class MainActivity : AppCompatActivity() {
             .toggle("🎧", "Reanudar al reconectar audífonos", "Si se desconectaron hace menos de 2 minutos mientras sonaba", checked = prefs.getBoolean("reanudar_audifonos", false)) { on ->
                 prefs.edit().putBoolean("reanudar_audifonos", on).apply()
             }
+            .toggle("🔋", "Ahorro de batería", "Apaga visualizador y animaciones con batería baja (20% o menos)",
+                checked = prefs.getBoolean("ahorro_bateria", false)) { on -> prefs.edit().putBoolean("ahorro_bateria", on).apply() }
+            .item("🔒", "Bloqueo con PIN", "Pide PIN para ajustes y para borrar, renombrar o mover archivos",
+                trailing = if (prefs.getString("pin_hash", null) != null) "Activo" else "Apagado") { configurarPin() }
             .toggle("🖼", "Portadas en la lista", null, checked = prefs.getBoolean("portadas", true)) { on ->
                 prefs.edit().putBoolean("portadas", on).apply(); refresh()
             }
@@ -4091,6 +4102,94 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Estadísticas locales: conteos existentes + tiempo escuchado desde v1.1.0. */
+    // ---------- v1.15.0: repetir tramo A–B, ahorro de batería, PIN ----------
+    private var abA = -1
+    private var abB = -1
+    private var abUri: String? = null
+    private var bateriaMs = 0L
+    private var bateriaBaja = false
+    private var pinHasta = 0L
+
+    private fun abTick() {
+        val t = PlayerController.current ?: return
+        if (t.uri != abUri) { abUri = t.uri; abA = -1; abB = -1; return }
+        if (abA >= 0 && abB > abA && PlayerController.isPlaying && PlayerController.positionMs >= abB) PlayerController.seekTo(abA)
+    }
+
+    private fun showAB() {
+        val t = PlayerController.current
+        if (t == null || t.isRadio) { toast("Primero reproduce una canción"); return }
+        abUri = t.uri
+        val pos = PlayerController.positionMs
+        val sh = sheet().title("🔁 Repetir un tramo", when {
+            abA >= 0 && abB > abA -> "Repitiendo ${formatTime(abA.toLong())} → ${formatTime(abB.toLong())}"
+            abA >= 0 -> "A en ${formatTime(abA.toLong())}; falta marcar B"
+            else -> "Marca el inicio (A) y el final (B)"
+        })
+        sh.item("🅰", "Marcar A aquí", formatTime(pos.toLong())) { abA = pos; if (abB <= abA) abB = -1; toast("A marcado"); showAB() }
+        sh.item("🅱", "Marcar B aquí", formatTime(pos.toLong())) {
+            if (abA < 0 || pos <= abA + 500) toast("Marca A antes y deja pasar unos segundos")
+            else { abB = pos; PlayerController.seekTo(abA); toast("Repitiendo el tramo 🔁") }
+        }
+        if (abA >= 0) sh.item("🧹", "Quitar tramo", danger = true) { abA = -1; abB = -1; toast("Tramo quitado") }
+        sh.show()
+    }
+
+    private fun ahorroActivo(): Boolean {
+        if (!prefs.getBoolean("ahorro_bateria", false)) return false
+        val ahora = System.currentTimeMillis()
+        if (ahora - bateriaMs > 30_000) {
+            bateriaMs = ahora
+            runCatching {
+                val bm = getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+                val nivel = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                bateriaBaja = nivel in 1..20 && !bm.isCharging
+            }
+        }
+        return bateriaBaja
+    }
+
+    private fun hashPin(pin: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(("tmf:$pin").toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    private fun necesitaPin() =
+        prefs.getString("pin_hash", null) != null && System.currentTimeMillis() > pinHasta
+
+    private fun campoPin(hint: String) = android.widget.EditText(this).apply {
+        this.hint = hint; setSingleLine()
+        inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        setPadding(dp(20), dp(12), dp(20), dp(12))
+    }
+
+    private fun pedirPin(luego: () -> Unit) {
+        val campo = campoPin("PIN")
+        dlg().setTitle("🔒 PIN").setMessage("Escribe tu PIN para continuar").setView(campo)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Entrar") { _, _ ->
+                if (hashPin(campo.text.toString()) == prefs.getString("pin_hash", null)) {
+                    pinHasta = System.currentTimeMillis() + 5 * 60_000L; luego()
+                } else toast("PIN incorrecto")
+            }.show()
+    }
+
+    private fun configurarPin() {
+        if (prefs.getString("pin_hash", null) != null) {
+            dlg().setTitle("🔒 Bloqueo con PIN").setMessage("El PIN está activo. Es una protección dentro de la app: no impide desinstalarla ni borrar archivos desde otras apps.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Quitar PIN") { _, _ -> prefs.edit().remove("pin_hash").apply(); toast("PIN quitado") }.show()
+            return
+        }
+        val campo = campoPin("Nuevo PIN (4 a 8 números)")
+        dlg().setTitle("🔒 Crear PIN").setMessage("Se pedirá para abrir Ajustes y para borrar, renombrar o mover archivos. Si lo olvidas, solo se quita borrando los datos de la app.")
+            .setView(campo).setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar") { _, _ ->
+                val pin = campo.text.toString()
+                if (pin.length in 4..8) { prefs.edit().putString("pin_hash", hashPin(pin)).apply(); pinHasta = System.currentTimeMillis() + 5 * 60_000L; toast("PIN guardado 🔒") }
+                else toast("Usa de 4 a 8 números")
+            }.show()
+    }
+
     private fun showStats() {
         if (escuchaPendienteMs > 0L) {
             store.addListenMs(escuchaPendienteMs); escuchaPendienteMs = 0L
