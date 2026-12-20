@@ -2858,7 +2858,77 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Menú principal estilo reproductores clásicos: todo en un toque. */
+    // ---------- menú principal por grupos (minimalista) ----------
+    private class MenuEntry(val icon: String, val title: String, val sub: String? = null, val action: () -> Unit)
+
+    private fun gruposMenu(): List<Triple<String, String, List<MenuEntry>>> = listOf(
+        Triple("📚", "Biblioteca", listOf(
+            MenuEntry("🏠", "Inicio") { go(Tab.INICIO) },
+            MenuEntry("🎵", "Música", "Todas tus canciones") { go(Tab.BIBLIOTECA) },
+            MenuEntry("🗂", "Categorías") { go(Tab.CATEGORIAS) },
+            MenuEntry("⭐", "Listas", "Favoritos y tus listas") { go(Tab.LISTAS) },
+            MenuEntry("🎬", "Videos") { go(Tab.VIDEOS) },
+            MenuEntry("⏭", "Cola siguiente", "${PlayerController.queue.size} canciones") { go(Tab.COLA) },
+            MenuEntry("🎸", "Géneros") { goCategory(Category.GENEROS) },
+            MenuEntry("🎤", "Artistas") { goCategory(Category.ARTISTAS) },
+            MenuEntry("💿", "Álbumes") { goCategory(Category.ALBUMES) },
+            MenuEntry("📁", "Carpetas") { goCategory(Category.CARPETAS) },
+            MenuEntry("🆕", "Recién agregadas") { goCategory(Category.NUEVAS) },
+            MenuEntry("🔤", "Saltar a letra A–Z") { showLetterJump() })),
+        Triple("🎲", "Descubrir", listOf(
+            MenuEntry("🔥", "Más reproducidas") { goCategory(Category.MAS) },
+            MenuEntry("🎲", "Mezclas automáticas", "Diaria, descubrir, favoritas, género, álbum") { showSmartMixes() },
+            MenuEntry("🧠", "Listas inteligentes", "Largas, cortas, nunca escuchadas…") { showSmartLists() },
+            MenuEntry("⭐", "Calificaciones y etiquetas") { showRatingsTags() },
+            MenuEntry("🎁", "Tu resumen", "Para compartir") { showResumen() },
+            MenuEntry("📊", "Estadísticas de escucha") { showStats() })),
+        Triple("🎚", "Sonido y reproducción", listOf(
+            MenuEntry("🎚", "Ecualizador y efectos") { showEqualizer() },
+            MenuEntry("▶", "Reproducción", "Crossfade, velocidad, fundidos") { showPlaybackSettings() },
+            MenuEntry("🌙", "Temporizador de sueño") { showSleepTimer() },
+            MenuEntry("🔁", "Repetir un tramo (A–B)") { showAB() },
+            MenuEntry("🎤", "Letra de la canción actual") { PlayerController.current?.let { showLyrics(it) } ?: toast("Elige una canción primero") },
+            MenuEntry("🚗", "Modo coche", "Botones grandes") { showCarMode() })),
+        Triple("📻", "Radio, nubes y más", listOf(
+            MenuEntry("📻", "Radio") { go(Tab.RADIO) },
+            MenuEntry("📻", "Canción de la radio", "Metadatos ICY") { showRadioSong() },
+            MenuEntry("📥", "Importar M3U", "Agrega estaciones") { importM3u.launch(arrayOf("*/*")) },
+            MenuEntry("☁", "Nubes", "Drive, Dropbox, OneDrive…") { showClouds() },
+            MenuEntry("📺", "Enviar a Chromecast") { showCast() },
+            MenuEntry("🎙", "Podcast y audiolibros") { showPodcasts() })),
+        Triple("🧰", "Herramientas", listOf(
+            MenuEntry("➕", "Nueva lista") { askNewPlaylist() },
+            MenuEntry("⏰", "Alarma musical") { showAlarm() },
+            MenuEntry("🧹", "Duplicados") { showDuplicates() },
+            MenuEntry("ℹ", "Datos de la canción actual") { PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero") })),
+        Triple("⚙", "Ajustes y apariencia", listOf(
+            MenuEntry("⚙", "Personalización", "Tema, inicio, caché") { showSettings() },
+            MenuEntry("🎨", "Personalizar reproductor") { showPlayerCustomize() },
+            MenuEntry("👁", "Vista previa de apariencia") { showAppearancePreview() },
+            MenuEntry("🔍", "Buscar ajustes") { showSettingsSearch() },
+            MenuEntry("✨", "Novedades", "EQ paramétrico, DJ, RSS, voz, temas…") { showV113Menu() }))
+    )
+
     private fun showMainMenu() {
+        if (prefs.getString("menu_principal", "grupos") == "lista") { showMainMenuLista(); return }
+        val sh = sheet().title("Tu Music Flow", "${library.size} canciones · ${videos.size} videos · ${radio.size} radios")
+        val cur = PlayerController.current
+        if (cur != null) sh.item(if (PlayerController.isPlaying) "⏸" else "▶", cur.title.take(40), "Toca para ${if (PlayerController.isPlaying) "pausar" else "seguir"}") { PlayerController.toggle() }
+        gruposMenu().forEach { (icon, nombre, entradas) ->
+            sh.item(icon, nombre, "${entradas.size} opciones", trailing = "›") { showMenuGrupo(nombre, entradas) }
+        }
+        sh.item("☰", "Ver todo en una lista", null) { showMainMenuLista() }
+        sh.show()
+    }
+
+    private fun showMenuGrupo(nombre: String, entradas: List<MenuEntry>) {
+        val sh = sheet().title(nombre)
+        sh.item("‹", "Menú", null) { showMainMenu() }
+        entradas.forEach { e -> sh.item(e.icon, e.title, e.sub) { e.action() } }
+        sh.show()
+    }
+
+    private fun showMainMenuLista() {
         sheet().title("Tu Music Flow", "${library.size} canciones · ${videos.size} videos · ${radio.size} radios")
             .section("Navegar")
             .item("🏠", "Inicio") { go(Tab.INICIO) }
@@ -3662,6 +3732,14 @@ class MainActivity : AppCompatActivity() {
             .item("🧩", "Packs de iconos", "Clásico, neón, minimal o retro", trailing = prefs.getString("icon_pack", "clasico") ?: "clasico") { showIconTextCustomize() }
             .item("🔠", "Iconos y textos", "Forma, tamaño, etiquetas, fuente y negrita") { showIconTextCustomize() }
             .item("🎤", "Estilo de letras", "Tamaño, color, alineación y fondo") { showLyricsCustomize() }
+            .item("🗂", "Menú principal", "Por grupos (limpio) o lista completa",
+                trailing = if (prefs.getString("menu_principal", "grupos") == "lista") "Lista" else "Grupos") {
+                val ids = listOf("grupos", "lista")
+                showChoiceSheet("Menú principal", null, listOf("Por grupos (minimalista)", "Lista completa"),
+                    ids.indexOf(prefs.getString("menu_principal", "grupos")).coerceAtLeast(0)) { i ->
+                    prefs.edit().putString("menu_principal", ids[i]).apply(); showSettings()
+                }
+            }
             .item("🌐", "Idioma / Language", "Español · English", trailing = if (com.zakponeck.tumusicflow.ui.Idioma.en) "English" else "Español") {
                 showChoiceSheet("Idioma / Language", "Los menús y avisos principales cambian; algunas pantallas siguen en español.",
                     listOf("Español", "English"), if (com.zakponeck.tumusicflow.ui.Idioma.en) 1 else 0) { i ->
