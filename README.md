@@ -269,3 +269,15 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - Estaciones de radio incluidas conservadas tal cual (23, con ESKA Rock).
 - Incluye v1.7.0: letras solo offline/manual, mezclas y carátulas locales.
 - Misma firma: instala encima, sin desinstalar ni borrar datos.
+
+
+## v1.9.0 — gesto de portada intuitivo e historial de radio
+
+- **Deslizar la portada:** sigue tu dedo; izquierda = siguiente, derecha =
+  anterior de verdad (no reinicia la actual), con umbral corto y gesto
+  rápido. Todo el marco responde, la letra/animación no bloquean.
+  Doble toque pausa; arriba/abajo volumen.
+- **Historial de radio guardado:** canciones anunciadas por ICY quedan en
+  el teléfono (hasta 100, con estación), sobreviven cerrar la app, se
+  copian tocándolas y se pueden borrar desde el botón Canción.
+- Incluye v1.7.0/v1.8.0. Misma firma: instala encima sin borrar datos.

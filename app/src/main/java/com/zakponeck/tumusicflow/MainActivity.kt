@@ -1335,9 +1335,9 @@ class MainActivity : AppCompatActivity() {
         val sh = sheet().title("📻 Canción de la radio", track.title)
         if (song.isNullOrBlank()) {
             sh.item("⏳", "La estación aún no anuncia canción",
-                "Algunas radios no mandan metadatos ICY; espera unos segundos")
+                "Algunas radios no mandan metadatos ICY; espera unos segundos") {}
         } else {
-            sh.item("🎵", song, "Anunciada por metadatos ICY")
+            sh.item("🎵", song, "Anunciada por metadatos ICY") {}
                 .item("📋", "Copiar nombre") {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("canción radio", song))
@@ -1366,15 +1366,25 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
         }
-        val history = PlayerController.radioHistory
+        val savedHistory = prefs.getString("radio_historial", "").orEmpty()
+            .split("\n").filter { it.isNotBlank() }.mapNotNull { line ->
+                val parts = line.split("\t")
+                if (parts.size >= 2) parts[0] to parts[1] else null
+            }
+        val history = (PlayerController.radioHistory + savedHistory)
+            .distinctBy { it.first + "|" + it.second }
         if (history.isNotEmpty()) {
-            sh.section("Anunciadas en esta sesión")
-            history.take(10).forEach { (station, title) ->
+            sh.section("Historial guardado (${history.size}) · toca para copiar")
+            history.take(20).forEach { (station, title) ->
                 sh.item("🕘", title, station) {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("canción radio", title))
                     toast("Copiado 📋")
                 }
+            }
+            sh.item("🗑", "Borrar historial de radio", null, danger = true) {
+                prefs.edit().remove("radio_historial").apply()
+                toast("Historial de radio borrado")
             }
         }
         sh.show()
@@ -4089,7 +4099,7 @@ class MainActivity : AppCompatActivity() {
                     listOf("Sobre la portada (abajo)", "Pantalla completa de la portada", "Apagada"), "portada")
             }
             .toggle("👆", "Gestos en la portada",
-                "Desliza para cambiar, doble toque pausa, arriba/abajo volumen",
+                "Izquierda siguiente · derecha anterior · doble toque pausa · arriba/abajo volumen",
                 checked = prefs.getBoolean("gestos_reproductor", true)) { on ->
                 prefs.edit().putBoolean("gestos_reproductor", on).apply()
             }
@@ -4098,30 +4108,67 @@ class MainActivity : AppCompatActivity() {
 
     @Suppress("ClickableViewAccessibility")
     private fun setupPlayerGestures() {
-        var downX = 0f; var downY = 0f; var lastTap = 0L
-        grandePortada.setOnTouchListener { _, event ->
-            if (!prefs.getBoolean("gestos_reproductor", true)) return@setOnTouchListener false
+        var downX = 0f; var downY = 0f; var downAt = 0L; var lastTap = 0L
+        fun resetCover() {
+            marcoPortada.animate().translationX(0f).alpha(1f).setDuration(180).start()
+        }
+        val listener = View.OnTouchListener { view, event ->
+            if (!prefs.getBoolean("gestos_reproductor", true)) return@OnTouchListener false
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; true }
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX; downY = event.rawY; downAt = System.currentTimeMillis()
+                    marcoPortada.animate().cancel()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX; val dy = event.rawY - downY
+                    // La portada sigue el dedo: se entiende hacia dónde va el cambio.
+                    if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                        marcoPortada.translationX = dx.coerceIn(-dp(140).toFloat(), dp(140).toFloat())
+                        marcoPortada.alpha = 1f - (kotlin.math.abs(dx) / dp(320)).coerceIn(0f, 0.35f)
+                    }
+                    true
+                }
                 MotionEvent.ACTION_UP -> {
-                    val dx = event.x - downX; val dy = event.y - downY
-                    val umbral = dp(56).toFloat()
+                    val dx = event.rawX - downX; val dy = event.rawY - downY
+                    val dt = (System.currentTimeMillis() - downAt).coerceAtLeast(1L)
+                    val velocity = kotlin.math.abs(dx) / dt // px/ms
+                    val umbral = dp(36).toFloat()
+                    val horizontal = kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.2f
                     when {
-                        dx < -umbral && kotlin.math.abs(dx) > kotlin.math.abs(dy) -> PlayerController.next()
-                        dx > umbral && kotlin.math.abs(dx) > kotlin.math.abs(dy) -> PlayerController.previous()
-                        dy < -umbral -> adjustVolume(1)
-                        dy > umbral -> adjustVolume(-1)
+                        // Deslizar a la izquierda = siguiente; a la derecha = anterior.
+                        horizontal && (dx < -umbral || (dx < -dp(18) && velocity > 0.45f)) -> {
+                            marcoPortada.animate().translationX(-dp(160).toFloat()).alpha(0.4f)
+                                .setDuration(140).withEndAction { resetCover() }.start()
+                            PlayerController.next(); toast("⏭ Siguiente")
+                        }
+                        horizontal && (dx > umbral || (dx > dp(18) && velocity > 0.45f)) -> {
+                            marcoPortada.animate().translationX(dp(160).toFloat()).alpha(0.4f)
+                                .setDuration(140).withEndAction { resetCover() }.start()
+                            PlayerController.previousTrack(); toast("⏮ Anterior")
+                        }
+                        dy < -dp(56) && kotlin.math.abs(dy) > kotlin.math.abs(dx) -> { resetCover(); adjustVolume(1) }
+                        dy > dp(56) && kotlin.math.abs(dy) > kotlin.math.abs(dx) -> { resetCover(); adjustVolume(-1) }
                         else -> {
+                            resetCover()
                             val now = System.currentTimeMillis()
-                            if (now - lastTap < 320) { PlayerController.toggle(); lastTap = 0L }
-                            else lastTap = now
+                            if (view === letrasOverlay) {
+                                PlayerController.current?.let { showLyrics(it) }
+                            } else if (now - lastTap < 320) {
+                                PlayerController.toggle(); lastTap = 0L
+                            } else lastTap = now
                         }
                     }
                     true
                 }
+                MotionEvent.ACTION_CANCEL -> { resetCover(); true }
                 else -> true
             }
         }
+        // Todo el marco responde, no solo la imagen: overlay y letra no bloquean.
+        marcoPortada.setOnTouchListener(listener)
+        grandePortada.setOnTouchListener(listener)
+        letrasOverlay.setOnTouchListener(listener)
     }
 
     private fun adjustVolume(delta: Int) {

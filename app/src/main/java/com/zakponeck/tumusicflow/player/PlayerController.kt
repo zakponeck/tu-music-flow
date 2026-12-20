@@ -348,6 +348,19 @@ object PlayerController {
                     radioNowPlayingStation = track.title
                     radioHistory = (listOf(track.title to title) + radioHistory)
                         .distinctBy { it.first + "|" + it.second }.take(30)
+                    // Historial guardado en el teléfono (sobrevive cerrar la app).
+                    appContext?.let { ctx ->
+                        runCatching {
+                            val prefs = ctx.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
+                            val old = prefs.getString("radio_historial", "").orEmpty()
+                                .split("\n").filter { it.isNotBlank() }
+                            val line = listOf(track.title, title, System.currentTimeMillis().toString())
+                                .joinToString("\t") { it.replace("\t", " ").replace("\n", " ") }
+                            val merged = (listOf(line) + old)
+                                .distinctBy { it.substringBeforeLast("\t") }.take(100)
+                            prefs.edit().putString("radio_historial", merged.joinToString("\n")).apply()
+                        }
+                    }
                     if (title != track.artist) {
                         queue = queue.mapIndexed { idx, t ->
                             if (idx == index) t.copy(artist = title) else t
@@ -673,6 +686,14 @@ object PlayerController {
     fun next() {
         cancelCrossfade(restoreVolume = true)
         player?.let { if (it.hasNextMediaItem()) it.seekToNextMediaItem() else it.seekTo(0, 0L); it.volume = 1f; it.play() }
+    }
+    /** Anterior de verdad (gesto en portada): no reinicia la actual aunque lleve >3 s. */
+    fun previousTrack() {
+        cancelCrossfade(restoreVolume = true)
+        val exo = player ?: return
+        if (exo.hasPreviousMediaItem()) exo.seekToPreviousMediaItem()
+        else exo.seekTo(queue.lastIndex.coerceAtLeast(0), 0L)
+        exo.volume = 1f; exo.play()
     }
     fun previous() {
         cancelCrossfade(restoreVolume = true)
