@@ -37,7 +37,14 @@ class SheetMenu(
     private val cSoft: Int,
     private val cAccent: Int,
     /** 0 hoja, 1 compacto, 2 tarjetas, 3 minimalista sin círculos. */
-    private val style: Int = 0
+    private val style: Int = 0,
+    private val iconPack: String = "clasico",
+    private val iconShape: String = "circulo",
+    private val iconSizeDp: Int = 40,
+    private val labelMode: String = "ambos",
+    private val textScale: Float = 1f,
+    private val fontName: String = "normal",
+    private val boldTitles: Boolean = false
 ) {
     private val dialog = Dialog(context, R.style.Theme_TuMusicFlow_Sheet)
     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -45,6 +52,37 @@ class SheetMenu(
 
     private fun dp(v: Int) = (v * context.resources.displayMetrics.density).toInt()
     private fun withAlpha(color: Int, alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
+
+    private fun typeface(bold: Boolean = false): Typeface {
+        val base = when (fontName) {
+            "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.DEFAULT
+        }
+        return Typeface.create(base, if (bold) Typeface.BOLD else Typeface.NORMAL)
+    }
+
+    /** Packs propios básicos: símbolos dibujados con texto, sin recursos de otra app. */
+    private fun packedIcon(icon: String): String {
+        if (iconPack == "clasico") return icon
+        val neon = mapOf("🏠" to "⌂", "🎵" to "♪", "🗂" to "▦", "⭐" to "★", "📻" to "◉",
+            "🎬" to "▶", "⏭" to "≫", "🎸" to "♫", "🎤" to "●", "💿" to "◎", "📁" to "▣",
+            "🔥" to "▲", "➕" to "+", "📥" to "↓", "🎚" to "≋", "🌙" to "☾", "📊" to "▥",
+            "🎙" to "◍", "🚗" to "▭", "📺" to "▢", "🎨" to "◆", "🧹" to "◇", "ℹ" to "i",
+            "⚙" to "⚙", "🔍" to "⌕", "🖼" to "▧", "☰" to "☰", "↕" to "↕", "🔠" to "A",
+            "👋" to "☺", "🔄" to "↻", "🏷" to "◇", "✏" to "✎", "🗑" to "×", "💔" to "♡",
+            "➖" to "−", "⬆" to "↑", "⬇" to "↓", "▶" to "▶", "⏮" to "≪", "🔀" to "⇄",
+            "🔁" to "↺", "🔂" to "①", "⏸" to "Ⅱ", "✓" to "✓", "○" to "○")
+        val retro = mapOf("🏠" to "⌂", "🎵" to "♫", "⭐" to "★", "📻" to "☼", "🎬" to "✦",
+            "🎸" to "♬", "🎤" to "♥", "💿" to "◉", "📁" to "✿", "🔥" to "☀", "🎨" to "✿",
+            "⚙" to "✧", "🔍" to "⌕", "🌙" to "☾", "📊" to "✦", "🚗" to "♞", "📺" to "▣")
+        val minimal = mapOf("🏠" to "⌂", "🎵" to "♪", "🗂" to "≡", "⭐" to "★", "📻" to "○",
+            "🎬" to "▷", "⏭" to "››", "🎸" to "♩", "🎤" to "○", "💿" to "◎", "📁" to "□",
+            "🔥" to "↑", "➕" to "+", "📥" to "↓", "🎚" to "≡", "🌙" to "☾", "📊" to "▥",
+            "🎨" to "◐", "🧹" to "◇", "ℹ" to "i", "⚙" to "⚙", "🔍" to "⌕")
+        return when (iconPack) {
+            "neon" -> neon[icon] ?: icon; "retro" -> retro[icon] ?: neon[icon] ?: icon
+            "minimal" -> minimal[icon] ?: icon; else -> icon
+        }
+    }
 
     /** Cierra la hoja (para encadenar otra hoja o un diálogo). */
     fun dismiss() = dialog.dismiss()
@@ -55,11 +93,11 @@ class SheetMenu(
             setPadding(dp(20), dp(2), dp(20), dp(8))
         }
         col.addView(TextView(context).apply {
-            text = title; setTextColor(cText); textSize = 20f
-            setTypeface(null, Typeface.BOLD)
+            text = title; setTextColor(cText); textSize = 20f * textScale
+            typeface = typeface(true)
         })
         if (!subtitle.isNullOrBlank()) col.addView(TextView(context).apply {
-            text = subtitle; setTextColor(cSoft); textSize = 13f
+            text = subtitle; setTextColor(cSoft); textSize = 13f * textScale; typeface = typeface()
         })
         body.addView(col); animated += col
         return this
@@ -145,16 +183,16 @@ class SheetMenu(
             minimumHeight = dp(if (style == 1) 44 else 56)
         }
         val tint = if (danger) Color.parseColor("#EF5350") else cAccent
-        row.addView(TextView(context).apply {
-            text = icon; textSize = if (style == 1) 15f else 18f; gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                dp(if (style == 3) 30 else if (style == 1) 34 else 40),
-                dp(if (style == 3) 30 else if (style == 1) 34 else 40)
-            ).apply { marginEnd = dp(if (style == 3) 8 else 14) }
-            if (style != 3) background = GradientDrawable().apply {
-                shape = if (style == 2) GradientDrawable.RECTANGLE else GradientDrawable.OVAL
-                if (style == 2) cornerRadius = dp(12).toFloat()
-                setColor(withAlpha(tint, 0x26))
+        if (labelMode != "texto") row.addView(TextView(context).apply {
+            text = packedIcon(icon); textSize = (if (style == 1) 15f else 18f) * textScale
+            gravity = Gravity.CENTER; typeface = typeface(boldTitles)
+            val side = if (style == 3) 30 else iconSizeDp.coerceIn(30, 54)
+            layoutParams = LinearLayout.LayoutParams(dp(side), dp(side))
+                .apply { marginEnd = dp(if (style == 3) 8 else 14) }
+            if (style != 3 && iconShape != "sin_fondo") background = GradientDrawable().apply {
+                shape = if (iconShape == "circulo") GradientDrawable.OVAL else GradientDrawable.RECTANGLE
+                cornerRadius = when (iconShape) { "cuadrado" -> dp(4).toFloat(); "redondeado" -> dp(14).toFloat(); else -> 0f }
+                setColor(withAlpha(tint, 0x26)); setStroke(dp(1), withAlpha(tint, 0x55))
             }
         })
         val col = LinearLayout(context).apply {
@@ -162,13 +200,14 @@ class SheetMenu(
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         col.addView(TextView(context).apply {
-            text = title; textSize = if (style == 1) 14f else 16f
+            text = title; textSize = (if (style == 1) 14f else 16f) * textScale
+            typeface = typeface(boldTitles)
             setTextColor(if (danger) Color.parseColor("#EF5350") else cText)
         })
         if (!subtitle.isNullOrBlank()) col.addView(TextView(context).apply {
-            text = subtitle; setTextColor(cSoft); textSize = 12f
+            text = subtitle; setTextColor(cSoft); textSize = 12f * textScale; typeface = typeface()
         })
-        row.addView(col)
+        if (labelMode != "icono") row.addView(col)
         return row
     }
 

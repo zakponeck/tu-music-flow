@@ -84,3 +84,8 @@ Fecha de creación: 2026-12-18.
 ## v0.9.6 (2026-12-19)
 - Auditoría de código tras v0.9.5: servicio de notificación, portadas, refresh/adaptador, clics de filas, ecualizador y hojas.
 - Pendiente: compilar en Actions, verificar firma consistente y prueba en realme C75 instalando encima.
+
+
+## v1.4.0 (2026-12-19)
+- Ideas de capturas de Symfonium implementadas con código propio: buscar ajustes, packs de iconos, vista previa, iconos/textos/letras, paleta guardada, descripciones de listas y visor de etiquetas. Sin Spotify.
+- Pendiente: compilar en Actions, verificar firma consistente y prueba en realme C75 instalando encima.

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
 import android.provider.MediaStore
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -21,6 +22,11 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.Spannable
+import android.text.SpannableString
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -84,6 +90,7 @@ class MainActivity : AppCompatActivity() {
         val openPlaylist: String?, val visible: List<Track>
     )
     private data class Palette(val bg: Int, val surface: Int, val text: Int, val soft: Int, val accent: Int)
+    private data class SettingEntry(val title: String, val category: String, val keywords: String, val action: () -> Unit)
 
     private lateinit var store: PlaylistStore
     private val prefs by lazy { getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE) }
@@ -268,6 +275,9 @@ class MainActivity : AppCompatActivity() {
         val text = buildString {
             append("#EXTM3U\n")
             store.names().forEach { name ->
+                append("#PLAYLIST:$name\n")
+                val desc = store.description(name).replace("\n", " ")
+                if (desc.isNotBlank()) append("#DESCRIPTION:$desc\n")
                 store.tracks(name).forEach { t ->
                     append("#EXTINF:${t.durationMs / 1000},${t.artist} - ${t.title}\n${t.uri}\n")
                 }
@@ -377,6 +387,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.bibVideos).setOnClickListener { go(Tab.VIDEOS) }
         findViewById<Button>(R.id.bibFormatos).setOnClickListener { goCategory(Category.FORMATOS) }
         findViewById<Button>(R.id.bibFavoritos).setOnClickListener { goCategory(Category.FAVORITOS) }
+        findViewById<Button>(R.id.ajBuscarAjustes)?.setOnClickListener { showSettingsSearch() }
         findViewById<Button>(R.id.ajInterfaz).setOnClickListener { showSettings() }
         findViewById<Button>(R.id.ajReproduccion).setOnClickListener { showPlaybackSettings() }
         findViewById<Button>(R.id.ajCache).setOnClickListener { askClearCache() }
@@ -1258,7 +1269,8 @@ class MainActivity : AppCompatActivity() {
         var emptyText = getString(R.string.sin_canciones)
         val allRows: List<Row> = when {
             openPlaylist != null -> {
-                rutaText = "⭐ Listas › $openPlaylist"
+                val descLista = store.description(openPlaylist!!)
+                rutaText = "⭐ Listas › $openPlaylist" + if (descLista.isNotBlank()) " · $descLista" else ""
                 emptyText = "Esta lista está vacía.\nMantén presionada una canción para agregarla."
                 store.tracks(openPlaylist!!).map { trackRow(it) }
             }
@@ -1274,7 +1286,11 @@ class MainActivity : AppCompatActivity() {
             }
             tab == Tab.LISTAS -> {
                 emptyText = getString(R.string.sin_listas)
-                store.names().map { Row(it, "${store.tracks(it).size} canciones · toca para abrir", key = it) }
+                store.names().map { name ->
+                    val desc = store.description(name)
+                    Row(name, listOf(desc, "${store.tracks(name).size} canciones · toca para abrir")
+                        .filter { it.isNotBlank() }.joinToString(" · "), key = name)
+                }
             }
             tab == Tab.AJUSTES -> { emptyText = ""; emptyList() }
             tab == Tab.COLA -> {
@@ -1413,13 +1429,16 @@ class MainActivity : AppCompatActivity() {
         // Lista propia: renombrar o borrar la lista (Favoritos no).
         if (state.openPlaylist == null && state.tab == Tab.LISTAS) {
             val name = row.key ?: return false
-            if (name == PlaylistStore.FAVORITES) {
-                toast("Favoritos no se renombra ni se borra ⭐"); return true
+            val shLista = sheet().title(name, listOf(store.description(name),
+                    "${store.tracks(name).size} canciones").filter { it.isNotBlank() }.joinToString(" · "))
+                .item("📝", "Descripción de la lista…", store.description(name).ifBlank { "Sin descripción" }) {
+                    askPlaylistDescription(name)
+                }
+            if (name != PlaylistStore.FAVORITES) {
+                shLista.item("✏", "Renombrar lista…") { askRenamePlaylist(name) }
+                    .item("🗑", "Borrar lista…", "Las canciones no se borran", danger = true) { askDeletePlaylist(name) }
             }
-            sheet().title(name, "${store.tracks(name).size} canciones")
-                .item("✏", "Renombrar lista…") { askRenamePlaylist(name) }
-                .item("🗑", "Borrar lista…", "Las canciones no se borran", danger = true) { askDeletePlaylist(name) }
-                .show()
+            shLista.show()
             return true
         }
         if (state.openPlaylist == null && state.tab == Tab.CATEGORIAS &&
@@ -1456,6 +1475,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         sh.item("ℹ", if (track.isRadio) "Ver datos de la canción" else "Ver datos del archivo") { showTrackData(track) }
+        if (!track.isRadio) sh.item("🏷", "Visor de etiquetas", "Etiquetas incrustadas y valores múltiples") { showTagViewer(track) }
         if (!track.isRadio && !track.isVideo) {
             sh.item("🏷", "Editar etiquetas…", "Título, artista, álbum, año y género") { askEditTags(track) }
             sh.item("🖼", "Cambiar carátula…", "Imagen de tu teléfono") {
@@ -2260,15 +2280,45 @@ class MainActivity : AppCompatActivity() {
 
     private fun askNewPlaylist() {
         val input = EditText(this).apply { hint = getString(R.string.nombre_lista) }
-        dlg().setTitle(getString(R.string.nueva_lista)).setView(input)
+        val desc = EditText(this).apply { hint = "Descripción (opcional)"; minLines = 2 }
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0)
+            addView(input); addView(desc)
+        }
+        dlg().setTitle(getString(R.string.nueva_lista)).setView(col)
             .setPositiveButton(getString(R.string.crear)) { _, _ ->
-                if (store.create(input.text.toString())) { toast(getString(R.string.lista_creada)); go(Tab.LISTAS) }
-                else toast("Ese nombre ya existe o está vacío")
+                val name = input.text.toString().trim()
+                if (store.create(name)) {
+                    store.setDescription(name, desc.text.toString())
+                    toast(getString(R.string.lista_creada)); go(Tab.LISTAS)
+                } else toast("Ese nombre ya existe o está vacío")
             }.setNegativeButton(getString(R.string.cancelar), null).show()
     }
 
+    private fun askPlaylistDescription(name: String) {
+        val input = EditText(this).apply {
+            setText(store.description(name)); setSelection(text.length)
+            hint = "Descripción de esta lista"; minLines = 3; maxLines = 6
+        }
+        dlg().setTitle("📝 Descripción").setMessage(name).setView(input)
+            .setNegativeButton("Cancelar", null)
+            .setNeutralButton("Quitar") { _, _ -> store.setDescription(name, ""); refresh() }
+            .setPositiveButton("Guardar") { _, _ ->
+                store.setDescription(name, input.text.toString()); toast("Descripción guardada 📝"); refresh()
+            }.show()
+    }
+
     // ---------- personalización ----------
-    private fun palette(): Palette = when (prefs.getString("tema", "oscuro")) {
+    private fun palette(): Palette {
+        if (prefs.getString("tema", "oscuro") == "personalizado") {
+            val base = Palette(Color.parseColor("#0E1220"), Color.parseColor("#1A2138"),
+                Color.parseColor("#F2F5FA"), Color.parseColor("#9AA7BD"), Color.parseColor("#4FC3F7"))
+            return Palette(
+                prefs.getInt("paleta_bg", base.bg), prefs.getInt("paleta_surface", base.surface),
+                prefs.getInt("paleta_text", base.text), prefs.getInt("paleta_soft", base.soft),
+                prefs.getInt("paleta_accent", base.accent))
+        }
+        return when (prefs.getString("tema", "oscuro")) {
         "claro" -> Palette(Color.parseColor("#F4F6FB"), Color.WHITE, Color.parseColor("#172033"), Color.parseColor("#5B6B82"), Color.parseColor("#1565C0"))
         "morado" -> Palette(Color.parseColor("#1B102E"), Color.parseColor("#2C1B4D"), Color.WHITE, Color.parseColor("#C9B8E8"), Color.parseColor("#BA68C8"))
         "verde" -> Palette(Color.parseColor("#0C1F18"), Color.parseColor("#173529"), Color.WHITE, Color.parseColor("#A9CBBB"), Color.parseColor("#2ECC71"))
@@ -2282,7 +2332,11 @@ class MainActivity : AppCompatActivity() {
         "gris" -> Palette(Color.parseColor("#161616"), Color.parseColor("#262626"), Color.parseColor("#F5F5F5"), Color.parseColor("#BDBDBD"), Color.parseColor("#E0E0E0"))
         "claro_rosa" -> Palette(Color.parseColor("#FFF3F8"), Color.WHITE, Color.parseColor("#3A1226"), Color.parseColor("#8A5A72"), Color.parseColor("#E91E63"))
         else -> Palette(Color.parseColor("#0E1220"), Color.parseColor("#1A2138"), Color.parseColor("#F2F5FA"), Color.parseColor("#9AA7BD"), Color.parseColor("#4FC3F7"))
+        }
     }
+
+    private fun isLightPalette(p: Palette): Boolean =
+        (0.299 * Color.red(p.bg) + 0.587 * Color.green(p.bg) + 0.114 * Color.blue(p.bg)) > 170
 
     private fun applyTheme() {
         val p = palette()
@@ -2290,9 +2344,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.panelEcualizador)?.backgroundTintList = ColorStateList.valueOf(p.surface)
         findViewById<View>(R.id.navInferior)?.backgroundTintList = ColorStateList.valueOf(p.surface)
         WindowInsetsControllerCompat(window, root).isAppearanceLightStatusBars =
-            prefs.getString("tema", "oscuro") == "claro"
+            isLightPalette(p)
         WindowInsetsControllerCompat(window, root).isAppearanceLightNavigationBars =
-            prefs.getString("tema", "oscuro") == "claro"
+            isLightPalette(p)
         if (::panelGrande.isInitialized) panelGrande.setBackgroundColor(p.bg)
         window.statusBarColor = p.bg; window.navigationBarColor = p.bg
         fun walk(v: View) {
@@ -2315,6 +2369,7 @@ class MainActivity : AppCompatActivity() {
             btnPlayGrande.backgroundTintList = ColorStateList.valueOf(p.accent)
             btnPlayGrande.setTextColor(Color.WHITE)
         }
+        applyIconPackToNav()
         updateTabUi()
     }
 
@@ -2424,6 +2479,8 @@ class MainActivity : AppCompatActivity() {
                 PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
             }
             .section("App")
+            .item("🔍", "Buscar ajustes", "Escribe tema, letras, iconos, copia…") { showSettingsSearch() }
+            .item("👁", "Vista previa de apariencia", "Inicio, biblioteca, álbum, artista…") { showAppearancePreview() }
             .item("⚙", "Personalización", "Tema, inicio, caché") { showSettings() }
             .show()
     }
@@ -2431,7 +2488,14 @@ class MainActivity : AppCompatActivity() {
     /** Hoja inferior propia con los colores del tema actual. */
     private fun sheet(): SheetMenu {
         val p = palette()
-        return SheetMenu(this, p.surface, p.text, p.soft, p.accent, prefs.getInt("estilo_menu", 0))
+        return SheetMenu(this, p.surface, p.text, p.soft, p.accent, prefs.getInt("estilo_menu", 0),
+            iconPack = prefs.getString("icon_pack", "clasico") ?: "clasico",
+            iconShape = prefs.getString("icon_shape", "circulo") ?: "circulo",
+            iconSizeDp = prefs.getInt("icon_size", 40),
+            labelMode = prefs.getString("label_mode", "ambos") ?: "ambos",
+            textScale = prefs.getFloat("text_scale", 1f),
+            fontName = prefs.getString("font_name", "normal") ?: "normal",
+            boldTitles = prefs.getBoolean("bold_titles", false))
     }
 
     /** Hoja con una lista de opciones; marca la elegida con ✓. */
@@ -2630,9 +2694,499 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.3.0")
+        dlg().setTitle("Tu Music Flow v1.4.0")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
+    }
+
+    private fun appTypeface(bold: Boolean): Typeface {
+        val base = when (prefs.getString("font_name", "normal")) {
+            "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.DEFAULT
+        }
+        return Typeface.create(base, if (bold) Typeface.BOLD else Typeface.NORMAL)
+    }
+
+    private fun packedNavIcon(icon: String): String {
+        return when (prefs.getString("icon_pack", "clasico")) {
+            "neon" -> mapOf("🏠" to "⌂", "🎵" to "♪", "🔍" to "⌕", "⚙" to "⚙")[icon] ?: icon
+            "minimal" -> mapOf("🏠" to "⌂", "🎵" to "♪", "🔍" to "⌕", "⚙" to "≡")[icon] ?: icon
+            "retro" -> mapOf("🏠" to "⌂", "🎵" to "♫", "🔍" to "☼", "⚙" to "✧")[icon] ?: icon
+            else -> icon
+        }
+    }
+
+    private fun applyIconPackToNav() {
+        val mode = prefs.getString("label_mode", "ambos")
+        val items = listOf(
+            R.id.navInicio to ("🏠" to "Inicio"), R.id.navBiblioteca to ("🎵" to "Biblioteca"),
+            R.id.navBuscar to ("🔍" to "Buscar"), R.id.navAjustes to ("⚙" to "Ajustes"))
+        items.forEach { (id, pair) ->
+            val b = findViewById<Button>(id) ?: return@forEach
+            val icon = packedNavIcon(pair.first)
+            b.text = when (mode) { "icono" -> icon; "texto" -> pair.second; else -> "$icon\n${pair.second}" }
+            b.textSize = 11f * prefs.getFloat("text_scale", 1f)
+            b.typeface = appTypeface(prefs.getBoolean("bold_titles", false))
+            b.contentDescription = pair.second
+        }
+    }
+
+    /** Buscar ajustes con filtro por categoría, resaltado y salto directo. */
+    private fun showSettingsSearch() {
+        val entries = listOf(
+            SettingEntry("Tema", "Apariencia", "colores oscuro claro amoled") { showSettings() },
+            SettingEntry("Paleta personalizada", "Apariencia", "guardar paleta colores tema") { showPaletteManager() },
+            SettingEntry("Vista previa de apariencia", "Apariencia", "inicio biblioteca album artista genero listas") { showAppearancePreview() },
+            SettingEntry("Packs de iconos", "Apariencia", "iconos clasico neon minimal retro") { showIconTextCustomize() },
+            SettingEntry("Iconos y textos", "Apariencia", "forma tamaño etiquetas fuente negrita") { showIconTextCustomize() },
+            SettingEntry("Estilo de letras", "Apariencia", "letra lrc tamaño color alineacion fondo") { showLyricsCustomize() },
+            SettingEntry("Personalizar reproductor", "Reproductor", "visualizador fondo botones portada animaciones") { showPlayerCustomize() },
+            SettingEntry("Estilo de menú", "Interfaz", "hoja compacto tarjetas minimalista") { showSettings() },
+            SettingEntry("Organización de biblioteca", "Interfaz", "lista compacta portadas texto") { showSettings() },
+            SettingEntry("Orden de canciones", "Biblioteca", "titulo artista album año genero carpeta") { showSettings() },
+            SettingEntry("Personalizar inicio", "Interfaz", "secciones continuar albumes recientes") { showHomeCustomize() },
+            SettingEntry("Reproducción", "Sonido", "crossfade velocidad fundidos replaygain") { showPlaybackSettings() },
+            SettingEntry("Ecualizador y efectos", "Sonido", "bandas graves espacial reverb") { showEqualizer() },
+            SettingEntry("Ecualizador por género", "Sonido", "preset genero automatico") { showGenreEq() },
+            SettingEntry("Temporizador de sueño", "Reproducción", "dormir pausa volumen") { showSleepTimer() },
+            SettingEntry("Copia de seguridad", "Datos", "exportar importar json m3u listas descripciones") { showBackup() },
+            SettingEntry("Almacenamiento", "Datos", "cache tamaño canciones videos") { showStorage() },
+            SettingEntry("Borrar caché", "Datos", "limpiar temporales portadas") { askClearCache() },
+            SettingEntry("Estadísticas de escucha", "Datos", "top artistas albumes generos") { showStats() },
+            SettingEntry("Duplicados", "Biblioteca", "canciones repetidas copias") { showDuplicates() },
+            SettingEntry("Podcast y audiolibros", "Reproducción", "marcadores velocidad pistas largas") { showPodcasts() },
+            SettingEntry("Modo coche", "Reproducción", "botones grandes conducir") { showCarMode() },
+            SettingEntry("Chromecast", "Reproducción", "enviar television cast") { showCast() },
+            SettingEntry("Acerca de", "App", "version permisos licencia") { showAbout() }
+        )
+        val p = palette()
+        val rootCol = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8)); setBackgroundColor(p.surface)
+        }
+        val input = EditText(this).apply {
+            hint = "Buscar ajuste…"; setTextColor(p.text); setHintTextColor(p.soft); isSingleLine = true
+        }
+        val chips = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        val chipScroll = HorizontalScrollView(this).apply { addView(chips); isHorizontalScrollBarEnabled = false }
+        val results = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            addView(results); layoutParams = android.widget.LinearLayout.LayoutParams(-1, dp(420))
+        }
+        rootCol.addView(input); rootCol.addView(chipScroll); rootCol.addView(scroll)
+        var categoria = "Todo"
+        lateinit var dialog: AlertDialog
+        fun highlighted(text: String, query: String): CharSequence {
+            if (query.isBlank()) return text
+            val idx = sinAcentos(text).indexOf(sinAcentos(query))
+            if (idx < 0) return text
+            return SpannableString(text).apply {
+                setSpan(BackgroundColorSpan((p.accent and 0x00FFFFFF) or 0x66000000),
+                    idx, idx + query.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ForegroundColorSpan(p.accent), idx, idx + query.length,
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(StyleSpan(Typeface.BOLD), idx, idx + query.length,
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        fun render() {
+            chips.removeAllViews()
+            listOf("Todo", "Apariencia", "Interfaz", "Reproductor", "Sonido", "Biblioteca", "Datos", "App")
+                .forEach { cat ->
+                    chips.addView(Button(this).apply {
+                        text = cat; textSize = 12f; isSingleLine = true
+                        layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(38))
+                            .apply { marginEnd = dp(6) }
+                        backgroundTintList = ColorStateList.valueOf(if (cat == categoria) p.accent else p.bg)
+                        setTextColor(if (cat == categoria) Color.WHITE else p.text)
+                        setOnClickListener { categoria = cat; render() }
+                    })
+                }
+            val q = input.text?.toString()?.trim().orEmpty()
+            val qn = sinAcentos(q)
+            val found = entries.filter { e ->
+                (categoria == "Todo" || e.category == categoria) &&
+                    (qn.isBlank() || sinAcentos("${e.title} ${e.category} ${e.keywords}").contains(qn))
+            }
+            results.removeAllViews()
+            if (found.isEmpty()) results.addView(TextView(this).apply {
+                text = "Sin ajustes para “$q”"; setTextColor(p.soft); setPadding(dp(8), dp(16), dp(8), dp(16))
+            })
+            found.forEach { e ->
+                val row = android.widget.LinearLayout(this).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL; isClickable = true
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat(); setColor(p.bg)
+                    }
+                    layoutParams = android.widget.LinearLayout.LayoutParams(-1, -2)
+                        .apply { setMargins(0, dp(4), 0, dp(4)) }
+                    setOnClickListener {
+                        dialog.dismiss(); handler.post { e.action() }
+                    }
+                }
+                row.addView(TextView(this).apply {
+                    text = highlighted(e.title, q); setTextColor(p.text)
+                    textSize = 16f * prefs.getFloat("text_scale", 1f)
+                    typeface = appTypeface(prefs.getBoolean("bold_titles", false))
+                })
+                row.addView(TextView(this).apply {
+                    text = highlighted("${e.category} · ${e.keywords}", q)
+                    setTextColor(p.soft); textSize = 12f
+                })
+                results.addView(row)
+            }
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) { render() }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        dialog = dlg().setTitle("🔍 Buscar ajustes").setView(rootCol)
+            .setNegativeButton("Cerrar", null).create()
+        render(); dialog.show()
+    }
+
+    /** Vista previa en vivo con la paleta, iconos y textos actuales. */
+    private fun showAppearancePreview() {
+        val pages = listOf("Inicio", "Biblioteca", "Buscar", "Álbum", "Artista", "Género", "Listas")
+        var page = "Inicio"
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val chips = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        val chipScroll = HorizontalScrollView(this).apply { addView(chips); isHorizontalScrollBarEnabled = false }
+        val preview = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        col.addView(chipScroll); col.addView(preview)
+        fun render() {
+            val p = palette()
+            col.setBackgroundColor(p.surface)
+            chips.removeAllViews()
+            pages.forEach { name ->
+                chips.addView(Button(this).apply {
+                    text = name; textSize = 12f; isSingleLine = true
+                    layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(6) }
+                    backgroundTintList = ColorStateList.valueOf(if (name == page) p.accent else p.bg)
+                    setTextColor(if (name == page) Color.WHITE else p.text)
+                    setOnClickListener { page = name; render() }
+                })
+            }
+            preview.removeAllViews()
+            preview.background = GradientDrawable().apply {
+                cornerRadius = dp(22).toFloat(); setColor(p.bg)
+            }
+            preview.setPadding(dp(16), dp(16), dp(16), dp(16))
+            preview.addView(TextView(this).apply {
+                text = "${packedNavIcon("🏠")} $page"; setTextColor(p.text)
+                textSize = 22f * prefs.getFloat("text_scale", 1f); typeface = appTypeface(true)
+            })
+            preview.addView(TextView(this).apply {
+                text = when (page) {
+                    "Inicio" -> "Continuar · Álbumes · Recientes · Más reproducidas"
+                    "Biblioteca" -> "Álbumes · Artistas · Géneros · Pistas · Listas"
+                    "Buscar" -> "Todo · Pistas · Álbumes · Artistas · Radios"
+                    "Álbum" -> "Portada, año, género y canciones del álbum"
+                    "Artista" -> "Top canciones, álbumes y listas del artista"
+                    "Género" -> "Álbumes y canciones de este género"
+                    else -> "Favoritos y tus listas con descripción"
+                }
+                setTextColor(p.soft); textSize = 13f * prefs.getFloat("text_scale", 1f)
+                typeface = appTypeface(false)
+            })
+            listOf("Canción de ejemplo" to "Artista · Álbum · FLAC",
+                "Otra canción" to "Artista · 2026 · 3:45",
+                "Radio Puebla" to "📻 Radio en vivo").forEach { (t, sub) ->
+                val row = android.widget.LinearLayout(this).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat(); setColor(p.surface)
+                    }
+                    layoutParams = android.widget.LinearLayout.LayoutParams(-1, -2)
+                        .apply { setMargins(0, dp(6), 0, 0) }
+                }
+                row.addView(TextView(this).apply {
+                    text = packedNavIcon("🎵"); gravity = android.view.Gravity.CENTER
+                    textSize = 18f; setTextColor(p.accent)
+                    layoutParams = android.widget.LinearLayout.LayoutParams(
+                        dp(prefs.getInt("icon_size", 40)), dp(prefs.getInt("icon_size", 40)))
+                    if (prefs.getString("icon_shape", "circulo") != "sin_fondo") {
+                        background = GradientDrawable().apply {
+                            shape = if (prefs.getString("icon_shape", "circulo") == "circulo")
+                                GradientDrawable.OVAL else GradientDrawable.RECTANGLE
+                            cornerRadius = dp(12).toFloat()
+                            setColor((p.accent and 0x00FFFFFF) or 0x33000000)
+                        }
+                    }
+                })
+                val texts = android.widget.LinearLayout(this).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    layoutParams = android.widget.LinearLayout.LayoutParams(0, -2, 1f)
+                        .apply { marginStart = dp(10) }
+                }
+                texts.addView(TextView(this).apply {
+                    text = t; setTextColor(p.text); typeface = appTypeface(prefs.getBoolean("bold_titles", false))
+                    textSize = 15f * prefs.getFloat("text_scale", 1f)
+                })
+                texts.addView(TextView(this).apply {
+                    text = sub; setTextColor(p.soft); textSize = 12f; typeface = appTypeface(false)
+                })
+                if (prefs.getString("label_mode", "ambos") != "icono") row.addView(texts)
+                preview.addView(row)
+            }
+            preview.addView(Button(this).apply {
+                text = "▶  Reproduciendo ahora"; setTextColor(Color.WHITE); textSize = 15f
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(28).toFloat(); setColor(p.accent)
+                }
+                layoutParams = android.widget.LinearLayout.LayoutParams(-1, dp(54))
+                    .apply { setMargins(0, dp(14), 0, 0) }
+            })
+        }
+        render()
+        dlg().setTitle("👁 Vista previa de apariencia")
+            .setMessage("Ejemplo en vivo; no cambia tu música ni tus listas.")
+            .setView(col).setPositiveButton("Cerrar", null).show()
+    }
+
+    private fun savedPalettes(): List<List<String>> =
+        prefs.getString("paletas_guardadas", "").orEmpty().lines()
+            .map { it.split("|") }.filter { it.size == 6 }
+
+    private fun applyPaletteValues(name: String, values: List<Int>) {
+        prefs.edit().putString("tema", "personalizado").putString("paleta_nombre", name)
+            .putInt("paleta_bg", values[0]).putInt("paleta_surface", values[1])
+            .putInt("paleta_text", values[2]).putInt("paleta_soft", values[3])
+            .putInt("paleta_accent", values[4]).apply()
+        applyTheme(); refresh(); updatePlayerUi()
+    }
+
+    /** Guardar la paleta actual como tema propio y reaplicarla cuando quieras. */
+    private fun showPaletteManager() {
+        val sh = sheet().title("🎨 Paleta personalizada",
+            "Tema actual: ${prefs.getString("tema", "oscuro")} · ${prefs.getString("paleta_nombre", "sin guardar")}")
+            .item("💾", "Guardar paleta actual como tema…") {
+                val input = EditText(this).apply { hint = "Nombre de mi paleta" }
+                dlg().setTitle("Guardar paleta").setView(input)
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Guardar") { _, _ ->
+                        val name = input.text.toString().trim().replace("|", " ").ifBlank { "Mi paleta" }
+                        val p = palette()
+                        val line = listOf(name, p.bg, p.surface, p.text, p.soft, p.accent).joinToString("|")
+                        val old = savedPalettes().filter { it[0] != name }
+                            .joinToString("\n") { it.joinToString("|") }
+                        prefs.edit().putString("paletas_guardadas",
+                            listOf(old, line).filter { it.isNotBlank() }.joinToString("\n")).apply()
+                        applyPaletteValues(name, listOf(p.bg, p.surface, p.text, p.soft, p.accent))
+                        toast("Paleta “$name” guardada 🎨")
+                    }.show()
+            }
+            .item("👁", "Vista previa de apariencia") { showAppearancePreview() }
+            .section("Cambiar acento de mi paleta")
+        listOf("Cian" to "#00E5FF", "Rosa" to "#FF5CA8", "Verde" to "#2ECC71",
+            "Naranja" to "#FF9800", "Morado" to "#BA68C8", "Dorado" to "#FFC400",
+            "Rojo" to "#FF5252", "Azul" to "#40A9FF").forEach { (name, hex) ->
+            sh.item("●", "Acento $name", hex) {
+                val p = palette()
+                applyPaletteValues(prefs.getString("paleta_nombre", "Mi paleta") ?: "Mi paleta",
+                    listOf(p.bg, p.surface, p.text, p.soft, Color.parseColor(hex)))
+                showPaletteManager()
+            }
+        }
+        val saved = savedPalettes()
+        if (saved.isNotEmpty()) {
+            sh.section("Mis paletas guardadas")
+            saved.forEach { parts ->
+                sh.item("🎨", parts[0], "Toca para aplicar") {
+                    val values = parts.drop(1).mapNotNull { it.toIntOrNull() }
+                    if (values.size == 5) applyPaletteValues(parts[0], values)
+                    toast("Paleta ${parts[0]} aplicada")
+                }
+            }
+            sh.item("🗑", "Borrar una paleta guardada…", null, danger = true) {
+                showChoiceSheet("Borrar paleta", null, saved.map { it[0] }, -1) { i ->
+                    val rest = saved.filterIndexed { idx, _ -> idx != i }
+                        .joinToString("\n") { it.joinToString("|") }
+                    prefs.edit().putString("paletas_guardadas", rest).apply()
+                    toast("Paleta borrada"); showPaletteManager()
+                }
+            }
+        }
+        sh.show()
+    }
+
+    private fun showIconTextCustomize() {
+        fun choice(title: String, key: String, values: List<String>, labels: List<String>, def: String) {
+            val actual = prefs.getString(key, def) ?: def
+            showChoiceSheet(title, null, labels, values.indexOf(actual)) { i ->
+                prefs.edit().putString(key, values[i]).apply()
+                applyTheme(); refresh(); showIconTextCustomize()
+            }
+        }
+        sheet().title("🧩 Iconos y textos", "Packs propios básicos, sin copiar otra app")
+            .section("Pack de iconos")
+            .item("🧩", "Pack", "Clásico emoji, neón, minimal o retro",
+                trailing = prefs.getString("icon_pack", "clasico") ?: "clasico") {
+                choice("Pack de iconos", "icon_pack",
+                    listOf("clasico", "neon", "minimal", "retro"),
+                    listOf("Clásico 🎵", "Neón ♪ ◆", "Minimal ♪ ≡", "Retro ♫ ★"), "clasico")
+            }
+            .item("⬢", "Forma del icono", null, trailing = prefs.getString("icon_shape", "circulo") ?: "circulo") {
+                choice("Forma del icono", "icon_shape",
+                    listOf("circulo", "redondeado", "cuadrado", "sin_fondo"),
+                    listOf("Círculo", "Redondeado", "Cuadrado suave", "Sin fondo"), "circulo")
+            }
+            .item("↔", "Tamaño del icono", null, trailing = "${prefs.getInt("icon_size", 40)} dp") {
+                val sizes = listOf(32, 36, 40, 46, 52)
+                showChoiceSheet("Tamaño del icono", null, sizes.map { "$it dp" },
+                    sizes.indexOf(prefs.getInt("icon_size", 40))) { i ->
+                    prefs.edit().putInt("icon_size", sizes[i]).apply(); showIconTextCustomize()
+                }
+            }
+            .item("🏷", "Etiquetas", "Icono y texto, solo icono o solo texto",
+                trailing = prefs.getString("label_mode", "ambos") ?: "ambos") {
+                choice("Etiquetas", "label_mode", listOf("ambos", "icono", "texto"),
+                    listOf("Icono y texto", "Solo icono", "Solo texto"), "ambos")
+            }
+            .section("Textos")
+            .item("🔠", "Tamaño de texto", null, trailing = "${(prefs.getFloat("text_scale", 1f) * 100).toInt()}%") {
+                val scales = listOf(0.9f, 1f, 1.1f, 1.2f)
+                showChoiceSheet("Tamaño de texto", null, scales.map { "${(it * 100).toInt()}%" },
+                    scales.indexOfFirst { kotlin.math.abs(it - prefs.getFloat("text_scale", 1f)) < 0.01f }) { i ->
+                    prefs.edit().putFloat("text_scale", scales[i]).apply()
+                    applyTheme(); refresh(); showIconTextCustomize()
+                }
+            }
+            .item("Aa", "Fuente", null, trailing = prefs.getString("font_name", "normal") ?: "normal") {
+                choice("Fuente", "font_name", listOf("normal", "serif", "mono"),
+                    listOf("Normal", "Serif", "Monoespaciada"), "normal")
+            }
+            .toggle("B", "Títulos en negrita", null,
+                checked = prefs.getBoolean("bold_titles", false)) { on ->
+                prefs.edit().putBoolean("bold_titles", on).apply(); applyTheme(); refresh()
+            }
+            .item("👁", "Vista previa de apariencia") { showAppearancePreview() }
+            .show()
+    }
+
+    private fun showLyricsCustomize() {
+        fun choice(title: String, key: String, values: List<String>, labels: List<String>, def: String) {
+            val actual = prefs.getString(key, def) ?: def
+            showChoiceSheet(title, null, labels, values.indexOf(actual)) { i ->
+                prefs.edit().putString(key, values[i]).apply(); showLyricsCustomize()
+            }
+        }
+        sheet().title("🎤 Estilo de letras", "Para letras .lrc locales")
+            .item("🔠", "Tamaño", null, trailing = "${prefs.getFloat("lyrics_size", 17f).toInt()} sp") {
+                val sizes = listOf(14f, 17f, 20f, 24f, 28f)
+                showChoiceSheet("Tamaño de letra", null, sizes.map { "${it.toInt()} sp" },
+                    sizes.indexOfFirst { kotlin.math.abs(it - prefs.getFloat("lyrics_size", 17f)) < 0.1f }) { i ->
+                    prefs.edit().putFloat("lyrics_size", sizes[i]).apply(); showLyricsCustomize()
+                }
+            }
+            .item("🎨", "Color", null, trailing = prefs.getString("lyrics_color", "texto") ?: "texto") {
+                choice("Color de letras", "lyrics_color", listOf("texto", "acento", "suave"),
+                    listOf("Texto del tema", "Acento", "Suave"), "texto")
+            }
+            .item("↔", "Alineación", null, trailing = prefs.getString("lyrics_align", "izquierda") ?: "izquierda") {
+                choice("Alineación", "lyrics_align", listOf("izquierda", "centro", "derecha"),
+                    listOf("Izquierda", "Centro", "Derecha"), "izquierda")
+            }
+            .item("🖼", "Fondo", null, trailing = prefs.getString("lyrics_bg", "superficie") ?: "superficie") {
+                choice("Fondo de letras", "lyrics_bg", listOf("superficie", "fondo", "negro"),
+                    listOf("Superficie del tema", "Fondo del tema", "Negro"), "superficie")
+            }
+            .item("↕", "Espacio entre líneas", null,
+                trailing = "%.2f".format(prefs.getFloat("lyrics_spacing", 1.35f))) {
+                val vals = listOf(1.1f, 1.35f, 1.6f, 1.9f)
+                showChoiceSheet("Espacio entre líneas", null, vals.map { "%.2f".format(it) },
+                    vals.indexOfFirst { kotlin.math.abs(it - prefs.getFloat("lyrics_spacing", 1.35f)) < 0.01f }) { i ->
+                    prefs.edit().putFloat("lyrics_spacing", vals[i]).apply(); showLyricsCustomize()
+                }
+            }
+            .item("▶", "Marcador de línea actual", null,
+                trailing = prefs.getString("lyrics_marker", "▶") ?: "▶") {
+                choice("Marcador", "lyrics_marker", listOf("▶", "★", "♪", "●", "›"),
+                    listOf("▶ Flecha", "★ Estrella", "♪ Nota", "● Punto", "› Mayor"), "▶")
+            }
+            .toggle("B", "Letra en negrita", null,
+                checked = prefs.getBoolean("lyrics_bold", false)) { on ->
+                prefs.edit().putBoolean("lyrics_bold", on).apply()
+            }
+            .item("👁", "Probar con canción actual") {
+                PlayerController.current?.let { showLyrics(it) } ?: toast("Elige una canción primero")
+            }
+            .show()
+    }
+
+    /** Visor de etiquetas incrustadas: lee el archivo, no inventa datos faltantes. */
+    private fun showTagViewer(t: Track) {
+        if (t.isRadio) { toast("La radio no trae etiquetas de archivo"); return }
+        toast("Leyendo etiquetas…")
+        Thread {
+            val embedded = mutableListOf<Pair<String, String>>()
+            runCatching {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(this, Uri.parse(t.uri))
+                    val fields = listOf(
+                        "Título" to MediaMetadataRetriever.METADATA_KEY_TITLE,
+                        "Artista" to MediaMetadataRetriever.METADATA_KEY_ARTIST,
+                        "Artista del álbum" to MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST,
+                        "Álbum" to MediaMetadataRetriever.METADATA_KEY_ALBUM,
+                        "Compositor" to MediaMetadataRetriever.METADATA_KEY_COMPOSER,
+                        "Autor" to MediaMetadataRetriever.METADATA_KEY_WRITER,
+                        "Género" to MediaMetadataRetriever.METADATA_KEY_GENRE,
+                        "Año" to MediaMetadataRetriever.METADATA_KEY_YEAR,
+                        "Fecha" to MediaMetadataRetriever.METADATA_KEY_DATE,
+                        "Pista" to MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER,
+                        "Disco" to MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER,
+                        "Duración ms" to MediaMetadataRetriever.METADATA_KEY_DURATION,
+                        "Bitrate" to MediaMetadataRetriever.METADATA_KEY_BITRATE,
+                        "Mime" to MediaMetadataRetriever.METADATA_KEY_MIMETYPE,
+                        "Ancho" to MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH,
+                        "Alto" to MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT,
+                        "Rotación" to MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION,
+                        "Compilación" to MediaMetadataRetriever.METADATA_KEY_COMPILATION
+                    )
+                    fields.forEach { (label, key) ->
+                        embedded += label to (retriever.extractMetadata(key)?.trim().orEmpty())
+                    }
+                } finally { retriever.release() }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val p = palette()
+                val text = buildString {
+                    append("Archivo: ${t.fileName.ifBlank { t.title }}\n")
+                    append("Carpeta: ${t.folder.ifBlank { "sin dato" }}\n")
+                    append("Formato: ${t.formatLabel} · ${t.mimeType.ifBlank { "sin mime" }}\n")
+                    append("Tamaño: ${"%.2f".format(t.sizeBytes / 1048576.0)} MB\n\n")
+                    append("Etiquetas incrustadas:\n")
+                    if (embedded.isEmpty()) append("No se pudieron leer etiquetas de este archivo.\n")
+                    embedded.forEach { (label, value) ->
+                        append("• $label: ${value.ifBlank { "sin dato" }}\n")
+                        val parts = value.split(";", "/").map { it.trim() }.filter { it.isNotBlank() }
+                        if (parts.size > 1) append("  Valores separados: ${parts.joinToString(" | ")}\n")
+                    }
+                    append("\nDatos de biblioteca:\n")
+                    append("• Título: ${t.title}\n• Artista: ${t.artist.ifBlank { "sin dato" }}\n")
+                    append("• Álbum: ${t.album.ifBlank { "sin dato" }}\n")
+                    append("• Compositor: ${t.composer.ifBlank { "sin dato" }}\n")
+                    append("• Género: ${t.genre.ifBlank { "sin dato" }}\n")
+                    append("• Año: ${if (t.year > 0) t.year else "sin dato"}\n")
+                    append("• Pista: ${if (t.trackNumber > 0) t.trackNumber % 1000 else "sin dato"}\n")
+                    append("\nURI: ${t.uri}")
+                }
+                val tv = TextView(this).apply {
+                    this.text = text; setTextColor(p.text); textSize = 14f * prefs.getFloat("text_scale", 1f)
+                    typeface = appTypeface(false); setPadding(dp(18), dp(12), dp(18), dp(18))
+                    setTextIsSelectable(true)
+                }
+                dlg().setTitle("🏷 Etiquetas").setView(ScrollView(this).apply { addView(tv) })
+                    .setPositiveButton("Cerrar", null).show()
+            }
+        }.start()
     }
 
     private fun showSettings() {
@@ -2643,11 +3197,17 @@ class MainActivity : AppCompatActivity() {
             .section("Apariencia")
             .item("🎨", "Tema", null, trailing = tema.replaceFirstChar { it.uppercase() }) {
                 val temas = listOf("oscuro", "amoled", "claro", "claro_rosa", "morado", "verde",
-                    "naranja", "rosa", "rojo", "azul", "turquesa", "dorado", "gris")
+                    "naranja", "rosa", "rojo", "azul", "turquesa", "dorado", "gris", "personalizado")
                 showChoiceSheet("Tema", null, temas.map { it.replaceFirstChar { c -> c.uppercase() } }, temas.indexOf(tema)) { i ->
                     prefs.edit().putString("tema", temas[i]).apply(); applyTheme(); refresh()
                 }
             }
+            .item("🔍", "Buscar ajustes", "Filtra por categoría y salta a la opción") { showSettingsSearch() }
+            .item("👁", "Vista previa de apariencia", "Inicio, biblioteca, buscar, álbum, artista, género y listas") { showAppearancePreview() }
+            .item("🎨", "Paleta personalizada", "Guardar, aplicar o borrar tu paleta", trailing = prefs.getString("paleta_nombre", "Sin guardar") ?: "Sin guardar") { showPaletteManager() }
+            .item("🧩", "Packs de iconos", "Clásico, neón, minimal o retro", trailing = prefs.getString("icon_pack", "clasico") ?: "clasico") { showIconTextCustomize() }
+            .item("🔠", "Iconos y textos", "Forma, tamaño, etiquetas, fuente y negrita") { showIconTextCustomize() }
+            .item("🎤", "Estilo de letras", "Tamaño, color, alineación y fondo") { showLyricsCustomize() }
             .toggle("🖼", "Portadas en la lista", null, checked = prefs.getBoolean("portadas", true)) { on ->
                 prefs.edit().putBoolean("portadas", on).apply(); refresh()
             }
@@ -2746,10 +3306,20 @@ class MainActivity : AppCompatActivity() {
         val synced = Lyrics.isSynchronized(lines)
         val p = palette()
         val textView = TextView(this).apply {
-            textSize = 17f
-            setTextColor(p.text)
+            textSize = prefs.getFloat("lyrics_size", 17f)
+            setTextColor(when (prefs.getString("lyrics_color", "texto")) {
+                "acento" -> p.accent; "suave" -> p.soft; else -> p.text
+            })
+            gravity = when (prefs.getString("lyrics_align", "izquierda")) {
+                "centro" -> android.view.Gravity.CENTER; "derecha" -> android.view.Gravity.END
+                else -> android.view.Gravity.START
+            }
+            typeface = appTypeface(prefs.getBoolean("lyrics_bold", false))
+            setBackgroundColor(when (prefs.getString("lyrics_bg", "superficie")) {
+                "fondo" -> p.bg; "negro" -> Color.BLACK; else -> p.surface
+            })
             setPadding(dp(18), dp(12), dp(18), dp(18))
-            setLineSpacing(0f, 1.35f)
+            setLineSpacing(0f, prefs.getFloat("lyrics_spacing", 1.35f))
         }
         val scroll = ScrollView(this).apply { addView(textView) }
         fun render() {
@@ -2761,8 +3331,9 @@ class MainActivity : AppCompatActivity() {
                 PlayerController.positionMs.toLong()
             } else 0L
             val current = lines.indexOfLast { it.timeMs <= pos }
+            val marker = prefs.getString("lyrics_marker", "▶") ?: "▶"
             textView.text = lines.mapIndexed { i, line ->
-                if (i == current) "▶ ${line.text}" else "   ${line.text}"
+                if (i == current) "$marker ${line.text}" else "   ${line.text}"
             }.joinToString("\n")
             if (current >= 0) {
                 val y = (current * dp(28) - dp(120)).coerceAtLeast(0)
@@ -2893,6 +3464,14 @@ class MainActivity : AppCompatActivity() {
             visualizador.accentColor = playerAccent()
             visualizador.visibility =
                 if (visualizador.mode == 5 || PlayerController.current?.isVideo == true) View.GONE else View.VISIBLE
+        }
+        if (::grandeTitulo.isInitialized) {
+            val escala = prefs.getFloat("text_scale", 1f)
+            grandeTitulo.textSize = 22f * escala; grandeArtista.textSize = 16f * escala
+            grandeDatos.textSize = 13f * escala
+            grandeTitulo.typeface = appTypeface(true)
+            grandeArtista.typeface = appTypeface(prefs.getBoolean("bold_titles", false))
+            grandeDatos.typeface = appTypeface(false)
         }
         fitFullPlayer()
     }
@@ -3336,8 +3915,8 @@ class MainActivity : AppCompatActivity() {
             val holder = view.tag as? RowHolder ?: RowHolder(view).also { view.tag = it }
             val row = items[position]
             val p = palette()
-            holder.titulo.apply { text = row.title; setTextColor(p.text) }
-            holder.subtitulo.apply { text = row.subtitle; setTextColor(p.soft) }
+            holder.titulo.apply { text = row.title; setTextColor(p.text); typeface = appTypeface(prefs.getBoolean("bold_titles", false)) }
+            holder.subtitulo.apply { text = row.subtitle; setTextColor(p.soft); typeface = appTypeface(false) }
             val track = row.track
             holder.dato.apply {
                 setTextColor(p.soft)
@@ -3355,8 +3934,9 @@ class MainActivity : AppCompatActivity() {
             holder.portada.layoutParams = holder.portada.layoutParams.apply {
                 width = dp(coverDp); height = dp(coverDp)
             }
-            holder.titulo.textSize = when (estiloBib) { 1 -> 13f; 2 -> 17f; else -> 15f }
-            holder.subtitulo.textSize = if (estiloBib == 1) 11f else 12f
+            val escala = prefs.getFloat("text_scale", 1f)
+            holder.titulo.textSize = when (estiloBib) { 1 -> 13f; 2 -> 17f; else -> 15f } * escala
+            holder.subtitulo.textSize = (if (estiloBib == 1) 11f else 12f) * escala
             view.setPadding(dp(10), dp(if (estiloBib == 1) 4 else 8), dp(10), dp(if (estiloBib == 1) 4 else 8))
             if (holder.portada.visibility == View.VISIBLE) {
                 ArtworkLoader.load(this@MainActivity, track, holder.portada, if (estiloBib == 2) 288 else 144)

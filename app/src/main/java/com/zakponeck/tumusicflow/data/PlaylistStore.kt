@@ -22,6 +22,7 @@ class PlaylistStore(context: Context) {
         private const val KEY = "playlists_json"
         private const val RECENTS_KEY = "recents_json"
         private const val COUNTS_KEY = "play_counts_json"
+        private const val DESCRIPTIONS_KEY = "playlist_descriptions_json"
     }
 
     // nombre -> lista de Track serializados
@@ -93,6 +94,19 @@ class PlaylistStore(context: Context) {
 
     fun tracks(name: String): List<Track> = loadAll()[name]?.toList().orEmpty()
 
+    /** Descripciones propias de cada lista, guardadas solo en el teléfono. */
+    fun description(name: String): String = runCatching {
+        JSONObject(prefs.getString(DESCRIPTIONS_KEY, "{}") ?: "{}").optString(name)
+    }.getOrDefault("")
+
+    fun setDescription(name: String, description: String) {
+        val obj = runCatching { JSONObject(prefs.getString(DESCRIPTIONS_KEY, "{}") ?: "{}") }
+            .getOrDefault(JSONObject())
+        val clean = description.trim().take(500)
+        if (clean.isBlank()) obj.remove(name) else obj.put(name, clean)
+        prefs.edit().putString(DESCRIPTIONS_KEY, obj.toString()).apply()
+    }
+
     fun create(name: String): Boolean {
         val clean = name.trim()
         if (clean.isEmpty()) return false
@@ -134,6 +148,8 @@ class PlaylistStore(context: Context) {
         val rebuilt = mutableMapOf<String, MutableList<Track>>()
         for ((name, tracks) in map) rebuilt[if (name == old) clean else name] = tracks
         saveAll(rebuilt)
+        val desc = description(old)
+        if (desc.isNotBlank()) { setDescription(old, ""); setDescription(clean, desc) }
         return true
     }
 
@@ -142,7 +158,7 @@ class PlaylistStore(context: Context) {
         if (name == FAVORITES) return false
         val map = loadAll()
         if (map.remove(name) == null) return false
-        saveAll(map)
+        saveAll(map); setDescription(name, "")
         return true
     }
 
@@ -314,6 +330,7 @@ fun recents(): List<Track> {
             .put("playlists", prefs.getString(KEY, "{}"))
             .put("recents", prefs.getString(RECENTS_KEY, "[]"))
             .put("counts", prefs.getString(COUNTS_KEY, "{}"))
+            .put("descriptions", prefs.getString(DESCRIPTIONS_KEY, "{}"))
             .put("settings", settings.toString()).toString()
     }
 
@@ -323,6 +340,7 @@ fun recents(): List<Track> {
         val playlistsRaw = o.optString("playlists", "{}")
         val recentsRaw = o.optString("recents", "[]")
         val countsRaw = o.optString("counts", "{}")
+        val descriptionsRaw = o.optString("descriptions", "{}")
         val playlists = JSONObject(playlistsRaw)
         playlists.keys().forEach { name ->
             val arr = playlists.getJSONArray(name)
@@ -335,11 +353,14 @@ fun recents(): List<Track> {
         for (i in 0 until recents.length()) require(recents.getJSONObject(i).optString("uri").isNotBlank())
         val counts = JSONObject(countsRaw)
         counts.keys().forEach { require(counts.opt(it) is Number) }
+        val descriptions = JSONObject(descriptionsRaw)
+        descriptions.keys().forEach { require(descriptions.opt(it) is String) }
         val settingsRaw = o.optString("settings", "")
         val settings = if (settingsRaw.isBlank()) null else JSONObject(settingsRaw)
         prefs.edit().putString(KEY, playlistsRaw)
             .putString(RECENTS_KEY, recentsRaw)
-            .putString(COUNTS_KEY, countsRaw).apply()
+            .putString(COUNTS_KEY, countsRaw)
+            .putString(DESCRIPTIONS_KEY, descriptionsRaw).apply()
         cachedAll = null; cachedRecents = null; cachedCounts = null
         if (settings != null) {
             val sp = appContext.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)

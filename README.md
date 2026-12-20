@@ -193,3 +193,15 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - Menús más ligeros: adaptador reutilizable con ViewHolder, resúmenes de categoría sin ordenar cada grupo, más reproducidas con caché y clics ligados a la lista/estado visible.
 - Ecualizador revalida la sesión al mover bandas; hojas no se muestran si la Activity ya cerró.
 - Actualización encima con la misma firma consistente; no desinstalar ni borrar datos.
+
+
+## v1.4.0 — personalización tipo Symfonium, ideas sin copiar código
+
+- **Buscar ajustes:** filtro por categoría, resaltado del texto encontrado y salto directo a la opción.
+- **Packs de iconos propios básicos:** clásico, neón, minimal y retro, con forma, tamaño y etiquetas (icono/texto/ambos).
+- **Vista previa de apariencia en vivo:** Inicio, Biblioteca, Buscar, Álbum, Artista, Género y Listas con la paleta, iconos y textos actuales.
+- **Personalización de iconos, textos y letras:** fuente, tamaño, negrita; letras .lrc con tamaño, color, alineación, fondo, espaciado y marcador.
+- **Paleta guardada como tema:** guarda la paleta actual con nombre, cambia el acento, reaplica o borra paletas.
+- **Descripciones de listas:** al crear o mantener presionada una lista; se ven en Listas, viajan en la copia JSON y en la exportación M3U (`#PLAYLIST` / `#DESCRIPTION`).
+- **Visor de etiquetas:** etiquetas incrustadas leídas del archivo con MediaMetadataRetriever, datos faltantes como “sin dato” y vista de valores múltiples separados.
+- Sin Spotify. Actualización encima con la misma firma consistente; listas, favoritos y ajustes se conservan.
