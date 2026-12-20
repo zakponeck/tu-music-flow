@@ -17,6 +17,8 @@ import androidx.media3.common.C
 import androidx.media3.common.Metadata
 import androidx.media3.extractor.metadata.icy.IcyInfo
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import android.net.Uri
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackParameters
@@ -78,6 +80,8 @@ object PlayerController {
     var replayGainDb: Float? = null; private set
     var replayGainPeak: Float? = null; private set
     var sleepEndsAtMs: Long = 0L; private set
+    /** Segundos de fundido bajando volumen antes de pausar por sueño. */
+    var sleepFadeSec: Int = 10
     val sleepRemainingMs: Long get() = (sleepEndsAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
 
     val current: Track? get() = queue.getOrNull(index)
@@ -156,9 +160,9 @@ object PlayerController {
                 onSleepEnd?.invoke()
                 onChanged?.invoke()
             }
-            remaining < 10_000 && player?.isPlaying == true && !crossfading -> {
-                // Fundido suave en los últimos 10 segundos.
-                player?.volume = (remaining / 10_000f).coerceIn(0.05f, 1f)
+            remaining < sleepFadeSec * 1000L && player?.isPlaying == true && !crossfading -> {
+                // Fundido suave bajando el volumen en los últimos segundos.
+                player?.volume = (remaining / (sleepFadeSec * 1000f)).coerceIn(0.03f, 1f)
             }
         }
     }
@@ -404,6 +408,59 @@ object PlayerController {
         return exo
     }
 
+    /** Subtítulos externos elegidos/importados por URI de video: uri -> (subUri, mime). */
+    private val externalSubtitles = mutableMapOf<String, Pair<String, String>>()
+
+    fun setExternalSubtitle(videoUri: String, subtitleUri: String, mime: String) {
+        externalSubtitles[videoUri] = subtitleUri to mime
+    }
+
+    /** MediaItem con mime de contenedor (MKV/WebM/MOV/AVI/WMV) y subtítulo SRT/VTT si hay. */
+    fun mediaItemFor(track: Track): MediaItem {
+        val builder = MediaItem.Builder().setUri(track.uri).setMediaId(track.uri)
+        if (track.isVideo) {
+            val ext = track.fileName.substringAfterLast('.', "").lowercase()
+            val mime = when (ext) {
+                "mkv" -> MimeTypes.VIDEO_MATROSKA
+                "webm" -> MimeTypes.VIDEO_WEBM
+                "mov" -> MimeTypes.VIDEO_QUICK_TIME
+                "avi" -> MimeTypes.VIDEO_AVI
+                "mp4", "m4v" -> MimeTypes.VIDEO_MP4
+                "wmv" -> "video/x-ms-wmv" // ASF/WMV: Media3 no trae extractor; puede fallar según códec
+                else -> track.mimeType.takeIf { it.startsWith("video/") }
+            }
+            if (!mime.isNullOrBlank()) builder.setMimeType(mime)
+            externalSubtitles[track.uri]?.let { (subUri, subMime) ->
+                builder.setSubtitleConfigurations(listOf(
+                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUri))
+                        .setMimeType(subMime)
+                        .setLanguage("es")
+                        .setLabel("Subtítulos externos")
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build()
+                ))
+            }
+        }
+        return builder.build()
+    }
+
+    /** Adjunta subtítulo al video actual sin perder posición ni estado. */
+    fun attachSubtitleToCurrent(subtitleUri: String, mime: String): Boolean {
+        val exo = player ?: return false
+        val track = current ?: return false
+        setExternalSubtitle(track.uri, subtitleUri, mime)
+        val pos = exo.currentPosition
+        val wasPlaying = exo.isPlaying
+        exo.replaceMediaItem(index, mediaItemFor(track))
+        exo.seekTo(index, pos)
+        exo.prepare()
+        if (wasPlaying) exo.play() else exo.pause()
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+        onChanged?.invoke()
+        return true
+    }
+
     fun playQueue(context: Context, tracks: List<Track>, startIndex: Int) {
         if (tracks.isEmpty()) return
         cancelCrossfade(restoreVolume = true)
@@ -417,7 +474,7 @@ object PlayerController {
         rampGeneration++
         exo.volume = 1f
         applyWakeMode()
-        exo.setMediaItems(tracks.map { MediaItem.fromUri(it.uri) }, index, 0L)
+        exo.setMediaItems(tracks.map { mediaItemFor(it) }, index, 0L)
         exo.prepare()
         exo.play()
         applyNormalize()
@@ -433,7 +490,7 @@ object PlayerController {
         index = startIndex.coerceIn(0, tracks.lastIndex)
         exo.volume = 1f
         applyWakeMode()
-        exo.setMediaItems(tracks.map { MediaItem.fromUri(it.uri) }, index, positionMs.coerceAtLeast(0L))
+        exo.setMediaItems(tracks.map { mediaItemFor(it) }, index, positionMs.coerceAtLeast(0L))
         exo.prepare()
         exo.pause()
         onChanged?.invoke()
@@ -488,7 +545,7 @@ object PlayerController {
         standby = next
         next.addListener(listenerFor(next))
         next.volume = 0f
-        next.setMediaItems(queue.map { MediaItem.fromUri(it.uri) }, nextIndex, 0L)
+        next.setMediaItems(queue.map { mediaItemFor(it) }, nextIndex, 0L)
         // Con aleatorio, el segundo reproductor sortearía otro orden: copiar el del actual.
         if (shuffle) {
             runCatching {
@@ -611,7 +668,7 @@ object PlayerController {
         cancelCrossfade(restoreVolume = true)
         val at = (index + 1).coerceIn(0, queue.size)
         queue = queue.toMutableList().apply { add(at, track) }
-        exo.addMediaItem(at, MediaItem.fromUri(track.uri))
+        exo.addMediaItem(at, mediaItemFor(track))
         onChanged?.invoke()
         return true
     }
@@ -621,7 +678,7 @@ object PlayerController {
         if (queue.isEmpty()) return false
         cancelCrossfade(restoreVolume = true)
         queue = queue + track
-        exo.addMediaItem(MediaItem.fromUri(track.uri))
+        exo.addMediaItem(mediaItemFor(track))
         onChanged?.invoke()
         return true
     }
@@ -669,7 +726,7 @@ object PlayerController {
         val upcoming = queue.drop(index + 1).shuffled()
         queue = queue.take(index + 1) + upcoming
         exo.removeMediaItems(index + 1, exo.mediaItemCount)
-        exo.addMediaItems(upcoming.map { MediaItem.fromUri(it.uri) })
+        exo.addMediaItems(upcoming.map { mediaItemFor(it) })
         onChanged?.invoke()
         return true
     }

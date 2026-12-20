@@ -11,8 +11,8 @@ android {
         applicationId = "com.zakponeck.tumusicflow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.2.0"
+        versionCode = 26
+        versionName = "1.3.0"
     }
 
     // Firma consistente: en Actions llega por secretos (TMF_KEYSTORE_*); sin eso, debug efímero local.
@@ -63,4 +63,8 @@ dependencies {
     implementation("androidx.media:media:1.7.0") // estilo media en notificación
     implementation("androidx.media3:media3-ui:1.5.1") // PlayerView video (Apache-2.0)
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1") // streams HLS (Apache-2.0)
+    implementation("androidx.media3:media3-extractor:1.5.1") // MKV/WebM/AVI/MP4/MOV y subtítulos SRT/VTT (Apache-2.0)
+    // Chromecast Cast SDK (gratis, receptor por defecto) + botón Cast
+    implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
 }

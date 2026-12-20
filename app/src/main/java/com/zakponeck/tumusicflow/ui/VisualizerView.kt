@@ -25,9 +25,12 @@ class VisualizerView @JvmOverloads constructor(
     private val bars = FloatArray(BARS)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#4FC3F7") }
     private val rect = RectF()
-    /** 0 barras, 1 espejo, 2 círculo. */
+    /** 0 barras, 1 espejo, 2 círculo, 3 onda, 4 puntos, 5 apagado. */
     var mode: Int = 0
-        set(value) { field = value.coerceIn(0, 2); invalidate() }
+        set(value) { field = value.coerceIn(0, 5); invalidate() }
+    /** Animación suave mientras suena, aunque no haya permiso de visualizador. */
+    var playing: Boolean = false
+    private var phase: Float = 0f
     var accentColor: Int
         get() = paint.color
         set(value) { paint.color = value; invalidate() }
@@ -76,7 +79,10 @@ class VisualizerView @JvmOverloads constructor(
         super.onDraw(canvas)
         val w = width.toFloat(); val h = height.toFloat()
         if (w <= 0 || h <= 0) return
+        if (mode == 5) return
+        if (playing) { phase += 0.18f; postInvalidateDelayed(50) }
         fun level(b: Int) = if (visualizer != null) bars[b]
+            else if (playing) 0.35f + 0.30f * kotlin.math.sin(phase + b * 0.55f)
             else 0.10f + 0.05f * kotlin.math.sin(b * 0.9f)
         when (mode) {
             1 -> { // espejo desde el centro
@@ -99,6 +105,24 @@ class VisualizerView @JvmOverloads constructor(
                         cx + kotlin.math.cos(ang) * (base + len), cy + kotlin.math.sin(ang) * (base + len), paint)
                 }
                 paint.style = Paint.Style.FILL
+            }
+            3 -> { // onda continua
+                paint.strokeWidth = 5f; paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.ROUND
+                val path = android.graphics.Path()
+                for (b in 0 until BARS) {
+                    val x = w * b / (BARS - 1)
+                    val y = h / 2 - (level(b) - 0.35f) * h * 0.9f
+                    if (b == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                canvas.drawPath(path, paint)
+                paint.style = Paint.Style.FILL
+            }
+            4 -> { // puntos que laten
+                val slot = w / BARS
+                for (b in 0 until BARS) {
+                    val r = (3f + level(b) * h * 0.22f).coerceAtMost(slot * 0.45f)
+                    canvas.drawCircle(b * slot + slot / 2, h / 2, r, paint)
+                }
             }
             else -> {
                 val slot = w / BARS; val barW = slot * 0.62f

@@ -35,7 +35,9 @@ class SheetMenu(
     private val cSurface: Int,
     private val cText: Int,
     private val cSoft: Int,
-    private val cAccent: Int
+    private val cAccent: Int,
+    /** 0 hoja, 1 compacto, 2 tarjetas, 3 minimalista sin círculos. */
+    private val style: Int = 0
 ) {
     private val dialog = Dialog(context, R.style.Theme_TuMusicFlow_Sheet)
     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -124,7 +126,15 @@ class SheetMenu(
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(10), dp(20), dp(10))
+            setPadding(dp(20), dp(if (style == 1) 5 else 10), dp(20), dp(if (style == 1) 5 else 10))
+            if (style == 2) {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat(); setColor(withAlpha(cAccent, 0x14))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(dp(12), dp(4), dp(12), dp(4)) }
+            }
             val tv = TypedValue()
             if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
                 setBackgroundResource(tv.resourceId)
@@ -132,20 +142,27 @@ class SheetMenu(
             isClickable = true
             isFocusable = true
             contentDescription = listOf(title, subtitle).filter { !it.isNullOrBlank() }.joinToString(". ")
-            minimumHeight = dp(56)
+            minimumHeight = dp(if (style == 1) 44 else 56)
         }
         val tint = if (danger) Color.parseColor("#EF5350") else cAccent
         row.addView(TextView(context).apply {
-            text = icon; textSize = 18f; gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(14) }
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(withAlpha(tint, 0x26)) }
+            text = icon; textSize = if (style == 1) 15f else 18f; gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                dp(if (style == 3) 30 else if (style == 1) 34 else 40),
+                dp(if (style == 3) 30 else if (style == 1) 34 else 40)
+            ).apply { marginEnd = dp(if (style == 3) 8 else 14) }
+            if (style != 3) background = GradientDrawable().apply {
+                shape = if (style == 2) GradientDrawable.RECTANGLE else GradientDrawable.OVAL
+                if (style == 2) cornerRadius = dp(12).toFloat()
+                setColor(withAlpha(tint, 0x26))
+            }
         })
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         col.addView(TextView(context).apply {
-            text = title; textSize = 16f
+            text = title; textSize = if (style == 1) 14f else 16f
             setTextColor(if (danger) Color.parseColor("#EF5350") else cText)
         })
         if (!subtitle.isNullOrBlank()) col.addView(TextView(context).apply {

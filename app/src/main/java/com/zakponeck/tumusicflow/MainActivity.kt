@@ -173,6 +173,13 @@ class MainActivity : AppCompatActivity() {
                     ultimaEscuchaGuardadaMs = ahora
                 }
             }
+            if (::visualizador.isInitialized) visualizador.playing = PlayerController.isPlaying
+            animatePlayerPulse()
+            val curPod = PlayerController.current
+            if (curPod != null && PlayerController.isPlaying && isPodcastLike(curPod)) {
+                prefs.edit().putInt("pos_" + Integer.toHexString(curPod.uri.hashCode()),
+                    PlayerController.positionMs).apply()
+            }
             if (!seeking) {
                 val dur = PlayerController.durationMs
                 if (dur > 0) {
@@ -242,6 +249,34 @@ class MainActivity : AppCompatActivity() {
         } else toast("No se pudo usar esa imagen")
     }
 
+    private val importSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        val track = PlayerController.current
+        if (uri == null || track == null || !track.isVideo) return@registerForActivityResult
+        runCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val name = uri.toString().lowercase()
+        val mime = if (name.contains(".vtt")) "text/vtt" else "application/x-subrip"
+        prefs.edit().putString("sub_" + Integer.toHexString(track.uri.hashCode()), uri.toString())
+            .putString("submime_" + Integer.toHexString(track.uri.hashCode()), mime).apply()
+        if (PlayerController.attachSubtitleToCurrent(uri.toString(), mime)) {
+            toast("Subtítulos externos activados 💬")
+        } else toast("No se pudieron adjuntar los subtítulos")
+    }
+    private val exportM3u = registerForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val text = buildString {
+            append("#EXTM3U\n")
+            store.names().forEach { name ->
+                store.tracks(name).forEach { t ->
+                    append("#EXTINF:${t.durationMs / 1000},${t.artist} - ${t.title}\n${t.uri}\n")
+                }
+            }
+        }
+        runCatching { contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } }
+            .onSuccess { toast("Listas exportadas en M3U 📋") }
+            .onFailure { toast("No se pudo exportar el M3U") }
+    }
     private val exportBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         runCatching { contentResolver.openOutputStream(uri)?.use { it.write(store.exportJson().toByteArray()) } }
@@ -323,6 +358,7 @@ class MainActivity : AppCompatActivity() {
         marcoVideo = findViewById(R.id.marcoVideo); indicadorVideo = findViewById(R.id.indicadorVideo)
         filaVideoOpciones = findViewById(R.id.filaVideoOpciones); visualizador = findViewById(R.id.visualizador)
         setupVideoGestures()
+        setupPlayerGestures()
         radio = mergedRadio()
 
         findViewById<Button>(R.id.navInicio).setOnClickListener { go(Tab.INICIO) }
@@ -349,6 +385,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.ajAcerca).setOnClickListener { showAbout() }
         findViewById<Button>(R.id.btnPersonalizarInicio).setOnClickListener { showHomeCustomize() }
         findViewById<Button>(R.id.btnAjustes).setOnClickListener { showMainMenu() }
+        findViewById<androidx.mediarouter.app.MediaRouteButton>(R.id.btnCast)?.let { btn ->
+            com.zakponeck.tumusicflow.cast.CastManager.setupRouteButton(this, btn)
+        }
         btnAccion1.setOnClickListener { onAction1() }
         btnAccion2.setOnClickListener { onAction2() }
         findViewById<Button>(R.id.btnAtras).setOnClickListener { goBack() }
@@ -447,6 +486,8 @@ class MainActivity : AppCompatActivity() {
                 lastRecentUri = cur.uri; if (!cur.isVideo) { store.addRecent(cur); store.incrementPlay(cur) }
                 if (tab == Tab.INICIO) refresh()
             }
+            applyGenreEq(cur)
+            maybeAttachSavedSubtitle(cur)
             applyEqualizerSettings()
             saveLastQueue()
             updatePlayerUi()
@@ -460,6 +501,7 @@ class MainActivity : AppCompatActivity() {
             prefs.getInt("eq_loudness_mb", 0),
             prefs.getInt("eq_reverb", 0)
         )
+        PlayerController.sleepFadeSec = prefs.getInt("sleep_fade_sec", 10)
         PlayerController.onSleepEnd = { runOnUiThread { toast("Temporizador de sueño: reproducción pausada 🌙") } }
         PlayerController.onError = { track -> runOnUiThread {
             toast(getString(if (track?.isRadio == true) R.string.error_radio else R.string.error_local))
@@ -492,7 +534,14 @@ class MainActivity : AppCompatActivity() {
         if (::store.isInitialized && escuchaPendienteMs > 0L) {
             store.addListenMs(escuchaPendienteMs); escuchaPendienteMs = 0L
         }
-        saveLastQueue(force = true); handler.removeCallbacks(ticker); super.onPause()
+        saveLastQueue(force = true); handler.removeCallbacks(ticker)
+        if (::store.isInitialized && prefs.getBoolean("backup_auto", false)) {
+            runCatching {
+                java.io.File(filesDir, "copia-automatica.json").writeText(store.exportJson())
+                prefs.edit().putLong("backup_auto_fecha", System.currentTimeMillis()).apply()
+            }
+        }
+        super.onPause()
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -506,6 +555,7 @@ class MainActivity : AppCompatActivity() {
         // No fugar la Activity: el controlador es objeto global.
         PlayerController.onChanged = null
         PlayerController.onError = null
+        PlayerController.sleepFadeSec = prefs.getInt("sleep_fade_sec", 10)
         PlayerController.onSleepEnd = null
         showSystemBars()
         super.onDestroy()
@@ -615,7 +665,7 @@ class MainActivity : AppCompatActivity() {
     private fun openFullPlayer() {
         if (PlayerController.current == null) { toast("Elige una canción y luego toca el reproductor para abrirlo en grande 🎵"); return }
         if (panelGrande.visibility == View.VISIBLE) { updatePlayerUi(); return }
-        panelGrande.visibility = View.VISIBLE; fitFullPlayer(); updatePlayerUi()
+        panelGrande.visibility = View.VISIBLE; fitFullPlayer(); updatePlayerUi(); applyPlayerStyle()
         applyImmersive()
         panelGrande.alpha = 0f; panelGrande.translationY = 90f; panelGrande.scaleX = 0.97f; panelGrande.scaleY = 0.97f
         panelGrande.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
@@ -659,7 +709,11 @@ class MainActivity : AppCompatActivity() {
         // Alto fijo aprox: cabecera, visualizador, títulos, progreso, controles y acciones.
         val fixed = dp(if (landscape) 300 else 338)
         val byHeight = panelH - fixed
-        val size = minOf(byWidth, byHeight).coerceIn(dp(170), byWidth.coerceAtLeast(dp(170)))
+        val factor = when (prefs.getString("portada_tamano", "grande")) {
+            "chica" -> 0.62f; "mediana" -> 0.82f; "completa" -> 1.12f; else -> 1f
+        }
+        val size = (minOf(byWidth, byHeight) * factor).toInt()
+            .coerceIn(dp(140), byWidth.coerceAtLeast(dp(140)))
         if (grandePortada.layoutParams.width != size) {
             grandePortada.layoutParams = grandePortada.layoutParams.apply {
                 width = size; height = size
@@ -669,9 +723,9 @@ class MainActivity : AppCompatActivity() {
     }
     private fun attachVisualizer() {
         if (PlayerController.current?.isVideo == true) { visualizador.visibility = View.GONE; return }
-        visualizador.visibility = View.VISIBLE
-        visualizador.accentColor = palette().accent
         visualizador.mode = prefs.getInt("vis_modo", 0)
+        visualizador.visibility = if (visualizador.mode == 5) View.GONE else View.VISIBLE
+        visualizador.accentColor = playerAccent()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             visualizador.attach(PlayerController.audioSessionId)
         } else {
@@ -893,7 +947,21 @@ class MainActivity : AppCompatActivity() {
         }
         sheet().title("Pistas del video")
             .item("🎧", "Pista de audio", "Idioma o comentario") { showTrackPicker(C.TRACK_TYPE_AUDIO) }
-            .item("💬", "Subtítulos", "Incrustados en el archivo") { showTrackPicker(C.TRACK_TYPE_TEXT) }
+            .item("💬", "Subtítulos", "Incrustados o archivo .srt/.vtt junto al video") { showTrackPicker(C.TRACK_TYPE_TEXT) }
+            .item("📄", "Cargar subtítulos .srt / .vtt", "Archivo externo para este video") {
+                importSubtitle.launch(arrayOf("*/*"))
+            }
+            .item("🔎", "Buscar subtítulo junto al video", "Mismo nombre .srt o .vtt") {
+                val t = PlayerController.current
+                if (t != null) Thread {
+                    val found = MusicRepository.findSidecarSubtitle(this, t)
+                    runOnUiThread {
+                        if (found != null && PlayerController.attachSubtitleToCurrent(found.first, found.second)) {
+                            toast("Subtítulo junto al video activado 💬")
+                        } else toast("No encontré .srt/.vtt con el mismo nombre")
+                    }
+                }.start()
+            }
             .show()
     }
 
@@ -965,7 +1033,7 @@ class MainActivity : AppCompatActivity() {
     private fun onAction1() {
         when (tab) {
             Tab.BIBLIOTECA -> {
-                val ordenes = listOf("TITULO", "ARTISTA", "ALBUM", "ANO", "DURACION")
+                val ordenes = listOf("TITULO", "ARTISTA", "ALBUM", "ANO", "DURACION", "GENERO", "CARPETA", "RECIENTE", "TAMANO")
                 val actual = prefs.getString("orden", "TITULO") ?: "TITULO"
                 val siguiente = ordenes[(ordenes.indexOf(actual) + 1).mod(ordenes.size)]
                 prefs.edit().putString("orden", siguiente).apply()
@@ -1049,6 +1117,10 @@ class MainActivity : AppCompatActivity() {
         "ALBUM" -> list.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber % 1000 }, { it.title.lowercase() }))
         "ANO" -> list.sortedWith(compareByDescending<Track> { it.year }.thenBy { it.title.lowercase() })
         "DURACION" -> list.sortedByDescending { it.durationMs }
+        "GENERO" -> list.sortedWith(compareBy({ it.genre.lowercase() }, { it.artist.lowercase() }, { it.title.lowercase() }))
+        "CARPETA" -> list.sortedWith(compareBy({ it.folder.lowercase() }, { it.title.lowercase() }))
+        "RECIENTE" -> list.sortedByDescending { it.id.filter { c -> c.isDigit() }.toLongOrNull() ?: 0L }
+        "TAMANO" -> list.sortedByDescending { it.sizeBytes }
         else -> list.sortedBy { it.title.lowercase() }
     }
 
@@ -2131,12 +2203,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSleepTimer() {
-        val mins = listOf(0, 5, 10, 15, 30, 45, 60, 90)
-        showChoiceSheet("Temporizador de sueño 🌙", "Al terminar baja el volumen suave y pausa. No se guarda si cierras la app.",
-            mins.map { if (it == 0) "Apagado" else "$it minutos" }, -1) { i ->
-            PlayerController.setSleepTimer(mins[i])
-            toast(if (mins[i] == 0) "Temporizador apagado" else "Se pausará en ${mins[i]} minutos 🌙")
-        }
+        val fade = prefs.getInt("sleep_fade_sec", 10)
+        sheet().title("Temporizador de sueño 🌙", "Al terminar baja el volumen suave y pausa")
+            .item("⏱", "Duración", null,
+                trailing = if (PlayerController.sleepRemainingMs > 0)
+                    "~${PlayerController.sleepRemainingMs / 60000} min" else "Apagado") {
+                val mins = listOf(0, 5, 10, 15, 30, 45, 60, 90, 120)
+                showChoiceSheet("Duración del sueño", null,
+                    mins.map { if (it == 0) "Apagado" else "$it minutos" }, -1) { i ->
+                    PlayerController.setSleepTimer(mins[i])
+                    toast(if (mins[i] == 0) "Temporizador apagado" else "Se pausará en ${mins[i]} minutos 🌙")
+                }
+            }
+            .item("🔉", "Bajar volumen al final", "Fundido suave antes de pausar", trailing = "$fade s") {
+                val secs = listOf(5, 10, 30, 60, 120)
+                showChoiceSheet("Bajar volumen al final", null,
+                    secs.map { "$it segundos" }, secs.indexOf(fade)) { i ->
+                    prefs.edit().putInt("sleep_fade_sec", secs[i]).apply()
+                    PlayerController.sleepFadeSec = secs[i]
+                    toast("El volumen bajará durante ${secs[i]} s 🌙")
+                }
+            }
+            .item("➕", "Extender 10 minutos") {
+                val actual = PlayerController.sleepRemainingMs
+                PlayerController.setSleepTimer(((actual / 60000).toInt() + 10).coerceAtLeast(10))
+                toast("Sueño extendido 10 minutos 🌙")
+            }
+            .show()
     }
 
     private fun showTrackData(t: Track) {
@@ -2180,6 +2273,14 @@ class MainActivity : AppCompatActivity() {
         "morado" -> Palette(Color.parseColor("#1B102E"), Color.parseColor("#2C1B4D"), Color.WHITE, Color.parseColor("#C9B8E8"), Color.parseColor("#BA68C8"))
         "verde" -> Palette(Color.parseColor("#0C1F18"), Color.parseColor("#173529"), Color.WHITE, Color.parseColor("#A9CBBB"), Color.parseColor("#2ECC71"))
         "naranja" -> Palette(Color.parseColor("#211408"), Color.parseColor("#38220F"), Color.WHITE, Color.parseColor("#E4C39A"), Color.parseColor("#FF9800"))
+        "amoled" -> Palette(Color.BLACK, Color.parseColor("#0A0A0A"), Color.WHITE, Color.parseColor("#9E9E9E"), Color.parseColor("#00E5FF"))
+        "rosa" -> Palette(Color.parseColor("#2A0E1E"), Color.parseColor("#43172F"), Color.WHITE, Color.parseColor("#F3B8D4"), Color.parseColor("#FF5CA8"))
+        "rojo" -> Palette(Color.parseColor("#240B0B"), Color.parseColor("#3D1212"), Color.WHITE, Color.parseColor("#E8AAAA"), Color.parseColor("#FF5252"))
+        "azul" -> Palette(Color.parseColor("#081426"), Color.parseColor("#12263F"), Color.WHITE, Color.parseColor("#A9C6E8"), Color.parseColor("#40A9FF"))
+        "turquesa" -> Palette(Color.parseColor("#06201E"), Color.parseColor("#0E3633"), Color.WHITE, Color.parseColor("#A7DDD8"), Color.parseColor("#1DE9C3"))
+        "dorado" -> Palette(Color.parseColor("#211A05"), Color.parseColor("#382D0E"), Color.WHITE, Color.parseColor("#E8D9A0"), Color.parseColor("#FFC400"))
+        "gris" -> Palette(Color.parseColor("#161616"), Color.parseColor("#262626"), Color.parseColor("#F5F5F5"), Color.parseColor("#BDBDBD"), Color.parseColor("#E0E0E0"))
+        "claro_rosa" -> Palette(Color.parseColor("#FFF3F8"), Color.WHITE, Color.parseColor("#3A1226"), Color.parseColor("#8A5A72"), Color.parseColor("#E91E63"))
         else -> Palette(Color.parseColor("#0E1220"), Color.parseColor("#1A2138"), Color.parseColor("#F2F5FA"), Color.parseColor("#9AA7BD"), Color.parseColor("#4FC3F7"))
     }
 
@@ -2314,6 +2415,11 @@ class MainActivity : AppCompatActivity() {
                 PlayerController.current?.let { showLyrics(it) } ?: toast("Elige una canción primero")
             }
             .item("📊", "Estadísticas de escucha") { showStats() }
+            .item("🎙", "Podcast y audiolibros", "Marcadores y velocidad") { showPodcasts() }
+            .item("🚗", "Modo coche", "Botones grandes") { showCarMode() }
+            .item("📺", "Enviar a Chromecast", "Música, video o radio") { showCast() }
+            .item("🎨", "Personalizar reproductor", "Visualizador, fondo, botones, animaciones") { showPlayerCustomize() }
+            .item("🧹", "Duplicados", "Canciones repetidas en tu biblioteca") { showDuplicates() }
             .item("ℹ", "Datos de la canción actual") {
                 PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
             }
@@ -2325,7 +2431,7 @@ class MainActivity : AppCompatActivity() {
     /** Hoja inferior propia con los colores del tema actual. */
     private fun sheet(): SheetMenu {
         val p = palette()
-        return SheetMenu(this, p.surface, p.text, p.soft, p.accent)
+        return SheetMenu(this, p.surface, p.text, p.soft, p.accent, prefs.getInt("estilo_menu", 0))
     }
 
     /** Hoja con una lista de opciones; marca la elegida con ✓. */
@@ -2509,14 +2615,22 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cerrar", null).show()
     }
     private fun showBackup() {
-        dlg().setTitle("Copia de seguridad")
-            .setMessage("Guarda listas, favoritos, recientes, conteos y ajustes (tema, efectos, radios importadas) en un archivo JSON tuyo. No incluye tu música ni sale a internet. Al importar se valida antes de tocar nada.")
-            .setPositiveButton("Exportar") { _, _ -> exportBackup.launch("tu-music-flow-copia.json") }
-            .setNeutralButton("Importar") { _, _ -> importBackup.launch(arrayOf("application/json", "*/*")) }
-            .setNegativeButton("Cerrar", null).show()
+        val auto = prefs.getBoolean("backup_auto", false)
+        val fecha = prefs.getLong("backup_auto_fecha", 0L)
+        sheet().title("Copia de seguridad", "Listas, favoritos, recientes, conteos y ajustes. No incluye tu música.")
+            .item("☁", "Exportar copia JSON") { exportBackup.launch("tu-music-flow-copia.json") }
+            .item("📥", "Importar copia JSON") { importBackup.launch(arrayOf("application/json", "*/*")) }
+            .item("📋", "Exportar listas en M3U", "Para otros reproductores") {
+                exportM3u.launch("tu-music-flow-listas.m3u")
+            }
+            .toggle("🔁", "Copia automática al salir",
+                if (fecha > 0) "Última: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(fecha))}"
+                else "Se guarda dentro de la app cada vez que sales",
+                checked = auto) { on -> prefs.edit().putBoolean("backup_auto", on).apply() }
+            .show()
     }
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v0.9.6")
+        dlg().setTitle("Tu Music Flow v1.3.0")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
@@ -2528,13 +2642,41 @@ class MainActivity : AppCompatActivity() {
         sheet().title("Personalización", "Tema, inicio y mantenimiento")
             .section("Apariencia")
             .item("🎨", "Tema", null, trailing = tema.replaceFirstChar { it.uppercase() }) {
-                val temas = listOf("oscuro", "claro", "morado", "verde", "naranja")
+                val temas = listOf("oscuro", "amoled", "claro", "claro_rosa", "morado", "verde",
+                    "naranja", "rosa", "rojo", "azul", "turquesa", "dorado", "gris")
                 showChoiceSheet("Tema", null, temas.map { it.replaceFirstChar { c -> c.uppercase() } }, temas.indexOf(tema)) { i ->
                     prefs.edit().putString("tema", temas[i]).apply(); applyTheme(); refresh()
                 }
             }
             .toggle("🖼", "Portadas en la lista", null, checked = prefs.getBoolean("portadas", true)) { on ->
                 prefs.edit().putBoolean("portadas", on).apply(); refresh()
+            }
+            .item("🎨", "Personalizar reproductor", "Visualizador, fondo, botones, portada, animaciones", trailing = "›") {
+                showPlayerCustomize()
+            }
+            .item("☰", "Estilo de menú", null,
+                trailing = listOf("Hoja", "Compacto", "Tarjetas", "Minimalista")[prefs.getInt("estilo_menu", 0)]) {
+                val estilos = listOf("Hoja clásica", "Compacto", "Tarjetas", "Minimalista")
+                showChoiceSheet("Estilo de menú", null, estilos, prefs.getInt("estilo_menu", 0)) { i ->
+                    prefs.edit().putInt("estilo_menu", i).apply(); showSettings()
+                }
+            }
+            .item("🗂", "Organización de biblioteca", null,
+                trailing = listOf("Lista", "Compacta", "Portadas grandes", "Solo texto")[prefs.getInt("estilo_biblioteca", 0)]) {
+                val estilos = listOf("Lista", "Compacta", "Portadas grandes", "Solo texto")
+                showChoiceSheet("Organización de biblioteca", "Cómo se ven las canciones en las listas",
+                    estilos, prefs.getInt("estilo_biblioteca", 0)) { i ->
+                    prefs.edit().putInt("estilo_biblioteca", i).apply(); refresh(); showSettings()
+                }
+            }
+            .item("↕", "Orden de canciones", null,
+                trailing = (prefs.getString("orden", "TITULO") ?: "TITULO").lowercase()) {
+                val ordenes = listOf("TITULO", "ARTISTA", "ALBUM", "ANO", "DURACION", "GENERO", "CARPETA", "RECIENTE", "TAMANO")
+                val etiquetas = listOf("Título", "Artista", "Álbum", "Año", "Duración", "Género", "Carpeta", "Recientes", "Tamaño")
+                showChoiceSheet("Orden de canciones", null, etiquetas,
+                    ordenes.indexOf(prefs.getString("orden", "TITULO"))) { i ->
+                    prefs.edit().putString("orden", ordenes[i]).apply(); refresh(); showSettings()
+                }
             }
             .item("🔠", "Letra grande", "La pantalla se reinicia para aplicarla",
                 trailing = if (prefs.getBoolean("letra_grande", false)) "Sí" else "No") {
@@ -2560,6 +2702,8 @@ class MainActivity : AppCompatActivity() {
             .item("🎚", "Ecualizador y efectos", null,
                 trailing = if (prefs.getBoolean("eq_enabled", false)) "Activado" else "Apagado") { showEqualizer() }
             .item("▶", "Reproducción", "Crossfade, velocidad, fundidos") { showPlaybackSettings() }
+            .item("🎚", "Ecualizador por género", null,
+                trailing = if (prefs.getBoolean("eq_genero_on", false)) "Activado" else "Apagado") { showGenreEq() }
             .section("Mantenimiento")
             .item("🔄", "Refrescar biblioteca") { loadLibrary(); toast("Refrescando biblioteca 🔄") }
             .item("🧹", "Borrar caché", "Tus listas, favoritos y ajustes no se borran") { askClearCache() }
@@ -2695,6 +2839,412 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    // ---------- v1.3.0: personalización, podcast, coche, duplicados, gestos ----------
+    private fun playerAccent(): Int = when (prefs.getString("reproductor_acento", "tema")) {
+        "cian" -> Color.parseColor("#00E5FF"); "rosa" -> Color.parseColor("#FF5CA8")
+        "verde" -> Color.parseColor("#2ECC71"); "naranja" -> Color.parseColor("#FF9800")
+        "morado" -> Color.parseColor("#BA68C8"); "dorado" -> Color.parseColor("#FFC400")
+        "rojo" -> Color.parseColor("#FF5252"); else -> palette().accent
+    }
+
+    private fun applyPlayerStyle() {
+        if (!::panelGrande.isInitialized) return
+        val p = palette()
+        val fondo = prefs.getString("reproductor_fondo", "tema")
+        val fondoView = findViewById<ImageView>(R.id.fondoGrande)
+        when (fondo) {
+            "portada" -> {
+                panelGrande.setBackgroundColor(Color.TRANSPARENT)
+                fondoView?.visibility = if (panelGrande.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+                fondoView?.alpha = 0.38f
+                ArtworkLoader.load(this, PlayerController.current, fondoView ?: grandePortada, 360)
+            }
+            "negro" -> { fondoView?.visibility = View.GONE; panelGrande.setBackgroundColor(Color.BLACK) }
+            "acento" -> {
+                fondoView?.visibility = View.GONE
+                panelGrande.background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf((playerAccent() and 0x00FFFFFF) or 0x55000000, p.bg)
+                )
+            }
+            else -> { fondoView?.visibility = View.GONE; panelGrande.setBackgroundColor(p.bg) }
+        }
+        // Forma de botones: redondo, cuadrado o píldora
+        val radio = when (prefs.getString("botones_forma", "redondo")) {
+            "cuadrado" -> dp(8).toFloat(); "pildora" -> dp(32).toFloat(); else -> dp(64).toFloat()
+        }
+        if (::btnPlayGrande.isInitialized) {
+            btnPlayGrande.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE; cornerRadius = radio; setColor(playerAccent())
+            }
+            btnPlayGrande.setTextColor(Color.WHITE)
+        }
+        btnPlay.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE; cornerRadius = radio; setColor(playerAccent())
+        }
+        btnPlay.setTextColor(Color.WHITE)
+        val izquierda = prefs.getBoolean("titulos_izquierda", false)
+        if (::grandeTitulo.isInitialized) {
+            val g = if (izquierda) android.view.Gravity.START else android.view.Gravity.CENTER
+            grandeTitulo.gravity = g; grandeArtista.gravity = g; grandeDatos.gravity = g
+        }
+        if (::visualizador.isInitialized) {
+            visualizador.mode = prefs.getInt("vis_modo", 0)
+            visualizador.accentColor = playerAccent()
+            visualizador.visibility =
+                if (visualizador.mode == 5 || PlayerController.current?.isVideo == true) View.GONE else View.VISIBLE
+        }
+        fitFullPlayer()
+    }
+
+    private fun animatePlayerPulse() {
+        if (!::grandePortada.isInitialized || panelGrande.visibility != View.VISIBLE) return
+        val modo = prefs.getString("reproductor_animacion", "suave")
+        if (!PlayerController.isPlaying || modo == "ninguna") {
+            if (grandePortada.scaleX != 1f) { grandePortada.scaleX = 1f; grandePortada.scaleY = 1f }
+            grandePortada.translationY = 0f
+            return
+        }
+        val t = System.currentTimeMillis() / 1000.0
+        when (modo) {
+            "latido" -> {
+                val s = 1f + 0.022f * kotlin.math.sin(t * 4.4).toFloat()
+                grandePortada.scaleX = s; grandePortada.scaleY = s
+            }
+            "flotante" -> grandePortada.translationY = (kotlin.math.sin(t * 1.8) * dp(5)).toFloat()
+            "brillo" -> grandePortada.alpha = 0.88f + 0.12f * kotlin.math.sin(t * 2.6).toFloat()
+            else -> { // suave
+                val s = 1f + 0.008f * kotlin.math.sin(t * 2.0).toFloat()
+                grandePortada.scaleX = s; grandePortada.scaleY = s
+            }
+        }
+    }
+
+    private fun showPlayerCustomize() {
+        fun choice(titulo: String, key: String, valores: List<String>, etiquetas: List<String>, def: String) {
+            val actual = prefs.getString(key, def) ?: def
+            showChoiceSheet(titulo, null, etiquetas, valores.indexOf(actual)) { i ->
+                prefs.edit().putString(key, valores[i]).apply(); applyPlayerStyle(); showPlayerCustomize()
+            }
+        }
+        sheet().title("Personalizar reproductor", "A tu voluntad, estilo Poweramp")
+            .section("Visualizador")
+            .item("📊", "Estilo del visualizador", null,
+                trailing = listOf("Barras", "Espejo", "Círculo", "Onda", "Puntos", "Apagado")[prefs.getInt("vis_modo", 0)]) {
+                val modos = listOf("Barras", "Espejo", "Círculo", "Onda", "Puntos que laten", "Apagado")
+                showChoiceSheet("Visualizador", null, modos, prefs.getInt("vis_modo", 0)) { i ->
+                    prefs.edit().putInt("vis_modo", i).apply(); applyPlayerStyle(); attachVisualizer(); showPlayerCustomize()
+                }
+            }
+            .section("Fondo y color")
+            .item("🖼", "Fondo del reproductor", null,
+                trailing = mapOf("tema" to "Tema", "portada" to "Portada borrosa", "negro" to "Negro", "acento" to "Degradado")[
+                    prefs.getString("reproductor_fondo", "tema")] ?: "Tema") {
+                choice("Fondo del reproductor", "reproductor_fondo",
+                    listOf("tema", "portada", "negro", "acento"),
+                    listOf("Color del tema", "Portada borrosa de fondo", "Negro AMOLED", "Degradado de acento"), "tema")
+            }
+            .item("🎨", "Color de acento", null,
+                trailing = (prefs.getString("reproductor_acento", "tema") ?: "tema").replaceFirstChar { it.uppercase() }) {
+                choice("Color de acento", "reproductor_acento",
+                    listOf("tema", "cian", "rosa", "verde", "naranja", "morado", "dorado", "rojo"),
+                    listOf("Del tema", "Cian neón", "Rosa", "Verde", "Naranja", "Morado", "Dorado", "Rojo"), "tema")
+            }
+            .section("Botones y portada")
+            .item("⏯", "Forma de botones", null,
+                trailing = (prefs.getString("botones_forma", "redondo") ?: "redondo").replaceFirstChar { it.uppercase() }) {
+                choice("Forma de botones", "botones_forma",
+                    listOf("redondo", "pildora", "cuadrado"),
+                    listOf("Redondo", "Píldora", "Cuadrado suave"), "redondo")
+            }
+            .item("💿", "Tamaño de portada", null,
+                trailing = (prefs.getString("portada_tamano", "grande") ?: "grande").replaceFirstChar { it.uppercase() }) {
+                choice("Tamaño de portada", "portada_tamano",
+                    listOf("chica", "mediana", "grande", "completa"),
+                    listOf("Chica", "Mediana", "Grande", "Completa"), "grande")
+            }
+            .toggle("⬅", "Títulos a la izquierda", null,
+                checked = prefs.getBoolean("titulos_izquierda", false)) { on ->
+                prefs.edit().putBoolean("titulos_izquierda", on).apply(); applyPlayerStyle()
+            }
+            .section("Animación al escuchar")
+            .item("✨", "Animación de la portada", null,
+                trailing = (prefs.getString("reproductor_animacion", "suave") ?: "suave").replaceFirstChar { it.uppercase() }) {
+                choice("Animación al escuchar", "reproductor_animacion",
+                    listOf("ninguna", "suave", "latido", "flotante", "brillo"),
+                    listOf("Ninguna", "Suave", "Latido", "Flotante", "Brillo"), "suave")
+            }
+            .toggle("👆", "Gestos en la portada",
+                "Desliza para cambiar, doble toque pausa, arriba/abajo volumen",
+                checked = prefs.getBoolean("gestos_reproductor", true)) { on ->
+                prefs.edit().putBoolean("gestos_reproductor", on).apply()
+            }
+            .show()
+    }
+
+    @Suppress("ClickableViewAccessibility")
+    private fun setupPlayerGestures() {
+        var downX = 0f; var downY = 0f; var lastTap = 0L
+        grandePortada.setOnTouchListener { _, event ->
+            if (!prefs.getBoolean("gestos_reproductor", true)) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; true }
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - downX; val dy = event.y - downY
+                    val umbral = dp(56).toFloat()
+                    when {
+                        dx < -umbral && kotlin.math.abs(dx) > kotlin.math.abs(dy) -> PlayerController.next()
+                        dx > umbral && kotlin.math.abs(dx) > kotlin.math.abs(dy) -> PlayerController.previous()
+                        dy < -umbral -> adjustVolume(1)
+                        dy > umbral -> adjustVolume(-1)
+                        else -> {
+                            val now = System.currentTimeMillis()
+                            if (now - lastTap < 320) { PlayerController.toggle(); lastTap = 0L }
+                            else lastTap = now
+                        }
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    private fun adjustVolume(delta: Int) {
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audio.adjustStreamVolume(
+            AudioManager.STREAM_MUSIC,
+            if (delta > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+            AudioManager.FLAG_SHOW_UI
+        )
+    }
+
+    private fun isPodcastLike(t: Track): Boolean =
+        !t.isRadio && !t.isVideo && (t.durationMs >= 20 * 60_000L ||
+            t.genre.contains("podcast", true) || t.genre.contains("audiolibro", true) ||
+            t.folder.contains("podcast", true) || t.folder.contains("audiolibro", true) ||
+            t.folder.contains("audiobook", true))
+
+    private fun showPodcasts() {
+        val largos = library.filter { isPodcastLike(it) }.sortedByDescending { it.durationMs }
+        val sh = sheet().title("🎙 Podcast y audiolibros",
+            "Pistas largas de tu teléfono; se guarda dónde ibas")
+        val cur = PlayerController.current
+        if (cur != null && isPodcastLike(cur)) {
+            sh.section("Ahora")
+                .item("🔖", "Guardar marcador aquí", formatTime(PlayerController.positionMs.toLong())) {
+                    addBookmark(cur, PlayerController.positionMs)
+                }
+                .item("📑", "Marcadores de esta pista") { showBookmarks(cur) }
+                .item("⏩", "Velocidad", null, trailing = "${prefs.getFloat("speed", 1f)}x") {
+                    val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+                    showChoiceSheet("Velocidad", null, speeds.map { "${it}x" },
+                        speeds.indexOfFirst { kotlin.math.abs(it - prefs.getFloat("speed", 1f)) < 0.01f }) { i ->
+                        prefs.edit().putFloat("speed", speeds[i]).apply(); applyPlaybackSettings()
+                        toast("Velocidad ${speeds[i]}x")
+                    }
+                }
+        }
+        sh.section("Tus pistas largas (${largos.size})")
+        if (largos.isEmpty()) {
+            sh.item("ℹ", "Sin podcast ni audiolibros",
+                "Aparecen aquí las pistas de más de 20 minutos o en carpetas podcast/audiolibros") {}
+        }
+        largos.take(40).forEach { t ->
+            val pos = prefs.getInt("pos_" + Integer.toHexString(t.uri.hashCode()), 0)
+            sh.item("🎙", t.title,
+                listOf(formatTime(t.durationMs), if (pos > 0) "ibas en ${formatTime(pos.toLong())}" else "")
+                    .filter { it.isNotBlank() }.joinToString(" · ")) {
+                playAndOpen(largos, largos.indexOf(t))
+                if (pos > 5_000) handler.postDelayed({ PlayerController.seekTo(pos) }, 700)
+            }
+        }
+        sh.show()
+    }
+
+    private fun bookmarksKey(t: Track) = "marc_" + Integer.toHexString(t.uri.hashCode())
+    private fun addBookmark(t: Track, posMs: Int) {
+        val actual = prefs.getString(bookmarksKey(t), "").orEmpty()
+        val nuevo = (actual.split(";").filter { it.isNotBlank() } + posMs.toString())
+            .distinct().joinToString(";")
+        prefs.edit().putString(bookmarksKey(t), nuevo).apply()
+        toast("Marcador guardado en ${formatTime(posMs.toLong())} 🔖")
+    }
+    private fun showBookmarks(t: Track) {
+        val marcas = prefs.getString(bookmarksKey(t), "").orEmpty()
+            .split(";").mapNotNull { it.toIntOrNull() }.sorted()
+        val sh = sheet().title("📑 Marcadores", t.title)
+        if (marcas.isEmpty()) sh.item("ℹ", "Sin marcadores todavía", "Guarda uno desde Podcast y audiolibros") {}
+        marcas.forEach { pos ->
+            sh.item("🔖", formatTime(pos.toLong()), "Toca para saltar ahí") {
+                if (PlayerController.current?.uri != t.uri) playAndOpen(listOf(t), 0)
+                handler.postDelayed({ PlayerController.seekTo(pos) }, 500)
+            }
+        }
+        if (marcas.isNotEmpty()) sh.item("🗑", "Borrar marcadores", null, danger = true) {
+            prefs.edit().remove(bookmarksKey(t)).apply(); toast("Marcadores borrados")
+        }
+        sh.show()
+    }
+
+    private fun showCarMode() {
+        val p = palette()
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(20)); setBackgroundColor(Color.BLACK)
+        }
+        val titulo = TextView(this).apply {
+            textSize = 30f; setTextColor(Color.WHITE); gravity = android.view.Gravity.CENTER
+            setTypeface(null, Typeface.BOLD); maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val artista = TextView(this).apply {
+            textSize = 18f; setTextColor(p.soft); gravity = android.view.Gravity.CENTER; maxLines = 1
+        }
+        fun bigBtn(texto: String, onClick: () -> Unit) = Button(this).apply {
+            text = texto; textSize = 34f; minHeight = dp(110)
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, dp(110), 1f)
+                .apply { setMargins(dp(6), dp(6), dp(6), dp(6)) }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat(); setColor(p.surface)
+            }
+            setTextColor(Color.WHITE)
+            setOnClickListener { onClick() }
+        }
+        lateinit var btnPlayCar: Button
+        fun refreshCar() {
+            titulo.text = PlayerController.current?.title ?: "Elige una canción"
+            artista.text = PlayerController.current?.subtitle.orEmpty()
+            btnPlayCar.text = if (PlayerController.isPlaying) "⏸" else "▶"
+        }
+        val fila = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        fila.addView(bigBtn("⏮") { PlayerController.previous(); handler.postDelayed({ refreshCar() }, 350) })
+        btnPlayCar = bigBtn("▶") {
+            if (PlayerController.current == null && library.isNotEmpty()) {
+                playAndOpen(library, Random.nextInt(library.size))
+            } else PlayerController.toggle()
+            handler.postDelayed({ refreshCar() }, 350)
+        }
+        fila.addView(btnPlayCar)
+        fila.addView(bigBtn("⏭") { PlayerController.next(); handler.postDelayed({ refreshCar() }, 350) })
+        val fila2 = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        fila2.addView(bigBtn("🔀") {
+            PlayerController.shuffle = !PlayerController.shuffle
+            toast(if (PlayerController.shuffle) "Aleatorio activado" else "Aleatorio apagado")
+        })
+        fila2.addView(bigBtn("⭐") {
+            PlayerController.current?.let { t ->
+                if (store.isFavorite(t)) store.removeFrom(PlaylistStore.FAVORITES, t.uri)
+                else store.addFavorite(t)
+                toast("Favorito actualizado ⭐")
+            }
+        })
+        fila2.addView(bigBtn("📻") { go(Tab.RADIO) })
+        col.addView(titulo); col.addView(artista); col.addView(fila); col.addView(fila2)
+        refreshCar()
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        dlg().setTitle("🚗 Modo coche").setView(col)
+            .setPositiveButton("Salir") { _, _ ->
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            .setOnDismissListener {
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            .show()
+    }
+
+    private fun showDuplicates() {
+        fun clave(t: Track) = sinAcentos(t.title) + "|" + sinAcentos(t.artist) + "|" + (t.durationMs / 2000)
+        val grupos = library.groupBy { clave(it) }.values.filter { it.size > 1 }
+            .sortedByDescending { it.size }
+        val sh = sheet().title("🧹 Duplicados",
+            if (grupos.isEmpty()) "No encontré canciones repetidas" else "${grupos.size} grupos repetidos")
+        grupos.take(40).forEach { grupo ->
+            val t = grupo.first()
+            sh.item("🎵", t.title, "${grupo.size} copias · ${t.artist} · ${formatTime(t.durationMs)}") {
+                val inner = sheet().title(t.title, "${grupo.size} copias en tu teléfono")
+                grupo.forEach { copia ->
+                    inner.item("📁", copia.folder.ifBlank { "Sin carpeta" },
+                        "${copia.formatLabel} · ${"%.1f".format(copia.sizeBytes / 1048576.0)} MB") {
+                        askDeleteFile(copia)
+                    }
+                }
+                inner.show()
+            }
+        }
+        sh.show()
+    }
+
+    private var lastGenreEqUri: String? = null
+    private fun applyGenreEq(track: Track?) {
+        if (track == null || track.uri == lastGenreEqUri) return
+        lastGenreEqUri = track.uri
+        if (!prefs.getBoolean("eq_genero_on", false) || track.genre.isBlank()) return
+        val preset = prefs.getString("eq_gen_" + track.genre.lowercase(), null) ?: return
+        val curve = eqPresetsPropios.firstOrNull { it.first == preset }?.second ?: return
+        saveEq10(true, prefs.getFloat("eq10_pre", 0f), curve.copyOf(), preset)
+        toast("Ecualizador $preset para ${track.genre} 🎚")
+    }
+
+    private fun showGenreEq() {
+        val generos = library.map { it.genre }.filter { it.isNotBlank() }
+            .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(30)
+        val sh = sheet().title("🎚 Ecualizador por género",
+            "Al sonar ese género se aplica su preset solo")
+            .toggle("🎸", "Activar ecualizador por género", null,
+                checked = prefs.getBoolean("eq_genero_on", false)) { on ->
+                prefs.edit().putBoolean("eq_genero_on", on).apply()
+            }
+        if (generos.isEmpty()) sh.item("ℹ", "Sin géneros en tus archivos", null) {}
+        generos.forEach { (genero, n) ->
+            val actual = prefs.getString("eq_gen_" + genero.lowercase(), null)
+            sh.item("🎸", genero, "$n canciones", trailing = actual ?: "Sin preset") {
+                val opciones = listOf("Sin preset") + eqPresetsPropios.map { it.first }
+                showChoiceSheet("Preset para $genero", null, opciones,
+                    opciones.indexOf(actual ?: "Sin preset")) { i ->
+                    if (i == 0) prefs.edit().remove("eq_gen_" + genero.lowercase()).apply()
+                    else prefs.edit().putString("eq_gen_" + genero.lowercase(), opciones[i]).apply()
+                    showGenreEq()
+                }
+            }
+        }
+        sh.show()
+    }
+
+    private var lastSubtitleUri: String? = null
+    private fun maybeAttachSavedSubtitle(track: Track?) {
+        if (track == null || !track.isVideo || track.uri == lastSubtitleUri) return
+        lastSubtitleUri = track.uri
+        val key = Integer.toHexString(track.uri.hashCode())
+        val saved = prefs.getString("sub_$key", null)
+        if (!saved.isNullOrBlank()) {
+            PlayerController.setExternalSubtitle(track.uri, saved,
+                prefs.getString("submime_$key", "application/x-subrip") ?: "application/x-subrip")
+            // Re-adjuntar solo si ya está sonando este video sin subtítulo externo.
+            handler.postDelayed({
+                if (PlayerController.current?.uri == track.uri) {
+                    PlayerController.attachSubtitleToCurrent(saved,
+                        prefs.getString("submime_$key", "application/x-subrip") ?: "application/x-subrip")
+                }
+            }, 600)
+            return
+        }
+        Thread {
+            val found = MusicRepository.findSidecarSubtitle(this, track)
+            if (found != null) runOnUiThread {
+                if (PlayerController.current?.uri == track.uri) {
+                    PlayerController.attachSubtitleToCurrent(found.first, found.second)
+                    toast("Subtítulo junto al video activado 💬")
+                }
+            }
+        }.start()
+    }
+
+    private fun showCast() {
+        com.zakponeck.tumusicflow.cast.CastManager.showPicker(this, PlayerController.current)
+    }
+
+
     private fun updatePlayerUi() {
         val track = PlayerController.current
         runCatching { MusicWidgetProvider.updateAll(this, track, PlayerController.isPlaying) }
@@ -2735,6 +3285,7 @@ class MainActivity : AppCompatActivity() {
             btnRepeatGrande.text = if (PlayerController.repeat == PlayerController.Repeat.ONE) "🔂" else "🔁"
             grandeSeek.isEnabled = track != null && !track.isRadio
             if (panelGrande.visibility == View.VISIBLE && track?.isVideo != true) attachVisualizer()
+            if (panelGrande.visibility == View.VISIBLE) applyPlayerStyle()
             if (track != null && track.uri != ultimoUriPortada) {
                 ultimoUriPortada = track.uri
                 grandePortada.alpha = 0.25f; grandePortada.scaleX = 0.96f; grandePortada.scaleY = 0.96f
@@ -2797,9 +3348,18 @@ class MainActivity : AppCompatActivity() {
                         .filter { v -> v.isNotBlank() && v != "Audio" }.joinToString("\n")
                 }.orEmpty()
             }
-            holder.portada.visibility = if (prefs.getBoolean("portadas", true)) View.VISIBLE else View.GONE
+            val estiloBib = prefs.getInt("estilo_biblioteca", 0)
+            holder.portada.visibility =
+                if (prefs.getBoolean("portadas", true) && estiloBib != 3) View.VISIBLE else View.GONE
+            val coverDp = when (estiloBib) { 1 -> 38; 2 -> 76; else -> 54 }
+            holder.portada.layoutParams = holder.portada.layoutParams.apply {
+                width = dp(coverDp); height = dp(coverDp)
+            }
+            holder.titulo.textSize = when (estiloBib) { 1 -> 13f; 2 -> 17f; else -> 15f }
+            holder.subtitulo.textSize = if (estiloBib == 1) 11f else 12f
+            view.setPadding(dp(10), dp(if (estiloBib == 1) 4 else 8), dp(10), dp(if (estiloBib == 1) 4 else 8))
             if (holder.portada.visibility == View.VISIBLE) {
-                ArtworkLoader.load(this@MainActivity, track, holder.portada, 144)
+                ArtworkLoader.load(this@MainActivity, track, holder.portada, if (estiloBib == 2) 288 else 144)
             }
             return view
         }

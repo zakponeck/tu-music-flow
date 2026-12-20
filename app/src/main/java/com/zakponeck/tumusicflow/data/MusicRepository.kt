@@ -67,6 +67,7 @@ object MusicRepository {
             MediaStore.Video.Media._ID, MediaStore.Video.Media.TITLE,
             MediaStore.Video.Media.DURATION, MediaStore.Video.Media.MIME_TYPE,
             MediaStore.Video.Media.SIZE, MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Video.Media.DISPLAY_NAME,
             MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT
         )
         if (Build.VERSION.SDK_INT >= 29) projection += MediaStore.Video.Media.RELATIVE_PATH
@@ -92,13 +93,75 @@ object MusicRepository {
                         folder = (if (Build.VERSION.SDK_INT >= 29) str(MediaStore.Video.Media.RELATIVE_PATH) else "")
                             .trim().trim('/').ifBlank { str(MediaStore.Video.Media.BUCKET_DISPLAY_NAME) },
                         isVideo = true,
+                        fileName = str(MediaStore.Video.Media.DISPLAY_NAME),
                         width = int(MediaStore.Video.Media.WIDTH),
                         height = int(MediaStore.Video.Media.HEIGHT)
                     )
                 }
             }
         }
-        return result
+        // AVI/WMV/MKV a veces no se indexan como video: buscarlos en Archivos.
+        runCatching {
+            val files = MediaStore.Files.getContentUri("external")
+            val proj = mutableListOf(
+                MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DISPLAY_NAME,
+                MediaStore.Files.FileColumns.MIME_TYPE, MediaStore.Files.FileColumns.SIZE,
+                MediaStore.Files.FileColumns.DURATION
+            )
+            if (Build.VERSION.SDK_INT >= 29) proj += MediaStore.Files.FileColumns.RELATIVE_PATH
+            val exts = listOf("avi","wmv","mkv","webm","mov","m4v","flv","ogv","ts","m2ts")
+            val sel = exts.joinToString(" OR ") { "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?" }
+            val args = exts.map { "%.$it" }.toTypedArray()
+            val known = result.map { it.fileName.lowercase() }.toMutableSet()
+            context.contentResolver.query(files, proj.toTypedArray(), sel, args, null)?.use { c ->
+                fun col(name: String) = c.getColumnIndex(name)
+                while (c.moveToNext()) {
+                    fun str(name: String): String { val i = col(name); return if (i >= 0) c.getString(i).orEmpty() else "" }
+                    fun lng(name: String): Long { val i = col(name); return if (i >= 0 && !c.isNull(i)) c.getLong(i) else 0L }
+                    val name = str(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                    if (name.isBlank() || !known.add(name.lowercase())) continue
+                    val id = lng(MediaStore.Files.FileColumns._ID)
+                    result += Track(
+                        id = "video-file-$id",
+                        title = name.substringBeforeLast('.').ifBlank { name },
+                        durationMs = lng(MediaStore.Files.FileColumns.DURATION),
+                        uri = ContentUris.withAppendedId(files, id).toString(),
+                        mimeType = str(MediaStore.Files.FileColumns.MIME_TYPE),
+                        sizeBytes = lng(MediaStore.Files.FileColumns.SIZE),
+                        folder = if (Build.VERSION.SDK_INT >= 29)
+                            str(MediaStore.Files.FileColumns.RELATIVE_PATH).trim().trim('/') else "",
+                        isVideo = true, fileName = name
+                    )
+                }
+            }
+        }
+        return result.sortedBy { it.title.lowercase() }
+    }
+
+    /** Subtítulo .srt/.vtt junto al video (mismo nombre) en MediaStore Archivos. */
+    fun findSidecarSubtitle(context: Context, track: Track): Pair<String, String>? {
+        val base = track.fileName.substringBeforeLast('.').ifBlank { track.title }
+        if (base.isBlank()) return null
+        return runCatching {
+            val files = MediaStore.Files.getContentUri("external")
+            val proj = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DISPLAY_NAME)
+            val sel = "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ? OR " +
+                "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?"
+            val args = arrayOf("$base%.srt", "$base%.vtt")
+            context.contentResolver.query(files, proj, sel, args, null)?.use { c ->
+                var best: Pair<String, String>? = null
+                while (c.moveToNext()) {
+                    val name = c.getString(1).orEmpty()
+                    val id = c.getLong(0)
+                    val mime = if (name.endsWith(".vtt", true)) "text/vtt" else "application/x-subrip"
+                    val uri = ContentUris.withAppendedId(files, id).toString()
+                    // Preferir el nombre exacto pelicula.srt sobre pelicula.es.srt
+                    if (name.equals("$base.srt", true) || name.equals("$base.vtt", true)) return@use uri to mime
+                    if (best == null) best = uri to mime
+                }
+                best
+            }
+        }.getOrNull()
     }
 
     fun loadBundledRadio(context: Context): List<Track> =

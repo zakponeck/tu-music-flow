@@ -13,6 +13,9 @@
             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:text="Tu música, sin anuncios 🎵" android:textColor="@color/texto_suave" android:textSize="13sp"/>
         </LinearLayout>
+        <androidx.mediarouter.app.MediaRouteButton android:id="@+id/btnCast"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:contentDescription="Enviar a Chromecast"/>
         <Button android:id="@+id/btnAjustes" style="?android:attr/buttonStyleSmall"
             android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="☰ Menú"/>
     </LinearLayout>
@@ -108,6 +111,10 @@
 <Button android:id="@+id/navInicio" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:maxLines="2" android:text="🏠\nInicio" android:textSize="11sp"/><Button android:id="@+id/navBiblioteca" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:maxLines="2" android:text="🎵\nBiblioteca" android:textSize="11sp"/><Button android:id="@+id/navBuscar" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:maxLines="2" android:text="🔍\nBuscar" android:textSize="11sp"/><Button android:id="@+id/navAjustes" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:maxLines="2" android:text="⚙\nAjustes" android:textSize="11sp"/></LinearLayout>
 </LinearLayout>
 
+    <!-- Fondo del reproductor grande: portada borrosa opcional -->
+    <ImageView android:id="@+id/fondoGrande" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="centerCrop" android:alpha="0.35" android:visibility="gone"
+        android:contentDescription="Fondo del reproductor"/>
     <!-- Reproductor grande: se abre tocando el mini reproductor -->
     <ScrollView android:id="@+id/panelGrande" android:layout_width="match_parent" android:layout_height="match_parent"
         android:background="@color/fondo" android:fillViewport="true" android:visibility="gone">

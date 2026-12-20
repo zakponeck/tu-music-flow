@@ -20,12 +20,25 @@ data class Track(
     val isVideo: Boolean = false,
     val width: Int = 0,
     val height: Int = 0,
-    val composer: String = ""
+    val composer: String = "",
+    val fileName: String = ""
 ) {
     val isFlac: Boolean get() = mimeType.contains("flac", true) || uri.endsWith(".flac", true)
     val formatLabel: String get() = when {
         isRadio -> "Radio"
-        isVideo && mimeType.isNotBlank() -> mimeType.substringAfter('/').uppercase().replace("X-MATROSKA", "MKV").replace("QUICKTIME", "MOV")
+        isVideo -> {
+            val ext = fileName.substringAfterLast('.', "").uppercase()
+            when {
+                ext in listOf("MKV","WEBM","MOV","AVI","WMV","MP4","M4V","3GP","TS","M2TS","FLV","OGV") -> ext
+                mimeType.contains("matroska", true) -> "MKV"
+                mimeType.contains("webm", true) -> "WEBM"
+                mimeType.contains("quicktime", true) -> "MOV"
+                mimeType.contains("msvideo", true) || mimeType.contains("avi", true) -> "AVI"
+                mimeType.contains("ms-wmv", true) || mimeType.contains("asf", true) -> "WMV"
+                mimeType.isNotBlank() -> mimeType.substringAfter('/').uppercase().replace("X-", "")
+                else -> "Video"
+            }
+        }
         isFlac -> "FLAC"
         mimeType.isNotBlank() -> mimeType.substringAfter('/').uppercase().replace("X-", "").replace("MPEG", "MP3").replace("MP4", "M4A")
         else -> "Audio"
