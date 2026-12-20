@@ -27,8 +27,11 @@ data class Track(
     val isCloud: Boolean get() = cloudProvider.isNotBlank() || uri.startsWith("tmf-dropbox://") ||
         uri.startsWith("tmf-pcloud://") || uri.contains("googleapis.com/drive/") ||
         uri.contains("graph.microsoft.com/") || uri.contains("api.box.com/")
+    /** Canal IPTV importado por el usuario: video en vivo (sin fuentes incluidas). */
+    val isIptv: Boolean get() = isVideo && isRadio
     val isFlac: Boolean get() = mimeType.contains("flac", true) || uri.endsWith(".flac", true)
     val formatLabel: String get() = when {
+        isIptv -> if (uri.contains(".m3u8", true)) "IPTV · HLS" else "IPTV"
         isCloud -> fileName.substringAfterLast('.', "").uppercase().ifBlank { "Nube" }
         isRadio -> "Radio"
         isVideo -> {
@@ -49,6 +52,7 @@ data class Track(
         else -> "Audio"
     }
     val subtitle: String get() = when {
+        isIptv -> listOf("📺 IPTV en vivo", artist, folder).filter { it.isNotBlank() }.joinToString(" · ")
         isCloud -> listOf("☁ ${artist.ifBlank { "Nube" }}", album, formatLabel).filter { it.isNotBlank() }.joinToString(" · ")
         isRadio -> "📻 Radio en vivo"
         isVideo -> listOf("🎬 Video", formatLabel,

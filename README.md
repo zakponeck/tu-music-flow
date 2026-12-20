@@ -7,9 +7,8 @@ Reproductor de música **offline y ligero para Android**, creado desde cero.
 👑 **Creador: Brandon Alberto Mendoza Morales (zakponeck)** · ✉ vargvikernes05@gmail.com
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v1.24.0** — DLNA/UPnP visible en Inicio, reproductor y menú de canción;
-> compartir archivo por Bluetooth, Wi-Fi Direct/Nearby y otras apps; estilos de inicio
-> Hoja/Compacto/Tarjetas/Minimalista desde el botón 🎨 Estilos.
+> Estado: **v1.25.0** — IPTV con tus listas M3U (sin fuentes incluidas) + DLNA/UPnP
+> visible, compartir Bluetooth/Wi-Fi Direct y estilos de inicio.
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) en cada push a `main`.
 > Repo público: https://github.com/zakponeck/tu-music-flow
 
@@ -408,3 +407,16 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
   Tarjetas grandes y Minimalista. Cambia tarjetas del inicio y estilo de
   menús al instante; las secciones se siguen eligiendo ahí mismo.
 - Sin Spotify y letras solo offline/manuales. Radios intactas (23). Misma firma.
+
+## v1.25.0
+
+- **IPTV en el reproductor de video**: pestaña 📺 IPTV (Biblioteca, menú ☰,
+  Videos → Canales IPTV). Importa tus listas **.m3u/.m3u8** (botón 📥),
+  se guardan por nombre en la app, puedes tener varias y borrarlas en
+  📺 Mis listas IPTV. Busca canal/grupo y toca para verlo en el reproductor
+  grande con pantalla completa/PiP. Soporta HLS (.m3u8), streams http/https
+  y RTSP, `group-title` y hasta 5000 canales por conjunto.
+- **Sin fuentes piratas ni incluidas**: la app no trae ningún canal ni lista;
+  solo reproduce la lista legal que tú importes de tu proveedor.
+- Pulido final: botones IPTV/DLNA/Compartir también en Biblioteca.
+  Sin Spotify, letras offline, radios intactas (23), misma firma.

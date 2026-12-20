@@ -61,6 +61,51 @@ object M3uParser {
         return tracks
     }
 
+    /**
+     * IPTV del usuario: #EXTINF con group-title/tvg-logo y URL http(s)/rtsp.
+     * La app no incluye ninguna fuente: solo reproduce la lista que el
+     * usuario importa. Tope 5000 canales; nada se ejecuta ni se descarga.
+     */
+    fun parseIptv(text: String, lista: String): List<Track> {
+        val out = mutableListOf<Track>()
+        var title = ""; var group = ""; var logo = ""
+        fun attr(line: String, name: String): String =
+            Regex("$name=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1)?.trim().orEmpty()
+        for (raw in text.removePrefix("\uFEFF").lineSequence()) {
+            if (out.size >= 5000) break
+            val line = raw.trim()
+            when {
+                line.startsWith("#EXTINF", true) -> {
+                    group = attr(line, "group-title").take(80)
+                    logo = attr(line, "tvg-logo").take(500)
+                    // Título tras la primera coma fuera de comillas.
+                    var enComillas = false; var corte = -1
+                    for (i in line.indices) {
+                        if (line[i] == '"') enComillas = !enComillas
+                        else if (line[i] == ',' && !enComillas) { corte = i; break }
+                    }
+                    title = if (corte >= 0) line.substring(corte + 1).trim().take(200) else ""
+                }
+                line.startsWith("#") || line.isEmpty() -> Unit
+                else -> {
+                    val ok = line.startsWith("http://", true) || line.startsWith("https://", true) ||
+                        line.startsWith("rtsp://", true)
+                    if (ok && line.length <= 4000) {
+                        out += Track(
+                            id = line, title = title.ifBlank { line.substringAfterLast('/').ifBlank { "Canal" } },
+                            artist = group, album = logo, uri = line,
+                            isRadio = true, isVideo = true,
+                            mimeType = if (line.contains(".m3u8", true)) "application/x-mpegURL" else "video/*",
+                            folder = lista.take(80), fileName = line.substringAfterLast('/').substringBefore('?')
+                        )
+                    }
+                    title = ""; group = ""; logo = ""
+                }
+            }
+        }
+        return out.distinctBy { it.uri.lowercase() }
+    }
+
     /** Una entrada de lista importada: ruta/URL tal cual + título/duración si el archivo los trae. */
     data class Entry(val location: String, val title: String = "", val durationSec: Long = -1L)
     data class Imported(val name: String, val description: String, val entries: List<Entry>)

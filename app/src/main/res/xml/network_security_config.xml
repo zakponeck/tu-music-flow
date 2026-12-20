@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Cleartext limitado: prohibido en general; solo los dos hosts http de las
-     radios incluidas que no ofrecen https. Radios importadas http de otros
-     hosts quedarán bloqueadas por Android (usa su versión https si existe). -->
+<!-- Las listas IPTV/radio que importa el usuario suelen venir en http://.
+     Se permite cleartext para esos streams elegidos por el usuario; las
+     cuentas/nubes siguen usando https en sus proveedores. No hay fuentes
+     IPTV incluidas en la app. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">14223.live.streamtheworld.com</domain>
-        <domain includeSubdomains="false">195.150.20.5</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

@@ -78,7 +78,7 @@ import java.util.Calendar
 import kotlin.random.Random
 
 class MainActivity : AppCompatActivity() {
-    private enum class Tab { INICIO, BIBLIOTECA, CATEGORIAS, LISTAS, RADIO, VIDEOS, BUSCAR, AJUSTES, COLA, NUBES }
+    private enum class Tab { INICIO, BIBLIOTECA, CATEGORIAS, LISTAS, RADIO, VIDEOS, IPTV, BUSCAR, AJUSTES, COLA, NUBES }
     private enum class Category(val label: String, val icon: String, val grouped: Boolean) {
         TODAS("Todas las canciones", "🎵", false),
         GENEROS("Géneros", "🎸", true),
@@ -116,6 +116,7 @@ class MainActivity : AppCompatActivity() {
     private var library: List<Track> = emptyList()
     private var radio: List<Track> = emptyList()
     private var videos: List<Track> = emptyList()
+    private var iptv: List<Track> = emptyList()
     private var cloudTracks: List<Track> = emptyList()
     private var cloudLabel: String = ""
     private var cloudProviderActual: CloudProvider? = null
@@ -265,11 +266,74 @@ class MainActivity : AppCompatActivity() {
                     val mergedText = (saved + "\n" + text).trim()
                     prefs.edit().putString("radio_importada_m3u", mergedText).apply()
                     radio = mergedRadio()
+        iptv = loadIptv()
         CloudStore.warmUp(this)
                     tab = Tab.RADIO; openPlaylist = null; refresh()
                     toast("Radio importada y guardada: ${parsed.size} estaciones, ${radio.size} en total 📻")
                 } else toast("Ese archivo no traía estaciones válidas")
             } ?: toast("No se pudo leer el archivo")
+    }
+
+    /** IPTV: listas M3U del usuario guardadas en archivos propios; sin fuentes incluidas. */
+    private val importIptv = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        Thread {
+            val nombre = runCatching {
+                contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            }.getOrNull()?.substringBeforeLast('.')?.take(60)?.ifBlank { null } ?: "Mi lista IPTV"
+            val texto = runCatching {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    val bytes = input.readBytes()
+                    if (bytes.size > 10_000_000) error("grande")
+                    String(bytes, Charsets.UTF_8)
+                }
+            }.getOrNull()
+            val canales = texto?.let { M3uParser.parseIptv(it, nombre) }.orEmpty()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (texto == null) { toast("No se pudo leer la lista IPTV (máx. 10 MB)"); return@runOnUiThread }
+                if (canales.isEmpty()) { toast("Ese archivo no traía canales IPTV válidos"); return@runOnUiThread }
+                val dir = java.io.File(filesDir, "iptv").apply { mkdirs() }
+                val seguro = nombre.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim().ifBlank { "Mi lista IPTV" }
+                runCatching { java.io.File(dir, "$seguro.m3u").writeText(texto) }
+                    .onSuccess {
+                        iptv = loadIptv(); tab = Tab.IPTV; openPlaylist = null; refresh()
+                        toast("IPTV guardada: ${canales.size} canales de «$nombre» 📺")
+                    }.onFailure { toast("No se pudo guardar la lista IPTV") }
+            }
+        }.start()
+    }
+
+    private fun iptvFiles(): List<java.io.File> =
+        java.io.File(filesDir, "iptv").listFiles { f -> f.extension.equals("m3u", true) }
+            ?.sortedBy { it.name.lowercase() }.orEmpty()
+
+    private fun loadIptv(): List<Track> = iptvFiles().flatMap { f ->
+        runCatching { M3uParser.parseIptv(f.readText(), f.nameWithoutExtension) }.getOrDefault(emptyList())
+    }.distinctBy { it.uri.lowercase() }.take(5000)
+
+    private fun showIptvLists() {
+        val files = iptvFiles()
+        val sh = sheet().title("📺 Listas IPTV", "Solo tus listas importadas · la app no incluye fuentes")
+        sh.item("📥", "Importar lista M3U IPTV", "Archivo .m3u/.m3u8 de tu proveedor o lista legal") {
+            importIptv.launch(arrayOf("*/*"))
+        }
+        if (files.isEmpty()) {
+            sh.item("ℹ", "Aún no importas ninguna lista", "Importa tu M3U y aquí verás tus canales") {}
+        }
+        files.forEach { f ->
+            val n = runCatching { M3uParser.parseIptv(f.readText(), f.nameWithoutExtension).size }.getOrDefault(0)
+            sh.item("📺", f.nameWithoutExtension, "$n canales · toca para borrar esta lista", danger = true) {
+                dlg().setTitle("Borrar lista IPTV")
+                    .setMessage("¿Borrar «${f.nameWithoutExtension}» de Tu Music Flow? El archivo original no se toca.")
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Borrar") { _, _ ->
+                        f.delete(); iptv = loadIptv(); toast("Lista IPTV borrada"); refresh()
+                    }.show()
+            }
+        }
+        sh.show()
     }
 
     private val importPlaylists = registerForActivityResult(
@@ -472,6 +536,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.bibCompositores).setOnClickListener { goCategory(Category.COMPOSITORES) }
         findViewById<Button>(R.id.bibAnos).setOnClickListener { goCategory(Category.ANOS) }
         findViewById<Button>(R.id.bibVideos).setOnClickListener { go(Tab.VIDEOS) }
+        findViewById<Button>(R.id.bibIptv)?.setOnClickListener { go(Tab.IPTV) }
+        findViewById<Button>(R.id.bibDlna)?.setOnClickListener { showDlna() }
+        findViewById<Button>(R.id.bibCompartir)?.setOnClickListener {
+            val t = PlayerController.current ?: store.recents().firstOrNull() ?: library.firstOrNull()
+            if (t == null) toast("Elige una canción primero") else showShareTrack(t)
+        }
         findViewById<Button>(R.id.bibFormatos).setOnClickListener { goCategory(Category.FORMATOS) }
         findViewById<Button>(R.id.bibFavoritos).setOnClickListener { goCategory(Category.FAVORITOS) }
         findViewById<Button>(R.id.ajBuscarAjustes)?.setOnClickListener { showSettingsSearch() }
@@ -1279,7 +1349,8 @@ class MainActivity : AppCompatActivity() {
             Tab.CATEGORIAS -> if (!goBack()) toast("Ya estás en Categorías 🗂")
             Tab.LISTAS -> askNewPlaylist()
             Tab.RADIO -> importM3u.launch(arrayOf("*/*"))
-            Tab.VIDEOS -> toast("${videos.size} videos en tu teléfono 🎬")
+            Tab.VIDEOS -> importIptv.launch(arrayOf("*/*"))
+            Tab.IPTV -> importIptv.launch(arrayOf("*/*"))
             Tab.COLA -> {
                 val n = PlayerController.clearUpcoming()
                 toast(if (n > 0) "Se quitaron $n siguientes de la cola" else "No hay siguientes que quitar")
@@ -1305,7 +1376,8 @@ class MainActivity : AppCompatActivity() {
                 radio = mergedRadio()
                 toast("Importadas borradas; quedan las incluidas: ${radio.size} 📻"); refresh()
             }
-            Tab.VIDEOS -> goCategory(Category.CARPETAS)
+            Tab.VIDEOS -> go(Tab.IPTV)
+            Tab.IPTV -> showIptvLists()
             Tab.COLA -> showQueueActions()
             Tab.NUBES -> cloudProviderActual?.let { loadCloud(it) } ?: showClouds()
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
@@ -1670,6 +1742,7 @@ class MainActivity : AppCompatActivity() {
             Tab.CATEGORIAS -> "Buscar género, artista, álbum, carpeta…"
             Tab.RADIO -> "Buscar estación…"
             Tab.VIDEOS -> "Buscar video o carpeta…"
+            Tab.IPTV -> "Buscar canal o grupo…"
             Tab.LISTAS -> "Buscar lista o canción…"
             Tab.BUSCAR -> "Buscar en todo: pistas, álbumes, artistas…"
             Tab.COLA -> "Buscar en la cola…"
@@ -1684,7 +1757,8 @@ class MainActivity : AppCompatActivity() {
             Tab.CATEGORIAS -> { btnAccion1.text = "← Atrás"; btnAccion2.text = "🔀 Reproducir todo" }
             Tab.LISTAS -> { btnAccion1.text = "➕ Nueva lista"; btnAccion2.text = "📥 Importar listas" }
             Tab.RADIO -> { btnAccion1.text = "📥 Importar M3U"; btnAccion2.text = "📻 Quitar importadas" }
-            Tab.VIDEOS -> { btnAccion1.text = "🎬 ${videos.size} videos"; btnAccion2.text = "📁 Carpetas" }
+            Tab.VIDEOS -> { btnAccion1.text = "📥 Importar IPTV"; btnAccion2.text = "📺 Canales IPTV (${iptv.size})" }
+            Tab.IPTV -> { btnAccion1.text = "📥 Importar M3U IPTV"; btnAccion2.text = "📺 Mis listas IPTV" }
             Tab.COLA -> { btnAccion1.text = "🧹 Quitar siguientes"; btnAccion2.text = "💾 Cola: guardar / mezclar" }
             Tab.NUBES -> { btnAccion1.text = "☁ Cambiar nube"; btnAccion2.text = "🔄 Actualizar" }
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
@@ -1708,6 +1782,11 @@ class MainActivity : AppCompatActivity() {
             tab == Tab.VIDEOS -> {
                 emptyText = "Sin videos o falta el permiso de video.\nFormatos según códecs de tu teléfono: MP4, MKV, WebM, MOV…"
                 videos.map { trackRow(it) }
+            }
+            tab == Tab.IPTV -> {
+                rutaText = "📺 IPTV · ${iptv.size} canales de tus listas"
+                emptyText = "Sin canales IPTV todavía.\nToca 📥 Importar M3U IPTV y elige tu lista .m3u/.m3u8.\nLa app no incluye fuentes: solo reproduce tu lista."
+                iptv.map { trackRow(it) }
             }
             tab == Tab.LISTAS -> {
                 emptyText = getString(R.string.sin_listas)
@@ -3151,6 +3230,7 @@ class MainActivity : AppCompatActivity() {
             MenuEntry("🗂", "Categorías") { go(Tab.CATEGORIAS) },
             MenuEntry("⭐", "Listas", "Favoritos y tus listas") { go(Tab.LISTAS) },
             MenuEntry("🎬", "Videos") { go(Tab.VIDEOS) },
+            MenuEntry("📺", "IPTV", "Tus listas M3U · sin fuentes incluidas") { go(Tab.IPTV) },
             MenuEntry("⏭", "Cola siguiente", "${PlayerController.queue.size} canciones") { go(Tab.COLA) },
             MenuEntry("🎸", "Géneros") { goCategory(Category.GENEROS) },
             MenuEntry("🎤", "Artistas") { goCategory(Category.ARTISTAS) },
@@ -3229,6 +3309,7 @@ class MainActivity : AppCompatActivity() {
             .item("⭐", "Listas", "Favoritos y tus listas") { go(Tab.LISTAS) }
             .item("📻", "Radio") { go(Tab.RADIO) }
             .item("🎬", "Videos") { go(Tab.VIDEOS) }
+            .item("📺", "IPTV", "Importa tu lista M3U y mira tus canales") { go(Tab.IPTV) }
             .item("☁", "Nubes", "Drive, Dropbox, OneDrive, Box, pCloud, WebDAV") { showClouds() }
             .item("🖥", "Servidores de música", "Subsonic/Navidrome, Jellyfin, Plex") { showMediaServers() }
             .item("📁", "Carpeta offline", "Tu carpeta para descargas sin internet") { showOfflineFolder() }
@@ -3579,7 +3660,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.24.0")
+        dlg().setTitle("Tu Music Flow v1.25.0")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\n👑 Creador: Brandon Alberto Mendoza Morales (zakponeck)\n✉ vargvikernes05@gmail.com\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo público: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
@@ -3647,6 +3728,7 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("Modo coche", "Reproducción", "botones grandes conducir") { showCarMode() },
             SettingEntry("Chromecast", "Reproducción", "enviar television cast") { showCast() },
             SettingEntry("DLNA", "Reproducción", "enviar television dlna upnp receptor wifi") { showDlna() },
+            SettingEntry("IPTV", "Reproducción", "iptv canales m3u m3u8 television en vivo lista") { go(Tab.IPTV) },
             SettingEntry("Importar listas", "Datos", "importar listas m3u pls xspf itunes rekordbox musicolet otro reproductor") { importPlaylists.launch(arrayOf("*/*")) },
             SettingEntry("Balance izquierda/derecha", "Sonido", "balance lr izquierda derecha estereo audifonos") { showEqualizer() },
             SettingEntry("Perfil de audífonos", "Sonido", "sony jbl bose beats sennheiser airpods galaxy buds xiaomi realme in-ear diadema") { showHeadphoneProfiles() },
@@ -7640,6 +7722,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showV113Menu() {
         sheet().title("✨ Novedades", "Todo sin Spotify · letras solo offline")
+            .item("📺", "IPTV", "Importa tu M3U y mira tus canales") { go(Tab.IPTV) }
             .item("🎛", "EQ paramétrico", "5 bandas frecuencia/Q/ganancia/tipo") { showParametricEq() }
             .item("🎤", "Karaoke por palabra", "Enhanced .lrc local <mm:ss.xx>palabra, sin internet") {
                 PlayerController.current?.let { showLyrics(it) } ?: toast("Reproduce una canción con .lrc local")
