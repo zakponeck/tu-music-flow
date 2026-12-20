@@ -87,8 +87,15 @@ class MusicWidgetProvider : AppWidgetProvider() {
         private fun broadcast(context: Context, action: String, requestCode: Int): PendingIntent =
             PendingIntent.getBroadcast(
                 context, requestCode,
-                Intent(context, MusicWidgetProvider::class.java).setAction(action),
+                Intent(context, MusicWidgetActions::class.java).setAction(action),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+    }
+}
+
+/** Acciones del widget en receptor NO exportado: otra app no puede pausar/saltar. */
+class MusicWidgetActions : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        MusicWidgetProvider().onReceive(context, intent)
     }
 }

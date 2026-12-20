@@ -110,7 +110,14 @@ object Lyrics {
         }
         val uri = best?.second ?: return null
         return runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
+                while (out.size() <= 512 * 1024) {
+                    val n = input.read(buf); if (n < 0) break
+                    out.write(buf, 0, minOf(n, 512 * 1024 - out.size()))
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 }

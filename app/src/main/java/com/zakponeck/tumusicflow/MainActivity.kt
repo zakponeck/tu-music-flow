@@ -219,7 +219,10 @@ class MainActivity : AppCompatActivity() {
             }
             abTick()
             val ahorro = ahorroActivo()
-            if (::visualizador.isInitialized) visualizador.playing = PlayerController.isPlaying && !ahorro
+            if (::visualizador.isInitialized) {
+                visualizador.playing = PlayerController.isPlaying && !ahorro
+                if (ahorro) visualizador.release()
+            }
             if (::portadaOverlay.isInitialized) portadaOverlay.playing = PlayerController.isPlaying && !ahorro
             if (!ahorro) animatePlayerPulse()
             updateLyricsOverlay()
@@ -884,6 +887,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun attachVisualizer() {
+        if (ahorroActivo()) { visualizador.release(); visualizador.visibility = View.GONE; return }
         if (PlayerController.current?.isVideo == true) { visualizador.visibility = View.GONE; return }
         visualizador.mode = prefs.getInt("vis_modo", 0)
         visualizador.visibility = if (visualizador.mode == 5) View.GONE else View.VISIBLE
@@ -1960,6 +1964,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun askEditTags(track: Track) {
+        if (necesitaPin()) { pedirPin { askEditTags(track) }; return }
         val box = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(48, 16, 48, 0)
@@ -2535,6 +2540,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Borra caché de portadas/temporales. NO borra listas, favoritos ni ajustes. */
     private fun askClearCache() {
+        if (necesitaPin()) { pedirPin { askClearCache() }; return }
         dlg().setTitle("Borrar caché")
             .setMessage("Se borran portadas en memoria y archivos temporales de la app.\n\nTus listas, favoritos, recientes y ajustes NO se borran.")
             .setPositiveButton("Borrar caché") { _, _ ->
@@ -2566,6 +2572,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Ajustes de reproducción (ideas tipo Symfonium, código propio). */
     private fun showPlaybackSettings() {
+        if (necesitaPin()) { pedirPin { showPlaybackSettings() }; return }
         val crossfade = prefs.getInt("crossfade_sec", 0)
         val speed = prefs.getFloat("speed", 1f)
         val sleepMin = (PlayerController.sleepRemainingMs / 60000).toInt()
@@ -2837,6 +2844,7 @@ class MainActivity : AppCompatActivity() {
                     val threshold = 90 * resources.displayMetrics.density
                     if (kotlin.math.abs(dx) > threshold && kotlin.math.abs(dy) < threshold * 0.7f) {
                         swipeTab(if (dx < 0) 1 else -1)
+                        return@OnTouchListener true // consumir: que no se pulse también la fila
                     }
                 }
             }
@@ -3107,6 +3115,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun showStorage() {
+        if (necesitaPin()) { pedirPin { showStorage() }; return }
         val musicMb = library.sumOf { it.sizeBytes } / 1048576.0
         val videoMb = videos.sumOf { it.sizeBytes } / 1048576.0
         var cacheBytes = 0L
@@ -3118,6 +3127,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cerrar", null).show()
     }
     private fun showBackup() {
+        if (necesitaPin()) { pedirPin { showBackup() }; return }
         val auto = prefs.getBoolean("backup_auto", false)
         val fecha = prefs.getLong("backup_auto_fecha", 0L)
         sheet().title("Copia de seguridad", "Listas, favoritos, recientes, conteos y ajustes. No incluye tu música.")
@@ -3702,14 +3712,14 @@ class MainActivity : AppCompatActivity() {
                 showPlayerCustomize()
             }
             .item("☰", "Estilo de menú", null,
-                trailing = listOf("Hoja", "Compacto", "Tarjetas", "Minimalista")[prefs.getInt("estilo_menu", 0)]) {
+                trailing = listOf("Hoja", "Compacto", "Tarjetas", "Minimalista")[prefs.getInt("estilo_menu", 0).coerceIn(0, 3)]) {
                 val estilos = listOf("Hoja clásica", "Compacto", "Tarjetas", "Minimalista")
                 showChoiceSheet("Estilo de menú", null, estilos, prefs.getInt("estilo_menu", 0)) { i ->
                     prefs.edit().putInt("estilo_menu", i).apply(); showSettings()
                 }
             }
             .item("🗂", "Organización de biblioteca", null,
-                trailing = listOf("Lista", "Compacta", "Portadas grandes", "Solo texto")[prefs.getInt("estilo_biblioteca", 0)]) {
+                trailing = listOf("Lista", "Compacta", "Portadas grandes", "Solo texto")[prefs.getInt("estilo_biblioteca", 0).coerceIn(0, 3)]) {
                 val estilos = listOf("Lista", "Compacta", "Portadas grandes", "Solo texto")
                 showChoiceSheet("Organización de biblioteca", "Cómo se ven las canciones en las listas",
                     estilos, prefs.getInt("estilo_biblioteca", 0)) { i ->
@@ -4046,11 +4056,15 @@ class MainActivity : AppCompatActivity() {
             }.show()
     }
 
+    private var buscandoDatosOnline = false
     private fun buscarDatosOnline(track: Track) {
+        if (buscandoDatosOnline) { toast("Ya estoy buscando datos…"); return }
+        buscandoDatosOnline = true
         toast("Buscando en MusicBrainz…")
         Thread {
             val res = OnlineApi.musicBrainz(track.title, track.artist)
             runOnUiThread {
+                buscandoDatosOnline = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (res.isEmpty()) { toast("No encontré datos para esta canción"); return@runOnUiThread }
                 val sh = sheet().title("🌐 Datos encontrados", "Elige el que coincide con tu canción")
@@ -4065,6 +4079,7 @@ class MainActivity : AppCompatActivity() {
     private fun aplicarDatosOnline(track: Track, r: OnlineApi.Mb) {
         val sh = sheet().title(r.title, listOf(r.artist, r.album).filter { it.isNotBlank() }.joinToString(" · "))
         if (!track.isCloud) sh.item("🏷", "Aplicar etiquetas", "Título, artista, álbum y año (Android pedirá permiso)") {
+            if (necesitaPin()) { pedirPin { aplicarDatosOnline(track, r) }; return@item }
             val sep = "\u001f"
             requestWrite(track, "etiquetas", listOf(r.title, r.artist.ifBlank { track.artist }, r.album.ifBlank { track.album },
                 if (r.year > 0) r.year.toString() else (if (track.year > 0) track.year.toString() else ""), track.genre).joinToString(sep))
@@ -4073,10 +4088,11 @@ class MainActivity : AppCompatActivity() {
             toast("Descargando carátula…")
             Thread {
                 val bytes = OnlineApi.cover(r.releaseId)
+                val ok = bytes != null && bytes.size >= 1000 &&
+                    runCatching { ArtworkLoader.overrideFile(this, track).writeBytes(bytes) }.isSuccess
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     if (bytes == null || bytes.size < 1000) { toast("Ese disco no tiene carátula disponible"); return@runOnUiThread }
-                    val ok = runCatching { ArtworkLoader.overrideFile(this, track).writeBytes(bytes) }.isSuccess
                     if (!ok) { toast("No pude guardar la carátula"); return@runOnUiThread }
                     ArtworkLoader.clearFor(track); ultimoUriPortada = null; refresh(); updatePlayerUi()
                     toast("Carátula guardada 🖼")
@@ -4191,6 +4207,7 @@ class MainActivity : AppCompatActivity() {
     private fun showAB() {
         val t = PlayerController.current
         if (t == null || t.isRadio) { toast("Primero reproduce una canción"); return }
+        if (t.uri != abUri) { abA = -1; abB = -1 }
         abUri = t.uri
         val pos = PlayerController.positionMs
         val sh = sheet().title("🔁 Repetir un tramo", when {
@@ -4200,15 +4217,16 @@ class MainActivity : AppCompatActivity() {
         })
         sh.item("🅰", "Marcar A aquí", "ahora va en ${formatTime(pos.toLong())}") {
             if (PlayerController.current?.uri != t.uri) { toast("La canción cambió; abre el tramo otra vez"); return@item }
-            abA = PlayerController.positionMs; if (abB <= abA) abB = -1; toast("A marcado"); showAB()
+            abA = PlayerController.positionMs; if (abB <= abA) abB = -1
+            PlayerController.setAB(t.uri, abA, abB); toast("A marcado"); showAB()
         }
         sh.item("🅱", "Marcar B aquí", "ahora va en ${formatTime(pos.toLong())}") {
             val ahora = PlayerController.positionMs
             if (PlayerController.current?.uri != t.uri) toast("La canción cambió; abre el tramo otra vez")
             else if (abA < 0 || ahora <= abA + 500) toast("Marca A antes y deja pasar unos segundos")
-            else { abB = ahora; PlayerController.seekTo(abA); toast("Repitiendo el tramo 🔁") }
+            else { abB = ahora; PlayerController.setAB(t.uri, abA, abB); PlayerController.seekTo(abA); toast("Repitiendo el tramo 🔁") }
         }
-        if (abA >= 0) sh.item("🧹", "Quitar tramo", danger = true) { abA = -1; abB = -1; toast("Tramo quitado") }
+        if (abA >= 0) sh.item("🧹", "Quitar tramo", danger = true) { abA = -1; abB = -1; PlayerController.setAB(null, -1, -1); toast("Tramo quitado") }
         sh.show()
     }
 
@@ -4465,7 +4483,7 @@ class MainActivity : AppCompatActivity() {
         sheet().title("Personalizar reproductor", "A tu voluntad, estilo Poweramp")
             .section("Visualizador")
             .item("📊", "Estilo del visualizador", null,
-                trailing = listOf("Barras", "Espejo", "Círculo", "Onda", "Puntos", "Apagado")[prefs.getInt("vis_modo", 0)]) {
+                trailing = listOf("Barras", "Espejo", "Círculo", "Onda", "Puntos", "Apagado")[prefs.getInt("vis_modo", 0).coerceIn(0, 5)]) {
                 val modos = listOf("Barras", "Espejo", "Círculo", "Onda", "Puntos que laten", "Apagado")
                 showChoiceSheet("Visualizador", null, modos, prefs.getInt("vis_modo", 0)) { i ->
                     prefs.edit().putInt("vis_modo", i).apply(); applyPlayerStyle(); attachVisualizer(); showPlayerCustomize()
@@ -4519,7 +4537,7 @@ class MainActivity : AppCompatActivity() {
                         "★ Estrellas que parpadean", "💡 Brillo y barrido de luz"), "ninguna")
             }
             .item("🔆", "Intensidad de la animación superpuesta", null,
-                trailing = listOf("Suave", "Media", "Fuerte")[prefs.getInt("portada_overlay_intensidad", 1)]) {
+                trailing = listOf("Suave", "Media", "Fuerte")[prefs.getInt("portada_overlay_intensidad", 1).coerceIn(0, 2)]) {
                 showChoiceSheet("Intensidad", null, listOf("Suave", "Media", "Fuerte"),
                     prefs.getInt("portada_overlay_intensidad", 1)) { i ->
                     prefs.edit().putInt("portada_overlay_intensidad", i).apply()
@@ -4663,7 +4681,7 @@ class MainActivity : AppCompatActivity() {
                 listOf(formatTime(t.durationMs), if (pos > 0) "ibas en ${formatTime(pos.toLong())}" else "")
                     .filter { it.isNotBlank() }.joinToString(" · ")) {
                 playAndOpen(largos, largos.indexOf(t))
-                if (pos > 5_000) handler.postDelayed({ PlayerController.seekTo(pos) }, 700)
+                if (pos > 5_000) { val u = PlayerController.current?.uri; handler.postDelayed({ if (PlayerController.current?.uri == u) PlayerController.seekTo(pos) }, 700) }
             }
         }
         sh.show()
@@ -4685,7 +4703,7 @@ class MainActivity : AppCompatActivity() {
         marcas.forEach { pos ->
             sh.item("🔖", formatTime(pos.toLong()), "Toca para saltar ahí") {
                 if (PlayerController.current?.uri != t.uri) playAndOpen(listOf(t), 0)
-                handler.postDelayed({ PlayerController.seekTo(pos) }, 500)
+                { val u = PlayerController.current?.uri; handler.postDelayed({ if (PlayerController.current?.uri == u) PlayerController.seekTo(pos) }, 500) }
             }
         }
         if (marcas.isNotEmpty()) sh.item("🗑", "Borrar marcadores", null, danger = true) {
@@ -5684,6 +5702,8 @@ class MainActivity : AppCompatActivity() {
         val extractor = android.media.MediaExtractor()
         val energies = mutableListOf<Double>()
         val chroma = DoubleArray(12)
+        val pcm = mutableListOf<Float>()
+        var sampleRateBpm = 44100
         try {
             extractor.setDataSource(this, Uri.parse(track.uri), null)
             var audioIndex = -1; var format: android.media.MediaFormat? = null
@@ -5695,19 +5715,19 @@ class MainActivity : AppCompatActivity() {
             extractor.selectTrack(audioIndex)
             val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: error("Sin formato")
             val codec = android.media.MediaCodec.createDecoderByType(mime)
+            try {
             codec.configure(format, null, null, 0); codec.start()
-            val sampleRate = format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)
+            val sampleRate = format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE); sampleRateBpm = sampleRate
             val channels = runCatching { format.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(2).coerceAtLeast(1)
             val window = (sampleRate / 100).coerceAtLeast(1) // 10 ms
             var sum = 0.0; var count = 0; var frames = 0L
-            val pcm = mutableListOf<Float>()
             var inputDone = false; var outputDone = false
             val info = android.media.MediaCodec.BufferInfo()
             while (!outputDone && frames < sampleRate * 45L) {
                 if (!inputDone) {
                     val idx = codec.dequeueInputBuffer(10_000)
                     if (idx >= 0) {
-                        val buf = codec.getInputBuffer(idx)!!
+                        val buf = codec.getInputBuffer(idx) ?: continue
                         val size = extractor.readSampleData(buf, 0)
                         if (size < 0) { codec.queueInputBuffer(idx, 0, 0, 0, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true }
                         else { codec.queueInputBuffer(idx, 0, size, extractor.sampleTime, 0); extractor.advance() }
@@ -5731,7 +5751,7 @@ class MainActivity : AppCompatActivity() {
                     codec.releaseOutputBuffer(outIdx, false)
                 }
             }
-            codec.stop(); codec.release()
+            } finally { runCatching { codec.stop() }; runCatching { codec.release() } }
             // Cromagrama aproximado Goertzel, notas C..B en 3 octavas.
             val chunk = 4096
             var start = 0
@@ -5740,14 +5760,14 @@ class MainActivity : AppCompatActivity() {
                     var power = 0.0
                     for (octave in 2..4) {
                         val freq = 440.0 * Math.pow(2.0, (note - 9 + (octave - 4) * 12) / 12.0)
-                        val w = 2 * Math.PI * freq / sampleRate; val coeff = 2 * kotlin.math.cos(w)
+                        val w = 2 * Math.PI * freq / sampleRateBpm; val coeff = 2 * kotlin.math.cos(w)
                         var s1 = 0.0; var s2 = 0.0
                         for (n in 0 until chunk) { val s0 = pcm[start + n] + coeff * s1 - s2; s2 = s1; s1 = s0 }
                         power += s1 * s1 + s2 * s2 - coeff * s1 * s2
                     }
                     chroma[note] += kotlin.math.sqrt(kotlin.math.abs(power))
                 }
-                start += sampleRate / 2
+                start += sampleRateBpm / 2
             }
         } finally { extractor.release() }
         if (energies.size < 300) error("Canción muy corta para estimar BPM")
@@ -6117,13 +6137,27 @@ class MainActivity : AppCompatActivity() {
         val obj = org.json.JSONObject(raw)
         require(obj.optString("app") == "Tu Music Flow" && obj.optString("tipo") == "tema")
         val values = obj.getJSONObject("valores"); val editor = prefs.edit()
+        val tiposTema = mapOf("bold_titles" to "b", "lyrics_bold" to "b",
+            "paleta_bg" to "i", "paleta_surface" to "i", "paleta_text" to "i", "paleta_soft" to "i",
+            "paleta_accent" to "i", "icon_size" to "i", "estilo_menu" to "i", "estilo_biblioteca" to "i",
+            "vis_modo" to "i", "portada_overlay_intensidad" to "i",
+            "text_scale" to "f", "lyrics_size" to "f", "lyrics_spacing" to "f")
         temaKeys().forEach { key ->
             val e = values.optJSONObject(key) ?: return@forEach
-            when (e.optString("t")) {
+            val tipo = tiposTema[key] ?: "s"
+            if (e.optString("t") != tipo) return@forEach
+            when (tipo) {
                 "b" -> editor.putBoolean(key, e.optBoolean("v"))
-                "i" -> editor.putInt(key, e.optInt("v").coerceIn(-1000, 1000))
-                "f" -> editor.putFloat(key, e.optDouble("v").takeIf { it.isFinite() }?.toFloat()?.coerceIn(-10f, 10f) ?: 1f)
-                "s" -> editor.putString(key, e.optString("v"))
+                "i" -> editor.putInt(key, e.optInt("v").let { v -> when (key) {
+                    "estilo_menu", "estilo_biblioteca" -> v.coerceIn(0, 3)
+                    "vis_modo" -> v.coerceIn(0, 5)
+                    "portada_overlay_intensidad" -> v.coerceIn(0, 2)
+                    "icon_size" -> v.coerceIn(24, 96)
+                    else -> v
+                } })
+                "f" -> editor.putFloat(key, e.optDouble("v").takeIf { it.isFinite() }?.toFloat()?.let { v ->
+                    if (key == "text_scale") v.coerceIn(0.7f, 1.6f) else v.coerceIn(0f, 60f) } ?: return@forEach)
+                "s" -> editor.putString(key, e.optString("v").take(500))
             }
         }
         editor.apply(); true

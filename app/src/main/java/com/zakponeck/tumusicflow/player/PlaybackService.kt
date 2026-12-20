@@ -162,7 +162,12 @@ class PlaybackService : Service() {
         }
         if (artworkUri != null) {
             runCatching {
-                contentResolver.openInputStream(Uri.parse(artworkUri))?.use { BitmapFactory.decodeStream(it) }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(Uri.parse(artworkUri))?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= 384 && bounds.outHeight / (sample * 2) >= 384) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                contentResolver.openInputStream(Uri.parse(artworkUri))?.use { BitmapFactory.decodeStream(it, null, opts) }
             }.getOrNull()?.let { return it }
         }
         return null

@@ -173,9 +173,11 @@ class SheetMenu(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { setMargins(dp(12), dp(4), dp(12), dp(4)) }
             }
-            val tv = TypedValue()
-            if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
-                setBackgroundResource(tv.resourceId)
+            if (style != 2) {
+                val tv = TypedValue()
+                if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
+                    setBackgroundResource(tv.resourceId)
+                }
             }
             isClickable = true
             isFocusable = true

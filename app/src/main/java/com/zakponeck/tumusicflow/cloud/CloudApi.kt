@@ -66,7 +66,15 @@ object CloudApi {
         }
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        val body = stream?.use { input ->
+            val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf); if (n < 0) break
+                if (out.size() + n > 16 * 1024 * 1024) throw IllegalStateException("Respuesta de nube demasiado grande")
+                out.write(buf, 0, n)
+            }
+            out.toString(Charsets.UTF_8.name())
+        }.orEmpty()
         conn.disconnect()
         return Resp(code, body)
     }
@@ -191,6 +199,7 @@ object CloudApi {
         val token = tokenOrThrow(ctx, CloudProvider.DRIVE)
         val out = mutableListOf<Track>()
         var pageToken: String? = null
+        var pages = 0
         do {
             val q = enc("mimeType contains 'audio/' and trashed = false")
             val fields = enc("nextPageToken,files(id,name,mimeType,size,modifiedTime)")
@@ -208,7 +217,7 @@ object CloudApi {
                     f.optString("mimeType"), f.optString("size").toLongOrNull() ?: 0L)
             }
             pageToken = obj.optString("nextPageToken").ifBlank { null }
-        } while (pageToken != null && out.size < 10000)
+        } while (pageToken != null && out.size < 10000 && ++pages < 50)
         return out
     }
 
@@ -218,6 +227,7 @@ object CloudApi {
         var obj = json(request("https://api.dropboxapi.com/2/files/list_folder", "POST", token = token,
             jsonBody = JSONObject().put("path", "").put("recursive", true).put("limit", 2000)
                 .put("include_deleted", false).toString()), "Dropbox")
+        var pages = 0
         while (true) {
             val entries = obj.optJSONArray("entries") ?: JSONArray()
             for (i in 0 until entries.length()) {
@@ -229,7 +239,7 @@ object CloudApi {
                 out += track(CloudProvider.DROPBOX, e.optString("id").ifBlank { path }, name,
                     "tmf-dropbox://" + Uri.encode(path), size = e.optLong("size"), folder = folder)
             }
-            if (!obj.optBoolean("has_more") || out.size >= 10000) break
+            if (!obj.optBoolean("has_more") || out.size >= 10000 || ++pages >= 50) break
             obj = json(request("https://api.dropboxapi.com/2/files/list_folder/continue", "POST", token = token,
                 jsonBody = JSONObject().put("cursor", obj.optString("cursor")).toString()), "Dropbox")
         }
@@ -247,7 +257,8 @@ object CloudApi {
             var url: String? = if (id == "root")
                 "https://graph.microsoft.com/v1.0/me/drive/root/children?\$top=200&\$select=id,name,size,file,folder,audio"
             else "https://graph.microsoft.com/v1.0/me/drive/items/${enc(id)}/children?\$top=200&\$select=id,name,size,file,folder,audio"
-            while (url != null) {
+            var pages = 0
+            while (url != null && pages++ < 50) {
                 val obj = json(request(url, token = token), "OneDrive")
                 val items = obj.optJSONArray("value") ?: JSONArray()
                 for (i in 0 until items.length()) {
@@ -266,6 +277,7 @@ object CloudApi {
                     }
                 }
                 url = obj.optString("@odata.nextLink").ifBlank { null }
+                    ?.takeIf { it.startsWith("https://graph.microsoft.com/") }
             }
         }
         return out
@@ -302,9 +314,13 @@ object CloudApi {
         return out
     }
 
+    private fun pcloudHost(ctx: Context): String =
+        CloudStore.plain(ctx, "pcloud_host")?.takeIf { it == "api.pcloud.com" || it == "eapi.pcloud.com" }
+            ?: "api.pcloud.com"
+
     private fun listPCloud(ctx: Context): List<Track> {
         val token = tokenOrThrow(ctx, CloudProvider.PCLOUD)
-        val host = CloudStore.plain(ctx, "pcloud_host")?.takeIf { it.isNotBlank() } ?: "api.pcloud.com"
+        val host = pcloudHost(ctx)
         val obj = json(request("https://$host/listfolder?folderid=0&recursive=1&auth=${enc(token)}"), "pCloud")
         if (obj.optInt("result", -1) != 0) throw IllegalStateException("pCloud: ${obj.optString("error").ifBlank { "error al listar" }}")
         val out = mutableListOf<Track>()
@@ -375,6 +391,10 @@ object CloudApi {
                     }
                     else -> "$base/$href"
                 }
+                // Nunca mandar la contraseña Basic a otro origen que el servidor conectado.
+                val baseUrl = URL(base); val absUrl = runCatching { URL(abs) }.getOrNull() ?: continue
+                if (absUrl.protocol != baseUrl.protocol || absUrl.host != baseUrl.host ||
+                    absUrl.port != baseUrl.port) continue
                 if (abs.trimEnd('/') == url.trimEnd('/')) continue
                 val isCollection = block.contains("collection")
                 val rawName = Regex("<[^>]*:?displayname[^>]*>(.*?)</[^>]*:?displayname>", RegexOption.DOT_MATCHES_ALL)
@@ -410,7 +430,7 @@ object CloudApi {
             track.uri.startsWith("tmf-pcloud://") -> {
                 val fileId = track.uri.removePrefix("tmf-pcloud://")
                 val token = tokenOrThrow(ctx, CloudProvider.PCLOUD)
-                val host = CloudStore.plain(ctx, "pcloud_host")?.takeIf { it.isNotBlank() } ?: "api.pcloud.com"
+                val host = pcloudHost(ctx)
                 val obj = json(request("https://$host/getfilelink?fileid=${enc(fileId)}&auth=${enc(token)}"), "pCloud")
                 if (obj.optInt("result", -1) != 0) throw IllegalStateException("pCloud: ${obj.optString("error").ifBlank { "sin enlace" }}")
                 val hosts = obj.optJSONArray("hosts")
@@ -543,7 +563,7 @@ object CloudApi {
             }
             CloudProvider.PCLOUD -> {
                 val token = tokenOrThrow(ctx,p)
-                val host = CloudStore.plain(ctx,"pcloud_host")?.takeIf { it.isNotBlank() } ?: "api.pcloud.com"
+                val host = pcloudHost(ctx)
                 val boundary = "tmf" + System.currentTimeMillis()
                 val body = ("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$SYNC_NAME\"\r\nContent-Type: application/json\r\n\r\n").toByteArray() +
                     bytes + "\r\n--$boundary--".toByteArray()
@@ -593,7 +613,7 @@ object CloudApi {
             }
             CloudProvider.PCLOUD -> {
                 val token = tokenOrThrow(ctx,p)
-                val host = CloudStore.plain(ctx,"pcloud_host")?.takeIf { it.isNotBlank() } ?: "api.pcloud.com"
+                val host = pcloudHost(ctx)
                 val list = json(request("https://$host/listfolder?folderid=0&auth=${enc(token)}"),"pCloud")
                 val contents = list.optJSONObject("metadata")?.optJSONArray("contents") ?: JSONArray(); var fileId = 0L
                 for (i in 0 until contents.length()) { val e=contents.getJSONObject(i); if (e.optString("name")==SYNC_NAME) fileId=e.optLong("fileid") }

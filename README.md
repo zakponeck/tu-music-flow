@@ -299,3 +299,10 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - PR #11: repetir tramo A–B, ahorro de batería (apaga visualizador/animaciones con 20% o menos sin cargar) y bloqueo con PIN para Ajustes y borrar/renombrar/mover archivos.
 - PR #12 sin letras por internet: solo buscar datos y carátula en MusicBrainz/Cover Art Archive tocando el botón en el menú de la canción. Letras en línea (LRCLIB) y traducción de letras (MyMemory) quedaron fuera a propósito.
 - Fusionado encima de v1.14.0. Sin Spotify. Letras solo offline/manual (.lrc local). Misma firma: instala encima.
+
+## v1.16.2
+- Verificación de nuevo de v1.16.1 con correcciones: importar copia/tema ya no puede cambiar tipos ni rangos de ajustes (una copia mala no deja la app en bucle de cierre); el PIN ya no sale en copia/sync y ahora también protege copia, reproducción, caché, almacenamiento y editar etiquetas.
+- A–B sigue repitiendo en segundo plano/pantalla apagada; ahorro de batería sí libera el visualizador; deslizar pestaña ya no pulsa también la fila; estilo de menú Tarjetas ya se ve.
+- Cast: sin fuga de Activity y el mini servidor local pide token de sesión (nadie más en el Wi-Fi descarga la pista). WebDAV/OneDrive/pCloud no mandan credenciales a otro host; respuestas de nube con tope y paginación acotada.
+- Widget no controlable por otras apps; ajustes fuera del backup de Android; M3U importado solo http(s) con tope; letra .lrc local con tope de tamaño; portada de notificación muestreada.
+- Sin Spotify. Letras solo offline/manual (.lrc local). Radios incluidas intactas (23). Misma firma: instala encima.

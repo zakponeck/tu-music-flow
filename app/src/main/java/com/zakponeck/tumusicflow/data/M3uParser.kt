@@ -43,7 +43,10 @@ object M3uParser {
                 }
                 line.startsWith("#") -> Unit // otros metadatos: ignorar
                 else -> {
-                    val title = pendingTitle ?: line.substringAfterLast('/').ifBlank { line }
+                    // Solo streams http(s): un .m3u importado no debe apuntar a archivos locales.
+                    if (!(line.startsWith("http://", true) || line.startsWith("https://", true)) ||
+                        line.length > 2000 || tracks.size >= 2000) { pendingTitle = null; continue }
+                    val title = (pendingTitle ?: line.substringAfterLast('/').ifBlank { line }).take(200)
                     tracks += Track(
                         id = line,
                         title = title,

@@ -149,10 +149,18 @@ object PlayerController {
     private var noisyReceiver: BroadcastReceiver? = null
     private val handler = Handler(Looper.getMainLooper())
 
+    // Repetición A–B: vive aquí para seguir en segundo plano/pantalla apagada.
+    private var abUri: String? = null
+    private var abA = -1
+    private var abB = -1
+    fun setAB(uri: String?, a: Int, b: Int) { abUri = uri; abA = a; abB = b }
+
     private val ticker = object : Runnable {
         override fun run() {
             checkSleep()
             checkCrossfade()
+            val t = current
+            if (t != null && t.uri == abUri && abA >= 0 && abB > abA && isPlaying && positionMs >= abB) seekTo(abA)
             handler.postDelayed(this, 250)
         }
     }

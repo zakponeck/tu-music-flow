@@ -23,6 +23,7 @@ class PlaylistStore(context: Context) {
         private const val RECENTS_KEY = "recents_json"
         private const val COUNTS_KEY = "play_counts_json"
         private const val DESCRIPTIONS_KEY = "playlist_descriptions_json"
+        private val TIPOS_AJUSTE: Map<String, String> = mapOf("abrir_reproductor_auto" to "b", "agitar" to "b", "ahorro_bateria" to "b", "alarma_ms" to "l", "audifonos_perfil" to "s", "backup_auto" to "b", "backup_auto_fecha" to "l", "barras_siempre_visibles" to "b", "bold_titles" to "b", "botones_forma" to "s", "busquedas_recientes" to "s", "calificaciones" to "s", "cola_inteligente" to "b", "crossfade_sec" to "i", "duracion_min_s" to "i", "eq10_gains" to "s", "eq10_on" to "b", "eq10_pre" to "f", "eq10_preset" to "s", "eq10_protect" to "b", "eq_bands" to "s", "eq_bass" to "i", "eq_enabled" to "b", "eq_gen_" to "s", "eq_genero_on" to "b", "eq_loudness_mb" to "i", "eq_own_preset" to "s", "eq_param" to "s", "eq_preset" to "i", "eq_reverb" to "i", "eq_reverb_cantidad" to "i", "eq_virt" to "i", "estilo_biblioteca" to "i", "estilo_menu" to "i", "etiquetas_propias" to "s", "fade_play_pause" to "b", "font_name" to "s", "gestos_reproductor" to "b", "icon_pack" to "s", "icon_shape" to "s", "icon_size" to "i", "idioma" to "s", "inicio_albumes" to "b", "inicio_continuar" to "b", "inicio_mas" to "b", "inicio_mezclas" to "b", "inicio_recientes" to "b", "label_mode" to "s", "lb_on" to "b", "lb_pendientes" to "s", "letra_grande" to "b", "letras_modo" to "s", "lyrics_align" to "s", "lyrics_bg" to "s", "lyrics_bold" to "b", "lyrics_color" to "s", "lyrics_marker" to "s", "lyrics_size" to "f", "lyrics_spacing" to "f", "nombre" to "s", "normalize" to "b", "notif_aviso_mostrado" to "b", "notif_permiso_pedido" to "b", "omitir_silencios" to "b", "orden" to "s", "paleta_accent" to "i", "paleta_bg" to "i", "paleta_nombre" to "s", "paleta_soft" to "i", "paleta_surface" to "i", "paleta_text" to "i", "paletas_guardadas" to "s", "pantalla_encendida" to "b", "pantalla_inicial" to "s", "perfil_auto" to "b", "perfil_dispositivo" to "s", "pitch" to "f", "podcast_rss" to "s", "portada_overlay" to "s", "portada_overlay_intensidad" to "i", "portada_tamano" to "s", "portadas" to "b", "pos_" to "i", "radio_historial" to "s", "radio_importada_m3u" to "s", "reanudar_audifonos" to "b", "relink_pendiente" to "b", "reproductor_acento" to "s", "reproductor_animacion" to "s", "reproductor_fondo" to "s", "saltar_final_s" to "i", "saltar_inicio_s" to "i", "sleep_fade_sec" to "i", "speed" to "f", "sub_" to "s", "tema" to "s", "text_scale" to "f", "titulos_izquierda" to "b", "ultima_cola_aleatorio" to "b", "ultima_cola_indice" to "i", "ultima_cola_posicion" to "i", "ultima_cola_repetir" to "s", "ultima_cola_uris" to "s", "ultimo_crash" to "s", "video_modo" to "s", "video_ratio" to "s", "video_zoom" to "f", "vis_modo" to "i", "vis_permiso_pedido" to "b")
     }
 
     // nombre -> lista de Track serializados
@@ -38,6 +39,7 @@ class PlaylistStore(context: Context) {
         runCatching {
             val root = JSONObject(raw)
             root.keys().forEach { name ->
+              runCatching {
                 val arr = root.getJSONArray(name)
                 val list = mutableListOf<Track>()
                 for (i in 0 until arr.length()) {
@@ -54,10 +56,12 @@ class PlaylistStore(context: Context) {
                         sizeBytes = o.optLong("sizeBytes"), year = o.optInt("year"),
                         trackNumber = o.optInt("trackNumber"), genre = o.optString("genre"),
                         bitrate = o.optLong("bitrate"), folder = o.optString("folder"),
-                        isVideo = o.optBoolean("isVideo"), width = o.optInt("width"), height = o.optInt("height"), composer = o.optString("composer")
+                        isVideo = o.optBoolean("isVideo"), width = o.optInt("width"), height = o.optInt("height"), composer = o.optString("composer"),
+                        fileName = o.optString("fileName"), cloudProvider = o.optString("cloudProvider")
                     )
                 }
                 map[name] = list
+              }
             }
         }
         if (FAVORITES !in map) map[FAVORITES] = mutableListOf()
@@ -80,6 +84,7 @@ class PlaylistStore(context: Context) {
                         .put("year", t.year).put("trackNumber", t.trackNumber)
                         .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder)
                     .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height).put("composer", t.composer)
+                        .put("fileName", t.fileName).put("cloudProvider", t.cloudProvider)
                 )
             }
             root.put(name, arr)
@@ -169,7 +174,7 @@ class PlaylistStore(context: Context) {
         .put("sizeBytes", t.sizeBytes).put("year", t.year).put("trackNumber", t.trackNumber)
         .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder)
         .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height)
-        .put("composer", t.composer)
+        .put("composer", t.composer).put("fileName", t.fileName).put("cloudProvider", t.cloudProvider)
 
     /** Misma canción aunque cambie su id de MediaStore: título, duración (±1.5 s) y tamaño. */
     private fun sameFile(a: Track, b: Track): Boolean {
@@ -245,12 +250,14 @@ class PlaylistStore(context: Context) {
                     .put("isRadio", t.isRadio).put("albumId", t.albumId).put("mimeType", t.mimeType)
                     .put("sizeBytes", t.sizeBytes).put("year", t.year).put("trackNumber", t.trackNumber)
                     .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder)
-                    .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height).put("composer", t.composer))
+                    .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height).put("composer", t.composer)
+                        .put("fileName", t.fileName).put("cloudProvider", t.cloudProvider))
             }
             prefs.edit().putString(RECENTS_KEY, arr.toString()).apply()
             cachedRecents = rec
         }
         val counts = playCounts().toMutableMap()
+        cachedCounts = null
         if (counts.remove(uri) != null) {
             val obj = JSONObject(); counts.forEach { (k, v) -> obj.put(k, v) }
             prefs.edit().putString(COUNTS_KEY, obj.toString()).apply()
@@ -281,7 +288,8 @@ fun addRecent(track: Track) {
             .put("isRadio", t.isRadio).put("albumId", t.albumId).put("mimeType", t.mimeType)
             .put("sizeBytes", t.sizeBytes).put("year", t.year).put("trackNumber", t.trackNumber)
             .put("genre", t.genre).put("bitrate", t.bitrate).put("folder", t.folder)
-            .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height).put("composer", t.composer))
+            .put("isVideo", t.isVideo).put("width", t.width).put("height", t.height).put("composer", t.composer)
+                        .put("fileName", t.fileName).put("cloudProvider", t.cloudProvider))
     }
     prefs.edit().putString(RECENTS_KEY, arr.toString()).apply()
     cachedRecents = list.take(12)
@@ -300,7 +308,8 @@ fun recents(): List<Track> {
                 o.optBoolean("isRadio"), o.optLong("albumId"), o.optString("mimeType"),
                 o.optLong("sizeBytes"), o.optInt("year"), o.optInt("trackNumber"),
                 o.optString("genre"), o.optLong("bitrate"), o.optString("folder"),
-                o.optBoolean("isVideo"), o.optInt("width"), o.optInt("height"), o.optString("composer"))
+                o.optBoolean("isVideo"), o.optInt("width"), o.optInt("height"), o.optString("composer"),
+                o.optString("fileName"), o.optString("cloudProvider"))
         }
     }
     cachedRecents = out
@@ -311,11 +320,26 @@ fun recents(): List<Track> {
      * Copia v2: listas, recientes, conteos y ajustes de la app.
      * Los ajustes van con tipo para restaurarlos tal cual (tema, efectos…).
      */
+    /** Claves que nunca salen en copia/sync ni entran al importar (PIN incluido). */
+    private fun esSecreto(k: String): Boolean {
+        val l = k.lowercase()
+        return l == "lb_token" || l.startsWith("oauth_") || l.startsWith("pin_") ||
+            l.contains("token") || l.contains("secret") || l.contains("password") ||
+            l.contains("_hash") || l.startsWith("auth_") || l.contains("api_key")
+    }
+
+    /** Tipo esperado por clave de ajuste: una copia mala no puede cambiar tipos ni rangos. */
+    private fun tipoAjuste(k: String): String? = when {
+        k.startsWith("eq_gen_") -> "s"
+        k.startsWith("pos_") -> "i"
+        else -> TIPOS_AJUSTE[k]
+    }
+
     fun exportJson(): String {
         val settings = JSONObject()
         val sp = appContext.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
         for ((k, v) in sp.all) {
-            if (k == "lb_token" || k.startsWith("oauth_") || k.contains("token") || k.contains("secret") || k.contains("password")) continue
+            if (esSecreto(k)) continue
             val entry = when (v) {
                 is Boolean -> JSONObject().put("t", "b").put("v", v)
                 is Int -> JSONObject().put("t", "i").put("v", v)
@@ -344,15 +368,19 @@ fun recents(): List<Track> {
         val recentsRaw = o.optString("recents", "[]")
         val countsRaw = o.optString("counts", "{}")
         val descriptionsRaw = o.optString("descriptions", "{}")
+        require(raw.length <= 20_000_000)
         val playlists = JSONObject(playlistsRaw)
+        require(playlists.length() <= 200)
         playlists.keys().forEach { name ->
             val arr = playlists.getJSONArray(name)
+            require(arr.length() <= 10000)
             for (i in 0 until arr.length()) {
                 val t = arr.getJSONObject(i)
                 require(t.optString("uri").isNotBlank() && t.has("title"))
             }
         }
         val recents = JSONArray(recentsRaw)
+        require(recents.length() <= 1000)
         for (i in 0 until recents.length()) require(recents.getJSONObject(i).optString("uri").isNotBlank())
         val counts = JSONObject(countsRaw)
         counts.keys().forEach { require(counts.opt(it) is Number) }
@@ -374,15 +402,31 @@ fun recents(): List<Track> {
             val sp = appContext.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
             val editor = sp.edit()
             settings.keys().forEach { k ->
-                if (k == "lb_token" || k.startsWith("oauth_") || k.contains("token") || k.contains("secret") || k.contains("password")) return@forEach
+                if (esSecreto(k)) return@forEach
                 val e = settings.optJSONObject(k) ?: return@forEach
-                if (e.optString("t") == "f" && !e.optDouble("v").isFinite()) return@forEach
-                if (e.optString("t") == "s" && e.optString("v").length > 200000) return@forEach
-                when (e.optString("t")) {
+                val tipo = tipoAjuste(k) ?: return@forEach
+                if (e.optString("t") != tipo) return@forEach
+                if (tipo == "f" && !e.optDouble("v").isFinite()) return@forEach
+                if (tipo == "s" && e.optString("v").length > 200000) return@forEach
+                when (tipo) {
                     "b" -> editor.putBoolean(k, e.optBoolean("v"))
-                    "i" -> editor.putInt(k, e.optInt("v"))
+                    "i" -> editor.putInt(k, e.optInt("v").let { v -> when (k) {
+                        "estilo_menu", "estilo_biblioteca" -> v.coerceIn(0, 3)
+                        "vis_modo" -> v.coerceIn(0, 5)
+                        "portada_overlay_intensidad" -> v.coerceIn(0, 2)
+                        "icon_size" -> v.coerceIn(24, 96)
+                        "crossfade_sec", "sleep_fade_sec" -> v.coerceIn(0, 120)
+                        "paleta_bg", "paleta_surface", "paleta_text", "paleta_soft", "paleta_accent" -> v
+                        else -> v.coerceIn(-100000, 100000)
+                    } })
                     "l" -> editor.putLong(k, e.optLong("v"))
-                    "f" -> editor.putFloat(k, e.optDouble("v").toFloat())
+                    "f" -> editor.putFloat(k, e.optDouble("v").toFloat().let { v -> when (k) {
+                        "text_scale" -> v.coerceIn(0.7f, 1.6f)
+                        "speed", "pitch" -> v.coerceIn(0.5f, 2f)
+                        "video_zoom" -> v.coerceIn(1f, 4f)
+                        "eq10_pre" -> v.coerceIn(-12f, 12f)
+                        else -> v.coerceIn(-100f, 100f)
+                    } })
                     "s" -> editor.putString(k, e.optString("v"))
                 }
             }

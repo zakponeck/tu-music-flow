@@ -35,8 +35,11 @@ object CastManager {
     private var servedTrack: Track? = null
     private var appContext: Context? = null
     private var listenerRegistered = false
+    private var activityRef: java.lang.ref.WeakReference<Activity>? = null
+    private var castToken: String = 
 
     fun setupRouteButton(activity: Activity, button: androidx.mediarouter.app.MediaRouteButton) {
+        activityRef = java.lang.ref.WeakReference(activity)
         runCatching {
             val ctx = CastContext.getSharedInstance(activity)
             appContext = activity.applicationContext
@@ -46,6 +49,7 @@ object CastManager {
     }
 
     fun showPicker(activity: Activity, track: Track?) {
+        activityRef = java.lang.ref.WeakReference(activity)
         val castContext = runCatching { CastContext.getSharedInstance(activity) }.getOrNull()
         if (castContext == null) {
             Toast.makeText(activity, "Cast no está disponible en este teléfono", Toast.LENGTH_LONG).show()
@@ -92,13 +96,14 @@ object CastManager {
             override fun onSessionStarted(session: CastSession, sessionId: String) {
                 val track = pendingTrack ?: com.zakponeck.tumusicflow.player.PlayerController.current
                 pendingTrack = null
-                if (track != null) loadOnCast(activity, session, track)
+                val act = activityRef?.get()
+                if (track != null && act != null && !act.isFinishing && !act.isDestroyed) loadOnCast(act, session, track)
             }
             override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {}
             override fun onSessionEnded(session: CastSession, error: Int) { stopServer() }
             override fun onSessionStarting(session: CastSession) {}
             override fun onSessionStartFailed(session: CastSession, error: Int) {
-                Toast.makeText(activity, "No se pudo conectar al Chromecast", Toast.LENGTH_LONG).show()
+                activityRef?.get()?.let { Toast.makeText(it, "No se pudo conectar al Chromecast", Toast.LENGTH_LONG).show() }
             }
             override fun onSessionEnding(session: CastSession) {}
             override fun onSessionResuming(session: CastSession, sessionId: String) {}
@@ -181,20 +186,30 @@ object CastManager {
         }
         val port = serverSocket?.localPort ?: return null
         val ext = track.fileName.substringAfterLast('.', if (track.isVideo) "mp4" else "mp3")
-        return "http://$ip:$port/media.$ext"
+            .lowercase().filter { it.isLetterOrDigit() }.take(5).ifBlank { "mp3" }
+        castToken = java.util.UUID.randomUUID().toString().replace("-", "")
+        return "http://$ip:$port/$castToken/media.$ext"
     }
 
     private fun stopServer() {
         runCatching { serverSocket?.close() }
         serverSocket = null
         servedTrack = null
+        castToken = ""
     }
 
     private fun handle(client: Socket) {
         runCatching {
             client.use { socket ->
+                socket.soTimeout = 30_000
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
                 val requestLine = reader.readLine() ?: return
+                // Solo el Chromecast con el token de esta sesión; nadie más en el Wi-Fi.
+                val path = requestLine.split(" ").getOrNull(1).orEmpty()
+                if (castToken.isBlank() || !path.startsWith("/$castToken/")) {
+                    socket.getOutputStream().write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n".toByteArray())
+                    return
+                }
                 var rangeStart = 0L
                 var rangeEnd = -1L
                 while (true) {
@@ -215,6 +230,10 @@ object CastManager {
                     ?: ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
                 val out = socket.getOutputStream()
                 val mime = track.mimeType.ifBlank { if (track.isVideo) "video/mp4" else "audio/mpeg" }
+                if (total > 0 && rangeStart >= total) {
+                    out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\nConnection: close\r\n\r\n".toByteArray())
+                    out.flush(); return
+                }
                 val end = if (rangeEnd >= 0 && total > 0) minOf(rangeEnd, total - 1)
                           else if (total > 0) total - 1 else -1L
                 val length = if (total > 0) end - rangeStart + 1 else -1L
@@ -233,7 +252,11 @@ object CastManager {
                 out.write(header.toByteArray())
                 if (!headOnly) {
                     ctx.contentResolver.openInputStream(uri)?.use { input ->
-                        if (rangeStart > 0) input.skip(rangeStart)
+                        var porSaltar = rangeStart
+                        while (porSaltar > 0) {
+                            val saltado = input.skip(porSaltar)
+                            if (saltado <= 0) { if (input.read() < 0) break; porSaltar-- } else porSaltar -= saltado
+                        }
                         val buffer = ByteArray(64 * 1024)
                         var remaining = length
                         while (true) {
