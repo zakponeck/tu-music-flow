@@ -111,4 +111,15 @@ gradle.buildFinished {
         f = f.cause
         nivel++
     }
+    if (failure != null) {
+        val bd = layout.buildDirectory.get().asFile
+        listOf(bd, java.io.File(System.getProperty("user.home"), ".kotlin"),
+            java.io.File(System.getProperty("user.home"), ".gradle/kotlin"))
+            .filter { it.exists() }.forEach { root -> root.walkTopDown().maxDepth(6)
+            .filter { it.isFile && (it.name.contains("error", true) || it.extension == "log") && it.length() in 1..200000 }
+            .take(5).forEach { file ->
+                val txt = file.readText().replace("\n", "%0A").take(1800)
+                println("::error::KOTLINLOG ${file.name} $txt")
+            } }
+    }
 }
