@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="aleatorio" android:enabled="true" android:icon="@drawable/ic_notif_music"
+        android:shortcutShortLabel="@string/atajo_aleatorio" android:shortcutLongLabel="@string/atajo_aleatorio_largo">
+        <intent android:action="com.zakponeck.tumusicflow.ACCION_ALEATORIO"
+            android:targetPackage="com.zakponeck.tumusicflow" android:targetClass="com.zakponeck.tumusicflow.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="favoritos" android:enabled="true" android:icon="@drawable/ic_notif_music"
+        android:shortcutShortLabel="@string/atajo_favoritos" android:shortcutLongLabel="@string/atajo_favoritos_largo">
+        <intent android:action="com.zakponeck.tumusicflow.ACCION_FAVORITOS"
+            android:targetPackage="com.zakponeck.tumusicflow" android:targetClass="com.zakponeck.tumusicflow.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="ultimo_album" android:enabled="true" android:icon="@drawable/ic_notif_music"
+        android:shortcutShortLabel="@string/atajo_album" android:shortcutLongLabel="@string/atajo_album_largo">
+        <intent android:action="com.zakponeck.tumusicflow.ACCION_ULTIMO_ALBUM"
+            android:targetPackage="com.zakponeck.tumusicflow" android:targetClass="com.zakponeck.tumusicflow.MainActivity" />
+    </shortcut>
+</shortcuts>

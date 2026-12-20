@@ -584,6 +584,9 @@ class MainActivity : AppCompatActivity() {
             prefs.getInt("eq_reverb", 0), prefs.getInt("eq_reverb_cantidad", 50)
         )
         PlayerController.sleepFadeSec = prefs.getInt("sleep_fade_sec", 10)
+        PlayerController.onQueueEnded = { runOnUiThread { colaInteligente() } }
+        PlayerController.setSkipSilence(prefs.getBoolean("omitir_silencios", false))
+        leerAccion(intent)
         PlayerController.onSleepEnd = { runOnUiThread { toast("Temporizador de sueño: reproducción pausada 🌙") } }
         PlayerController.onError = { track -> runOnUiThread {
             toast(getString(if (track?.isRadio == true) R.string.error_radio else R.string.error_local))
@@ -630,6 +633,8 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (handleOAuthIntent(intent)) return
+        leerAccion(intent)
+        if (accionPendiente != null) { procesarAccion(); return }
         if (PlayerController.current != null) openFullPlayer()
     }
     override fun onDestroy() {
@@ -641,6 +646,7 @@ class MainActivity : AppCompatActivity() {
         PlayerController.onError = null
         PlayerController.sleepFadeSec = prefs.getInt("sleep_fade_sec", 10)
         PlayerController.onSleepEnd = null
+        PlayerController.onQueueEnded = null
         showSystemBars()
         super.onDestroy()
     }
@@ -1214,6 +1220,7 @@ class MainActivity : AppCompatActivity() {
                 lastLibraryLoadMs = System.currentTimeMillis()
                 restoreLastQueue()
                 refresh()
+                procesarAccion()
             }
         }.start()
     }
@@ -2527,6 +2534,14 @@ class MainActivity : AppCompatActivity() {
                 checked = prefs.getBoolean("normalize", false)) { on ->
                 prefs.edit().putBoolean("normalize", on).apply(); applyPlaybackSettings()
             }
+            .toggle("🤫", "Omitir silencios", "Salta los silencios largos dentro de las canciones",
+                checked = prefs.getBoolean("omitir_silencios", false)) { on ->
+                prefs.edit().putBoolean("omitir_silencios", on).apply(); PlayerController.setSkipSilence(on)
+            }
+            .toggle("🧠", "Cola inteligente", "Al terminar la lista sigue con canciones parecidas",
+                checked = prefs.getBoolean("cola_inteligente", false)) { on ->
+                prefs.edit().putBoolean("cola_inteligente", on).apply()
+            }
             .section("Sesión")
             .item("🌙", "Temporizador de sueño", if (sleepMin > 0) "Quedan ~$sleepMin min" else "Apagado", trailing = "›") {
                 showSleepTimer()
@@ -2799,6 +2814,7 @@ class MainActivity : AppCompatActivity() {
             .item("🎤", "Letra de la canción actual", "Solo .lrc offline, manual") {
                 PlayerController.current?.let { showLyrics(it) } ?: toast("Elige una canción primero")
             }
+            .item("🧠", "Listas inteligentes", "Más escuchadas, nunca escuchadas, largas, cortas…") { showSmartLists() }
             .item("📊", "Estadísticas de escucha") { showStats() }
             .item("🎙", "Podcast y audiolibros", "Marcadores y velocidad") { showPodcasts() }
             .item("🚗", "Modo coche", "Botones grandes") { showCarMode() }
@@ -3906,7 +3922,9 @@ class MainActivity : AppCompatActivity() {
             append("🎵 Biblioteca: ${library.size} canciones · ${videos.size} videos · ${radio.size} radios\n")
             append("⭐ Favoritos: ${store.tracks(PlaylistStore.FAVORITES).size} · Listas: ${store.names().size}\n")
             append("▶ Reproducciones registradas: $totalPlays\n")
-            append("⏱ Tiempo escuchado: $listenText\n\n")
+            append("⏱ Tiempo escuchado: $listenText\n")
+            val (racha, mejor) = store.listenStreak()
+            append("🔥 Racha: $racha ${if (racha == 1) "día" else "días"} seguidos (mejor: $mejor)\n\n")
             if (topTracks.isNotEmpty()) {
                 append("🔥 Canciones más escuchadas:\n")
                 topTracks.forEach { (track, n) -> append("• ${track.title} — $n veces\n") }
@@ -4312,6 +4330,80 @@ class MainActivity : AppCompatActivity() {
                 window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
             .show()
+    }
+
+    // ---------- v1.10.0: listas inteligentes, cola inteligente y atajos ----------
+    private var accionPendiente: String? = null
+
+    private fun leerAccion(i: Intent?) {
+        val a = i?.action ?: return
+        if (a.startsWith("com.zakponeck.tumusicflow.ACCION_")) { accionPendiente = a; i.action = null }
+    }
+
+    private fun procesarAccion() {
+        val a = accionPendiente ?: return
+        if (library.isEmpty()) return
+        accionPendiente = null
+        when (a.substringAfter("ACCION_")) {
+            "ALEATORIO" -> playAndOpen(library.filter { !it.isVideo }.shuffled(), 0)
+            "FAVORITOS" -> store.tracks(PlaylistStore.FAVORITES).shuffled().let {
+                if (it.isEmpty()) toast("Todavía no tienes favoritos") else playAndOpen(it, 0)
+            }
+            "ULTIMO_ALBUM" -> {
+                val al = store.recents().firstOrNull { it.album.isNotBlank() }?.album
+                val l = library.filter { it.album == al }.sortedBy { it.trackNumber % 1000 }
+                if (al == null || l.isEmpty()) toast("Todavía no hay un álbum reciente") else playAndOpen(l, 0)
+            }
+        }
+    }
+
+    private fun musica() = library.filter { !it.isVideo && !it.isRadio }
+
+    private fun listasInteligentes(): List<Triple<String, String, List<Track>>> {
+        val counts = store.playCounts()
+        val m = musica()
+        val byUri = m.associateBy { it.uri }
+        val mas = counts.entries.sortedByDescending { it.value }.mapNotNull { byUri[it.key] }.take(50)
+        val nunca = m.filter { (counts[it.uri] ?: 0) == 0 }.shuffled().take(100)
+        val recientes = m.sortedByDescending { it.id.filter { c -> c.isDigit() }.toLongOrNull() ?: 0L }.take(50)
+        val largas = m.filter { it.durationMs >= 6 * 60_000L }.sortedByDescending { it.durationMs }.take(100)
+        val cortas = m.filter { it.durationMs in 1..150_000L }.shuffled().take(100)
+        val favs = store.tracks(PlaylistStore.FAVORITES).filter { (counts[it.uri] ?: 0) <= 1 }
+        val anio = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val nuevas = m.filter { it.year >= anio - 1 }.shuffled().take(100)
+        return listOf(
+            Triple("🔥", "Más escuchadas", mas), Triple("🆕", "Agregadas recientemente", recientes),
+            Triple("🌱", "Nunca escuchadas", nunca), Triple("⭐", "Favoritas olvidadas", favs),
+            Triple("🛣", "Largas (6 min o más)", largas), Triple("⚡", "Cortas (menos de 2:30)", cortas),
+            Triple("📅", "De este año y el pasado", nuevas)
+        )
+    }
+
+    private fun showSmartLists() {
+        if (library.isEmpty()) { toast("Tu biblioteca todavía está cargando"); return }
+        val sh = sheet().title("🧠 Listas inteligentes", "Se arman solas con tu biblioteca y tus escuchas")
+        listasInteligentes().forEach { (icono, nombre, lista) ->
+            sh.item(icono, nombre, if (lista.isEmpty()) "Sin canciones por ahora" else "${lista.size} canciones · toca para reproducir") {
+                if (lista.isEmpty()) toast("Todavía no hay canciones para esta lista") else playAndOpen(lista, 0)
+            }
+        }
+        sh.show()
+    }
+
+    private fun colaInteligente() {
+        if (!prefs.getBoolean("cola_inteligente", false)) return
+        val cur = PlayerController.current ?: return
+        if (cur.isRadio || cur.isVideo || library.isEmpty()) return
+        val recientes = store.recents().take(12).map { it.uri }.toSet()
+        val lista = musica().filter { it.uri != cur.uri && it.uri !in recientes }.map { t ->
+            val puntos = (if (cur.artist.isNotBlank() && t.artist == cur.artist) 3 else 0) +
+                (if (cur.album.isNotBlank() && t.album == cur.album) 2 else 0) +
+                (if (cur.genre.isNotBlank() && t.genre == cur.genre) 1 else 0)
+            t to puntos + kotlin.random.Random.nextFloat()
+        }.sortedByDescending { it.second }.take(25).map { it.first }.shuffled()
+        if (lista.isEmpty()) return
+        PlayerController.playQueue(this, lista, 0)
+        toast("🧠 Cola inteligente: sigo con canciones parecidas")
     }
 
     private fun showDuplicates() {

@@ -116,6 +116,14 @@ object PlayerController {
     var onChanged: (() -> Unit)? = null
     var onError: ((Track?) -> Unit)? = null
     var onSleepEnd: (() -> Unit)? = null
+    /** Se acabó toda la cola (con repetir apagado): la app puede seguir con canciones parecidas. */
+    var onQueueEnded: (() -> Unit)? = null
+    private var skipSilenceOn = false
+
+    fun setSkipSilence(on: Boolean) {
+        skipSilenceOn = on
+        runCatching { player?.skipSilenceEnabled = on }
+    }
 
     private var player: ExoPlayer? = null
     private var standby: ExoPlayer? = null
@@ -308,6 +316,7 @@ object PlayerController {
             if (owner === player) {
                 appContext?.let { PlaybackService.refresh(it) }
                 onChanged?.invoke()
+                if (state == Player.STATE_ENDED && repeat == Repeat.OFF) onQueueEnded?.invoke()
             }
         }
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -466,6 +475,7 @@ object PlayerController {
             Repeat.ONE -> Player.REPEAT_MODE_ONE
         }
         exo.playbackParameters = PlaybackParameters(speed, pitch)
+        exo.skipSilenceEnabled = skipSilenceOn
         return exo
     }
 
