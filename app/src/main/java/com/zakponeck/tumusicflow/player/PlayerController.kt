@@ -74,6 +74,9 @@ object PlayerController {
         }
     var normalize: Boolean = false
         set(value) { field = value; applyNormalize() }
+    /** ReplayGain leído de la etiqueta de la pista actual, en dB. */
+    var replayGainDb: Float? = null; private set
+    var replayGainPeak: Float? = null; private set
     var sleepEndsAtMs: Long = 0L; private set
     val sleepRemainingMs: Long get() = (sleepEndsAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
 
@@ -215,9 +218,22 @@ object PlayerController {
             loudSession = session
         }
         runCatching {
-            // Ganancia elegida en Efectos; si es 0 y normalización está activa, +3 dB aprox.
-            // Sube pistas bajas, puede saturar pistas ya altas.
-            val gain = if (loudnessGainMb != 0) loudnessGainMb else if (normalize) 300 else 0
+            // ReplayGain por pista: se aplica la ganancia de la etiqueta,
+            // limitada para no saturar usando también el pico si viene.
+            var rgMb = 0
+            if (normalize) {
+                val db = replayGainDb
+                if (db != null) {
+                    var safeDb = db.coerceIn(-12f, 6f)
+                    val peak = replayGainPeak
+                    if (peak != null && peak > 0f) {
+                        val maxDb = (-20f * kotlin.math.log10(peak)).coerceAtMost(6f)
+                        safeDb = safeDb.coerceAtMost(maxDb)
+                    }
+                    rgMb = (safeDb * 100).toInt()
+                }
+            }
+            val gain = (loudnessGainMb + rgMb).coerceIn(-1500, 1500)
             loudness?.setTargetGain(gain)
             loudness?.enabled = gain != 0
         }
@@ -228,6 +244,7 @@ object PlayerController {
             val exo = owner
             if (exo !== player) return
             index = exo.currentMediaItemIndex
+            replayGainDb = null; replayGainPeak = null
             crossfadeForIndex = -1
             radioRetries = 0
             applyWakeMode()
@@ -252,7 +269,30 @@ object PlayerController {
         override fun onMetadata(metadata: Metadata) {
             if (owner !== player) return
             val track = current ?: return
-            if (!track.isRadio) return
+            if (!track.isRadio) {
+                var foundGain: Float? = null
+                var foundPeak: Float? = null
+                for (i in 0 until metadata.length()) {
+                    val entry = metadata[i]
+                    val text = entry.toString()
+                    val lower = text.lowercase()
+                    fun numberAfter(key: String): Float? {
+                        val at = lower.indexOf(key)
+                        if (at < 0) return null
+                        return Regex("[-+]?[0-9]+(?:[.,][0-9]+)?")
+                            .find(text.substring(at + key.length))?.value
+                            ?.replace(',', '.')?.toFloatOrNull()
+                    }
+                    foundGain = foundGain ?: numberAfter("replaygain_track_gain")
+                        ?: numberAfter("replaygain_album_gain")
+                    foundPeak = foundPeak ?: numberAfter("replaygain_track_peak")
+                        ?: numberAfter("replaygain_album_peak")
+                }
+                if (foundGain != null || foundPeak != null) {
+                    replayGainDb = foundGain; replayGainPeak = foundPeak; applyNormalize()
+                }
+                return
+            }
             // ICY: la estación manda "artista - canción" en vivo.
             for (i in 0 until metadata.length()) {
                 val title = (metadata[i] as? IcyInfo)?.title?.trim().orEmpty()
@@ -370,6 +410,7 @@ object PlayerController {
         val exo = ensurePlayer(context)
         queue = tracks
         index = startIndex.coerceIn(0, tracks.lastIndex)
+        replayGainDb = null; replayGainPeak = null
         crossfadeForIndex = -1
         lastErrorUri = null
         radioRetries = 0

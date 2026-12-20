@@ -156,6 +156,7 @@ class MainActivity : AppCompatActivity() {
     private var pendienteValor: String = ""
     private var ultimoUriPortada: String? = null
     private var pendienteLetra: Track? = null
+    private var pendientePortada: Track? = null
     private var escuchaPendienteMs = 0L
     private var ultimaEscuchaGuardadaMs = 0L
 
@@ -222,6 +223,23 @@ class MainActivity : AppCompatActivity() {
             toast("Letra guardada para esta canción 🎤")
             showLyrics(track)
         }
+    }
+
+    private val pickArtwork = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        val track = pendientePortada; pendientePortada = null
+        if (uri == null || track == null) return@registerForActivityResult
+        val ok = runCatching {
+            val dest = ArtworkLoader.overrideFile(this, track)
+            contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("sin imagen")
+            android.graphics.BitmapFactory.decodeFile(dest.absolutePath) ?: error("no es imagen")
+            true
+        }.getOrDefault(false)
+        if (ok) {
+            ArtworkLoader.clearFor(track); ultimoUriPortada = null
+            toast("Carátula actualizada 🖼"); refresh(); updatePlayerUi()
+        } else toast("No se pudo usar esa imagen")
     }
 
     private val exportBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
@@ -1366,6 +1384,18 @@ class MainActivity : AppCompatActivity() {
             }
         }
         sh.item("ℹ", if (track.isRadio) "Ver datos de la canción" else "Ver datos del archivo") { showTrackData(track) }
+        if (!track.isRadio && !track.isVideo) {
+            sh.item("🏷", "Editar etiquetas…", "Título, artista, álbum, año y género") { askEditTags(track) }
+            sh.item("🖼", "Cambiar carátula…", "Imagen de tu teléfono") {
+                pendientePortada = track; pickArtwork.launch(arrayOf("image/*"))
+            }
+            if (ArtworkLoader.overrideFile(this, track).exists()) {
+                sh.item("↩", "Quitar carátula personalizada") {
+                    ArtworkLoader.overrideFile(this, track).delete(); ArtworkLoader.clearFor(track)
+                    ultimoUriPortada = null; toast("Carátula original restaurada"); refresh(); updatePlayerUi()
+                }
+            }
+        }
         if (!track.isRadio) {
             sh.divider()
             sh.item("✏", "Renombrar archivo…") { askRenameFile(track) }
@@ -1472,6 +1502,36 @@ class MainActivity : AppCompatActivity() {
             }.show()
     }
 
+    private fun askEditTags(track: Track) {
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(48, 16, 48, 0)
+        }
+        fun field(label: String, value: String): EditText {
+            box.addView(TextView(this).apply { text = label })
+            return EditText(this).apply { setText(value); setSelection(text.length) }.also { box.addView(it) }
+        }
+        val title = field("Título", track.title)
+        val artist = field("Artista", track.artist)
+        val album = field("Álbum", track.album)
+        val year = field("Año", if (track.year > 0) track.year.toString() else "")
+        val genre = field("Género", track.genre)
+        val scroll = ScrollView(this).apply { addView(box) }
+        dlg().setTitle("🏷 Editar etiquetas").setView(scroll)
+            .setMessage("Android te pedirá permiso para modificar el archivo.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar") { _, _ ->
+                val sep = "\u001f"
+                val valor = listOf(
+                    title.text.toString().trim(), artist.text.toString().trim(),
+                    album.text.toString().trim(), year.text.toString().trim(),
+                    genre.text.toString().trim()
+                ).joinToString(sep)
+                if (title.text.isBlank()) toast("El título no puede quedar vacío")
+                else requestWrite(track, "etiquetas", valor)
+            }.show()
+    }
+
     private fun askMoveFile(track: Track) {
         val base = if (track.isVideo) listOf("Movies", "Movies/TuMusicFlow", "DCIM", "Download")
                    else listOf("Music", "Music/TuMusicFlow", "Download", "Podcasts", "Audiobooks")
@@ -1512,6 +1572,21 @@ class MainActivity : AppCompatActivity() {
                 values.put(MediaStore.MediaColumns.TITLE, valor.removeSuffix(".$ext"))
                 updated = track.copy(title = valor.removeSuffix(".$ext"))
             }
+            "etiquetas" -> {
+                val parts = valor.split("\u001f")
+                val newTitle = parts.getOrElse(0) { track.title }.ifBlank { track.title }
+                val newArtist = parts.getOrElse(1) { track.artist }
+                val newAlbum = parts.getOrElse(2) { track.album }
+                val newYear = parts.getOrElse(3) { "" }.toIntOrNull() ?: 0
+                val newGenre = parts.getOrElse(4) { track.genre }
+                values.put(MediaStore.MediaColumns.TITLE, newTitle)
+                values.put(MediaStore.Audio.Media.ARTIST, newArtist)
+                values.put(MediaStore.Audio.Media.ALBUM, newAlbum)
+                values.put(MediaStore.Audio.Media.YEAR, newYear)
+                if (Build.VERSION.SDK_INT >= 30) values.put(MediaStore.Audio.Media.GENRE, newGenre)
+                updated = track.copy(title = newTitle, artist = newArtist, album = newAlbum,
+                    year = newYear, genre = newGenre)
+            }
             "mover" -> {
                 if (Build.VERSION.SDK_INT < 29) { toast("Mover carpetas necesita Android 10 o más nuevo"); return }
                 values.put(MediaStore.MediaColumns.RELATIVE_PATH, valor.trim('/') + "/")
@@ -1523,7 +1598,11 @@ class MainActivity : AppCompatActivity() {
             .onSuccess { rows ->
                 if (rows > 0) {
                     store.updateTrack(updated); PlayerController.replaceTrack(updated)
-                    toast(if (accion == "renombrar") "Archivo renombrado ✏" else "Archivo movido a ${updated.folder} 📁")
+                    toast(when (accion) {
+                        "renombrar" -> "Archivo renombrado ✏"
+                        "etiquetas" -> "Etiquetas guardadas 🏷"
+                        else -> "Archivo movido a ${updated.folder} 📁"
+                    })
                     loadLibrary(); refresh(); updatePlayerUi()
                 } else toast("Android no aplicó el cambio")
             }
@@ -2027,7 +2106,7 @@ class MainActivity : AppCompatActivity() {
             }
             .item("🎼", "Tono (pitch)", "Se ajusta en Ecualizador y efectos",
                 trailing = "${"%.2f".format(prefs.getFloat("pitch", 1f))}x") { showEqualizer() }
-            .toggle("🔊", "Normalización de volumen", "Aprox. +3 dB; puede saturar pistas ya altas",
+            .toggle("🔊", "ReplayGain / normalizar volumen", "Usa la etiqueta ReplayGain de cada pista, con límite por pico",
                 checked = prefs.getBoolean("normalize", false)) { on ->
                 prefs.edit().putBoolean("normalize", on).apply(); applyPlaybackSettings()
             }

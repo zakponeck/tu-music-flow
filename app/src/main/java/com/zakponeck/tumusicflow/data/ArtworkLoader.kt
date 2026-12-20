@@ -22,6 +22,16 @@ object ArtworkLoader {
     /** Borra solo portadas en memoria; no toca listas ni ajustes. */
     fun clearCache() { cache.evictAll() }
 
+    fun overrideFile(context: Context, track: Track): java.io.File {
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(track.uri.toByteArray()).joinToString("") { "%02x".format(it) }
+        return java.io.File(java.io.File(context.filesDir, "artwork").apply { mkdirs() }, "$hash.jpg")
+    }
+
+    fun clearFor(track: Track) {
+        cache.snapshot().keys.filter { it.startsWith(track.uri + "@") }.forEach { cache.remove(it) }
+    }
+
     fun load(context: Context, track: Track?, view: ImageView, sizePx: Int = 192) {
         view.setImageResource(R.drawable.ic_portada)
         if (track == null || track.isRadio) { view.tag = null; return }
@@ -50,6 +60,10 @@ object ArtworkLoader {
     }
 
     private fun decode(context: Context, track: Track, sizePx: Int): Bitmap? {
+        val override = overrideFile(context, track)
+        if (override.exists()) {
+            runCatching { BitmapFactory.decodeFile(override.absolutePath) }.getOrNull()?.let { return it }
+        }
         if (Build.VERSION.SDK_INT >= 29) {
             runCatching {
                 return context.contentResolver.loadThumbnail(Uri.parse(track.uri), Size(sizePx, sizePx), null)
