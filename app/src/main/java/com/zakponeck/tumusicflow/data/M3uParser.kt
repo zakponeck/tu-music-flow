@@ -23,7 +23,7 @@ object M3uParser {
             // Sin saltos de linea en titulo/URL: un .pls no debe inyectar entradas M3U extra.
             files.forEach { (i, f) ->
                 val titulo = (titles[i] ?: f.substringAfterLast('/')).replace('\n', ' ').replace('\r', ' ')
-                val url = f.replace('\n', "").replace('\r', "")
+                val url = f.filterNot { it == '\n' || it == '\r' }
                 if (url.isNotBlank()) append("#EXTINF:-1,").append(titulo).append('\n').append(url).append('\n')
             }
         }
