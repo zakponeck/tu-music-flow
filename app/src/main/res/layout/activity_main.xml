@@ -132,7 +132,7 @@
                     android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⌄ Cerrar"/>
                 <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
                     android:gravity="center" android:text="Reproduciendo ahora" android:textColor="@color/texto_suave" android:textSize="14sp"/>
-                <Button android:id="@+id/btnDatosGrande" style="?android:attr/buttonStyleSmall"
+                <Button android:id="@+id/btnTresPuntosGrande" style="?android:attr/buttonStyleSmall" android:layout_width="56dp" android:layout_height="wrap_content" android:minWidth="56dp" android:text="⋮" android:textSize="28sp" android:contentDescription="Menú de la canción"/><Button android:id="@+id/btnDatosGrande" style="?android:attr/buttonStyleSmall"
                     android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ℹ Datos"/>
             </LinearLayout>
             <FrameLayout android:id="@+id/marcoVideo" android:layout_width="match_parent" android:layout_height="240dp"

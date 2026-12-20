@@ -591,6 +591,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnVideoPantalla).setOnClickListener { showVideoScreenOptions() }
         findViewById<Button>(R.id.btnVideoPistas).setOnClickListener { showVideoTracksMenu() }
         findViewById<Button>(R.id.btnEcualizadorGrande).setOnClickListener { showEqualizer() }
+        findViewById<Button>(R.id.btnTresPuntosGrande).setOnClickListener {
+            val t = PlayerController.current
+            if (t == null) toast("Elige una canción primero")
+            else onRowLongClicked(Row(t.title, t.subtitle, t),
+                RowState(Tab.BIBLIOTECA, null, null, null, PlayerController.queue))
+        }
         findViewById<Button>(R.id.btnDatosGrande).setOnClickListener {
             PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
         }
@@ -3672,7 +3678,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.26.0")
+        dlg().setTitle("Tu Music Flow v1.27.0")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\n👑 Creador: Brandon Alberto Mendoza Morales (zakponeck)\n✉ vargvikernes05@gmail.com\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo público: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
