@@ -503,6 +503,16 @@ class MainActivity : AppCompatActivity() {
             if (favs.isEmpty()) toast("Aún no tienes favoritos ⭐") else playAndOpen( favs, 0)
         }
         findViewById<Button>(R.id.btnRadioInicio).setOnClickListener { go(Tab.RADIO) }
+        findViewById<Button>(R.id.btnDlnaInicio).setOnClickListener { showDlna() }
+        findViewById<Button>(R.id.btnCompartirInicio).setOnClickListener {
+            val t = PlayerController.current ?: store.recents().firstOrNull() ?: library.firstOrNull()
+            if (t == null) toast("Elige una canción primero") else showShareTrack(t)
+        }
+        findViewById<Button>(R.id.btnEstilosInicio).setOnClickListener { showHomeCustomize() }
+        findViewById<Button>(R.id.btnDlnaGrande).setOnClickListener { showDlna() }
+        findViewById<Button>(R.id.btnCompartirGrande).setOnClickListener {
+            PlayerController.current?.let { showShareTrack(it) } ?: toast("Elige una canción primero")
+        }
         panelReproductor.setOnClickListener { openFullPlayer() }
         findViewById<Button>(R.id.btnCerrarGrande).setOnClickListener { closeFullPlayer() }
         findViewById<Button>(R.id.btnPantallaCompleta).setOnClickListener {
@@ -1868,6 +1878,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         sh.item("➕", "Agregar a una lista…") { askAddToPlaylist(track) }
+        if (!track.isCloud) sh.item("📺", "Enviar por DLNA/UPnP", "Televisor o receptor en tu Wi-Fi") { showDlna(track) }
+        sh.item("↗", "Compartir canción", "Bluetooth · Wi-Fi Direct/Nearby · otras apps") { showShareTrack(track) }
         if (!track.isRadio && !track.isVideo) {
             val nota = calificaciones().optInt(track.uri, 0)
             sh.item("★", "Calificar", if (nota == 0) "Sin calificar" else "★".repeat(nota)) { showRateSheet(track) }
@@ -3336,6 +3348,7 @@ class MainActivity : AppCompatActivity() {
             prefs.getString("tema", "oscuro"), prefs.getBoolean("inicio_continuar", true),
             prefs.getBoolean("inicio_albumes", true), prefs.getBoolean("inicio_recientes", true),
             prefs.getBoolean("inicio_mas", true), prefs.getBoolean("inicio_mezclas", true),
+            prefs.getInt("inicio_estilo", 0),
             java.time.LocalDate.now().toEpochDay(), library.size,
             PlayerController.current?.uri, store.recents().take(6).joinToString("|") { it.uri },
             store.playCounts().hashCode(),
@@ -3345,18 +3358,26 @@ class MainActivity : AppCompatActivity() {
         homeCardsSignature = signature
         box.removeAllViews()
         val p = palette()
+        val estiloInicio = prefs.getInt("inicio_estilo", 0).coerceIn(0, 3)
         fun card(title: String, sub: String, track: Track?, onClick: () -> Unit) {
+            val (ancho, alto, imgAlto, pad, tituloSp) = when (estiloInicio) {
+                1 -> listOf(88, 112, 64, 4, 11)      // Compacto
+                2 -> listOf(140, 184, 128, 8, 13)    // Tarjetas grandes
+                3 -> listOf(104, 128, 76, 2, 12)     // Minimalista
+                else -> listOf(112, 148, 92, 6, 12)   // Hoja clásica
+            }
             val col = android.widget.LinearLayout(this).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
-                layoutParams = android.widget.LinearLayout.LayoutParams(dp(112), dp(148)).apply { marginEnd = dp(8) }
-                setBackgroundColor(p.surface); setPadding(dp(6), dp(6), dp(6), dp(6)); isClickable = true
+                layoutParams = android.widget.LinearLayout.LayoutParams(dp(ancho), dp(alto)).apply { marginEnd = dp(if (estiloInicio == 3) 4 else 8) }
+                setBackgroundColor(if (estiloInicio == 3) p.bg else p.surface)
+                setPadding(dp(pad), dp(pad), dp(pad), dp(pad)); isClickable = true
                 setOnClickListener { onClick() }
             }
-            val img = ImageView(this).apply { layoutParams = android.widget.LinearLayout.LayoutParams(dp(100), dp(92)); scaleType = ImageView.ScaleType.CENTER_CROP }
+            val img = ImageView(this).apply { layoutParams = android.widget.LinearLayout.LayoutParams(dp(ancho - pad * 2), dp(imgAlto)); scaleType = ImageView.ScaleType.CENTER_CROP }
             ArtworkLoader.load(this, track, img, 288)
             col.addView(img)
-            col.addView(TextView(this).apply { text = title; setTextColor(p.text); textSize = 12f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-            col.addView(TextView(this).apply { text = sub; setTextColor(p.soft); textSize = 11f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            col.addView(TextView(this).apply { text = title; setTextColor(p.text); textSize = tituloSp.toFloat(); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            if (estiloInicio != 3) col.addView(TextView(this).apply { text = sub; setTextColor(p.soft); textSize = 11f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
             box.addView(col)
         }
         if (prefs.getBoolean("inicio_continuar", true)) {
@@ -3401,7 +3422,16 @@ class MainActivity : AppCompatActivity() {
             "inicio_mas" to ("🔥" to "Más reproducidas"),
             "inicio_mezclas" to ("🎲" to "Mezclas automáticas")
         )
-        val sh = sheet().title("Personalizar inicio", "Elige qué secciones se ven")
+        val estilosInicio = listOf("Hoja clásica", "Compacto", "Tarjetas grandes", "Minimalista")
+        val sh = sheet().title("🎨 Estilos de inicio", "Usa los estilos ya hechos de los menús; se aplica al instante")
+        sh.item("🎨", "Estilo de inicio y menús", estilosInicio[prefs.getInt("inicio_estilo", 0).coerceIn(0, 3)]) {
+            showChoiceSheet("Estilo de inicio", "Hoja clásica · Compacto · Tarjetas grandes · Minimalista",
+                estilosInicio, prefs.getInt("inicio_estilo", 0).coerceIn(0, 3)) { i ->
+                prefs.edit().putInt("inicio_estilo", i).putInt("estilo_menu", i).apply()
+                homeCardsSignature = null; refresh(); toast("Estilo ${estilosInicio[i]} aplicado 🎨")
+            }
+        }
+        sh.section("Secciones del inicio")
         keys.forEach { (key, iconLabel) ->
             sh.toggle(iconLabel.first, iconLabel.second, null, checked = prefs.getBoolean(key, true)) { on ->
                 prefs.edit().putBoolean(key, on).apply(); refresh()
@@ -3549,7 +3579,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.23.0")
+        dlg().setTitle("Tu Music Flow v1.24.0")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\n👑 Creador: Brandon Alberto Mendoza Morales (zakponeck)\n✉ vargvikernes05@gmail.com\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo público: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
@@ -4146,6 +4176,10 @@ class MainActivity : AppCompatActivity() {
                 showChoiceSheet("Estilo de menú", null, estilos, prefs.getInt("estilo_menu", 0)) { i ->
                     prefs.edit().putInt("estilo_menu", i).apply(); showSettings()
                 }
+            }
+            .item("🏠", "Estilo de inicio", "Hoja, compacto, tarjetas o minimalista",
+                trailing = listOf("Hoja", "Compacto", "Tarjetas", "Minimalista")[prefs.getInt("inicio_estilo", 0).coerceIn(0, 3)]) {
+                showHomeCustomize()
             }
             .item("🗂", "Organización de biblioteca", null,
                 trailing = listOf("Lista", "Compacta", "Portadas grandes", "Solo texto")[prefs.getInt("estilo_biblioteca", 0).coerceIn(0, 3)]) {
@@ -6376,9 +6410,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** DLNA/UPnP: buscar televisores/receptores en el Wi-Fi y enviar lo que suena. */
-    private fun showDlna() {
-        val track = PlayerController.current
-        if (track == null) { toast("Reproduce algo primero y luego envíalo por DLNA 📺"); return }
+    private fun showDlna(trackElegida: Track? = null) {
+        val track = trackElegida ?: PlayerController.current ?: store.recents().firstOrNull()
+        if (track == null) { toast("Elige una canción y manténla presionada → Enviar por DLNA/UPnP 📺"); return }
         if (track.isCloud) {
             toast("Las canciones de nube no van por DLNA; descárgala offline primero")
             return
@@ -6394,7 +6428,7 @@ class MainActivity : AppCompatActivity() {
                     .setMessage("No se encontró ningún equipo DLNA en tu Wi-Fi.\n\n" +
                         "Revisa que el televisor/receptor esté encendido, en el mismo Wi-Fi que el teléfono " +
                         "y con DLNA/UPnP activado. Algunos routers aíslan los equipos entre sí (aislamiento AP).")
-                    .setPositiveButton("Buscar de nuevo") { _, _ -> showDlna() }
+                    .setPositiveButton("Buscar de nuevo") { _, _ -> showDlna(track) }
                     .setNegativeButton("Cerrar", null).show()
                 return@discover
             }
@@ -6408,7 +6442,7 @@ class MainActivity : AppCompatActivity() {
                         if (isFinishing || isDestroyed) return@send
                         toast(msg)
                         if (ok) {
-                            if (PlayerController.isPlaying) PlayerController.toggle()
+                            if (PlayerController.isPlaying && PlayerController.current?.uri == track.uri) PlayerController.toggle()
                             showDlnaControls()
                         }
                     }
@@ -6416,6 +6450,69 @@ class MainActivity : AppCompatActivity() {
             }
             sh.show()
         }
+    }
+
+    /** Compartir el archivo: Bluetooth directo, Wi-Fi Direct/Nearby y selector Android. */
+    private fun showShareTrack(track: Track) {
+        val esArchivo = !track.isRadio && !track.isCloud && track.uri.startsWith("content://")
+        val sh = sheet().trackHeader(track)
+        if (esArchivo) {
+            sh.item("🔵", "Enviar por Bluetooth", "Elige el teléfono o equipo emparejado") { shareTrackFile(track, "bluetooth") }
+            sh.item("📶", "Wi-Fi Direct / Nearby", "Selector de Android: Nearby, Wi-Fi Direct y apps compatibles") { shareTrackFile(track, "wifi") }
+            sh.item("↗", "Compartir con otra app", "WhatsApp, Telegram, archivos…") { shareTrackFile(track, "chooser") }
+            sh.item("⚙", "Abrir ajustes Wi-Fi Direct", "Para emparejar equipos primero") {
+                val ok = runCatching {
+                    startActivity(Intent("android.settings.WIFI_DIRECT_SETTINGS"))
+                }.isSuccess || runCatching {
+                    startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))
+                }.isSuccess
+                if (!ok) toast("No se pudieron abrir los ajustes Wi-Fi")
+            }
+        } else {
+            sh.item("↗", "Compartir nombre/enlace", if (track.isRadio) "Estación de radio" else "Canción de nube: se comparte el nombre, no tu sesión") {
+                runCatching {
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, listOf(track.title, track.artist,
+                            if (track.isRadio) track.uri else "").filter { it.isNotBlank() }.joinToString(" — "))
+                    }, "Compartir canción"))
+                }.onFailure { toast("No se pudo compartir") }
+            }
+        }
+        sh.item("📋", "Copiar nombre") {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("canción",
+                listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" — ")))
+            toast("Copiado 📋")
+        }
+        sh.show()
+    }
+
+    private fun shareTrackFile(track: Track, destino: String) {
+        val uri = Uri.parse(track.uri)
+        val mime = track.mimeType.ifBlank { if (track.isVideo) "video/*" else "audio/*" }
+        fun baseIntent() = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TITLE, track.title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            clipData = android.content.ClipData.newRawUri(track.title, uri)
+        }
+        val ok = when (destino) {
+            "bluetooth" -> runCatching {
+                // Selector Bluetooth del sistema; en algunos teléfonos el paquete cambia.
+                startActivity(baseIntent().setPackage("com.android.bluetooth"))
+            }.isSuccess || runCatching {
+                startActivity(Intent.createChooser(baseIntent(), "Enviar por Bluetooth"))
+            }.isSuccess
+            "wifi" -> runCatching {
+                startActivity(Intent.createChooser(baseIntent(), "Wi-Fi Direct / Nearby: elige el equipo"))
+            }.isSuccess
+            else -> runCatching {
+                startActivity(Intent.createChooser(baseIntent(), "Compartir canción"))
+            }.isSuccess
+        }
+        if (!ok) toast("No se pudo compartir el archivo")
     }
 
     private fun showDlnaControls() {
@@ -7147,7 +7244,7 @@ class MainActivity : AppCompatActivity() {
             when (tipo) {
                 "b" -> editor.putBoolean(key, e.optBoolean("v"))
                 "i" -> editor.putInt(key, e.optInt("v").let { v -> when (key) {
-                    "estilo_menu", "estilo_biblioteca" -> v.coerceIn(0, 3)
+                    "estilo_menu", "estilo_biblioteca", "inicio_estilo" -> v.coerceIn(0, 3)
                     "vis_modo" -> v.coerceIn(0, 5)
                     "portada_overlay_intensidad" -> v.coerceIn(0, 2)
                     "icon_size" -> v.coerceIn(24, 96)

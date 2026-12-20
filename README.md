@@ -7,9 +7,9 @@ Reproductor de música **offline y ligero para Android**, creado desde cero.
 👑 **Creador: Brandon Alberto Mendoza Morales (zakponeck)** · ✉ vargvikernes05@gmail.com
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v1.23.0** — todo lo de v1.22 (logo nuevo, Subsonic/Jellyfin/Plex, carpeta offline,
-> editor karaoke, Wear OS/gestos, USB DAC) + bienvenida con nombre/menú/tema, créditos del
-> creador, widget con portada y favorito, guardar cola como lista y pulido final.
+> Estado: **v1.24.0** — DLNA/UPnP visible en Inicio, reproductor y menú de canción;
+> compartir archivo por Bluetooth, Wi-Fi Direct/Nearby y otras apps; estilos de inicio
+> Hoja/Compacto/Tarjetas/Minimalista desde el botón 🎨 Estilos.
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) en cada push a `main`.
 > Repo público: https://github.com/zakponeck/tu-music-flow
 
@@ -392,3 +392,19 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
   quitar siguientes desde 💾 Cola: guardar / mezclar.
 - **Estabilidad**: registro de último cierre ya existente + auditoría de
   arranque/menús/listas; sin Spotify y letras solo offline/manuales, como siempre.
+
+## v1.24.0
+
+- **DLNA/UPnP visible y fácil**: botón 📺 DLNA/UPnP en Inicio y en el
+  reproductor grande, y «Enviar por DLNA/UPnP» manteniendo presionada
+  cualquier canción (ya no hace falta que esté sonando). Busca televisores y
+  receptores en tu Wi-Fi y controla play/pausa, ±10 s, volumen y stop.
+- **Compartir canción**: botón ↗ Compartir en Inicio/reproductor y en el menú
+  de cada canción. Archivo local por **Bluetooth** directo, **Wi-Fi
+  Direct/Nearby** (selector de Android) u otra app, con permiso de lectura
+  temporal; radio/nube comparten nombre/enlace, nunca tu sesión.
+- **Estilos de inicio**: botón 🎨 Estilos en Inicio (y Ajustes → Estilo de
+  inicio) con los estilos ya hechos de los menús: Hoja clásica, Compacto,
+  Tarjetas grandes y Minimalista. Cambia tarjetas del inicio y estilo de
+  menús al instante; las secciones se siguen eligiendo ahí mismo.
+- Sin Spotify y letras solo offline/manuales. Radios intactas (23). Misma firma.
