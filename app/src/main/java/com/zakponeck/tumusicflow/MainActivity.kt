@@ -4703,7 +4703,7 @@ class MainActivity : AppCompatActivity() {
         marcas.forEach { pos ->
             sh.item("🔖", formatTime(pos.toLong()), "Toca para saltar ahí") {
                 if (PlayerController.current?.uri != t.uri) playAndOpen(listOf(t), 0)
-                { val u = PlayerController.current?.uri; handler.postDelayed({ if (PlayerController.current?.uri == u) PlayerController.seekTo(pos) }, 500) }
+                val u = t.uri; handler.postDelayed({ if (PlayerController.current?.uri == u) PlayerController.seekTo(pos) }, 500)
             }
         }
         if (marcas.isNotEmpty()) sh.item("🗑", "Borrar marcadores", null, danger = true) {

@@ -36,7 +36,7 @@ object CastManager {
     private var appContext: Context? = null
     private var listenerRegistered = false
     private var activityRef: java.lang.ref.WeakReference<Activity>? = null
-    private var castToken: String = 
+    private var castToken: String = ""
 
     fun setupRouteButton(activity: Activity, button: androidx.mediarouter.app.MediaRouteButton) {
         activityRef = java.lang.ref.WeakReference(activity)
