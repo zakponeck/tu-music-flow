@@ -9,6 +9,7 @@ import android.media.audiofx.Equalizer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
+import android.media.audiofx.EnvironmentalReverb
 import android.media.audiofx.PresetReverb
 import android.os.Handler
 import android.os.Looper
@@ -80,6 +81,14 @@ object PlayerController {
             reverbPresetValue = value.coerceIn(0, 6)
             applyAudioFx(bassStrength.toInt(), virtualizerStrength.toInt(), reverbPresetValue)
         }
+    /** Cantidad de reverberación 0..100 (mezcla), independiente del ambiente. */
+    private var reverbAmountValue: Int = 50
+    var reverbAmount: Int
+        get() = reverbAmountValue
+        set(value) {
+            reverbAmountValue = value.coerceIn(0, 100)
+            applyAudioFx(bassStrength.toInt(), virtualizerStrength.toInt(), reverbPresetValue, reverbAmountValue)
+        }
     var normalize: Boolean = false
         set(value) { field = value; applyNormalize() }
     /** ReplayGain leído de la etiqueta de la pista actual, en dB. */
@@ -114,6 +123,7 @@ object PlayerController {
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
     private var presetReverb: PresetReverb? = null
+    private var envReverb: EnvironmentalReverb? = null
     private var fxSession: Int = 0
     var bassStrength: Short = 0
     var virtualizerStrength: Short = 0
@@ -135,12 +145,13 @@ object PlayerController {
     }
 
     fun configure(crossfade: Int, fade: Boolean, speedValue: Float, normalizeValue: Boolean,
-                  pitchValue: Float = 1f, loudnessMb: Int = 0, reverb: Int = 0) {
+                  pitchValue: Float = 1f, loudnessMb: Int = 0, reverb: Int = 0, reverbAmt: Int = 50) {
         crossfadeSec = crossfade.coerceIn(0, 12)
         fadePlayPause = fade
         speed = speedValue
         pitch = pitchValue
         loudnessGainMb = loudnessMb
+        reverbAmountValue = reverbAmt.coerceIn(0, 100)
         reverbPreset = reverb
         normalize = normalizeValue
         if (crossfadeSec == 0) cancelCrossfade(restoreVolume = true)
@@ -189,19 +200,21 @@ object PlayerController {
         runCatching { standby?.playbackParameters = params }
     }
 
-    /** Graves, espacial y reverberación del panel de efectos (0..1000 / preset 0..6). */
-    fun applyAudioFx(bass: Int, espacial: Int, reverb: Int = reverbPreset) {
+    /** Graves, espacial y reverberación ajustable: ambiente 0..6 + cantidad 0..100. */
+    fun applyAudioFx(bass: Int, espacial: Int, reverb: Int = reverbPreset, amount: Int = reverbAmountValue) {
         bassStrength = bass.coerceIn(0, 1000).toShort()
         virtualizerStrength = espacial.coerceIn(0, 1000).toShort()
         reverbPresetValue = reverb.coerceIn(0, 6)
+        reverbAmountValue = amount.coerceIn(0, 100)
         val session = player?.audioSessionId ?: return
         if (session == 0) return
         if (fxSession != session) {
             runCatching { bassBoost?.release() }; runCatching { virtualizer?.release() }
-            runCatching { presetReverb?.release() }
+            runCatching { presetReverb?.release() }; runCatching { envReverb?.release() }
             bassBoost = runCatching { BassBoost(0, session) }.getOrNull()
             virtualizer = runCatching { Virtualizer(0, session) }.getOrNull()
             presetReverb = runCatching { PresetReverb(0, session) }.getOrNull()
+            envReverb = runCatching { EnvironmentalReverb(0, session) }.getOrNull()
             fxSession = session
         }
         runCatching {
@@ -209,10 +222,29 @@ object PlayerController {
             virtualizer?.setStrength(virtualizerStrength); virtualizer?.enabled = virtualizerStrength > 0
         }
         runCatching {
-            if (reverbPreset == 0) presetReverb?.enabled = false
-            else {
-                // PresetReverb: 1 cuarto chico, 2 cuarto, 3 cuarto grande,
-                // 4 sala, 5 sala grande, 6 plate. Depende del fabricante.
+            val amt = reverbAmountValue
+            if (reverbPreset == 0 || amt == 0) {
+                presetReverb?.enabled = false; envReverb?.enabled = false
+            } else if (envReverb != null) {
+                // Reverberación ajustable de verdad: el ambiente fija el tamaño
+                // (tiempo de caída) y la cantidad fija la mezcla (niveles).
+                presetReverb?.enabled = false
+                val decay = intArrayOf(0, 400, 800, 1500, 2500, 4000, 1200)[reverbPreset]
+                envReverb?.apply {
+                    decayTime = decay
+                    roomLevel = (-3000 + amt * 30).toShort()          // -3000..0 mB
+                    roomHFLevel = (-2500 + amt * 20).toShort()
+                    reverbLevel = (-5000 + amt * 60).toShort()        // -5000..1000 mB
+                    reflectionsLevel = (-4000 + amt * 40).toShort()   // -4000..0 mB
+                    reflectionsDelay = (10 + reverbPreset * 8)
+                    reverbDelay = (20 + reverbPreset * 10)
+                    density = (400 + amt * 6).toShort()               // 400..1000
+                    diffusion = (500 + amt * 5).toShort()             // 500..1000
+                    decayHFRatio = 700
+                    enabled = true
+                }
+            } else {
+                // Respaldo si el teléfono no expone EnvironmentalReverb.
                 presetReverb?.preset = reverbPreset.toShort()
                 presetReverb?.enabled = true
             }

@@ -54,6 +54,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.zakponeck.tumusicflow.data.ArtworkLoader
+import com.zakponeck.tumusicflow.data.LyricLine
 import com.zakponeck.tumusicflow.data.Lyrics
 import com.zakponeck.tumusicflow.data.M3uParser
 import com.zakponeck.tumusicflow.data.MusicRepository
@@ -161,6 +162,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var indicadorVideo: TextView
     private lateinit var filaVideoOpciones: View
     private lateinit var visualizador: VisualizerView
+    private lateinit var marcoPortada: View
+    private lateinit var portadaOverlay: com.zakponeck.tumusicflow.ui.CoverOverlayView
+    private lateinit var letrasOverlay: TextView
+    private var overlayUri: String? = null
+    private var overlayLines: List<LyricLine> = emptyList()
+    private var overlayLoadingUri: String? = null
+    private var overlayLastText: String = ""
     // Gestos de video y operaciones de archivo pendientes de permiso del sistema
     private var gestoX = 0f; private var gestoY = 0f; private var gestoModo = 0
     private var gestoVolumenInicial = 0; private var gestoBrilloInicial = 0.5f
@@ -190,7 +198,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             if (::visualizador.isInitialized) visualizador.playing = PlayerController.isPlaying
+            if (::portadaOverlay.isInitialized) portadaOverlay.playing = PlayerController.isPlaying
             animatePlayerPulse()
+            updateLyricsOverlay()
             val curPod = PlayerController.current
             if (curPod != null && PlayerController.isPlaying && isPodcastLike(curPod)) {
                 prefs.edit().putInt("pos_" + Integer.toHexString(curPod.uri.hashCode()),
@@ -384,6 +394,12 @@ class MainActivity : AppCompatActivity() {
         btnAccion1 = findViewById(R.id.btnNuevaLista); btnAccion2 = findViewById(R.id.btnImportar)
         grandeTitulo = findViewById(R.id.grandeTitulo); grandeArtista = findViewById(R.id.grandeArtista)
         grandeDatos = findViewById(R.id.grandeDatos); grandePortada = findViewById(R.id.grandePortada)
+        marcoPortada = findViewById(R.id.marcoPortada)
+        portadaOverlay = findViewById(R.id.portadaOverlay)
+        letrasOverlay = findViewById(R.id.letrasOverlay)
+        letrasOverlay.setOnClickListener {
+            PlayerController.current?.let { showLyrics(it) }
+        }
         grandeSeek = findViewById(R.id.grandeProgreso)
         grandeTiempoActual = findViewById(R.id.grandeTiempoActual); grandeTiempoTotal = findViewById(R.id.grandeTiempoTotal)
         btnPlayGrande = findViewById(R.id.btnPlayGrande); btnShuffleGrande = findViewById(R.id.btnAleatorioGrande)
@@ -477,7 +493,21 @@ class MainActivity : AppCompatActivity() {
             PlayerController.current?.let { askAddToPlaylist(it) } ?: toast("Elige una canción primero")
         }
         findViewById<Button>(R.id.btnLetrasGrande).setOnClickListener {
+            if (PlayerController.current == null) { toast("Elige una canción primero"); return@setOnClickListener }
+            val siguiente = when (prefs.getString("letras_modo", "portada")) {
+                "portada" -> "pantalla"; "pantalla" -> "apagada"; else -> "portada"
+            }
+            prefs.edit().putString("letras_modo", siguiente).apply()
+            overlayLastText = ""; updateLyricsOverlay()
+            toast(when (siguiente) {
+                "portada" -> "🎤 Letra sobre la portada"
+                "pantalla" -> "🎤 Letra en pantalla completa de la portada"
+                else -> "🎤 Letra oculta (mantén presionado Letras para la completa)"
+            })
+        }
+        findViewById<Button>(R.id.btnLetrasGrande).setOnLongClickListener {
             PlayerController.current?.let { showLyrics(it) } ?: toast("Elige una canción primero")
+            true
         }
         findViewById<Button>(R.id.btnColaGrande).setOnClickListener {
             closeFullPlayer(); go(Tab.COLA)
@@ -533,7 +563,7 @@ class MainActivity : AppCompatActivity() {
             prefs.getBoolean("normalize", false),
             prefs.getFloat("pitch", 1f),
             prefs.getInt("eq_loudness_mb", 0),
-            prefs.getInt("eq_reverb", 0)
+            prefs.getInt("eq_reverb", 0), prefs.getInt("eq_reverb_cantidad", 50)
         )
         PlayerController.sleepFadeSec = prefs.getInt("sleep_fade_sec", 10)
         PlayerController.onSleepEnd = { runOnUiThread { toast("Temporizador de sueño: reproducción pausada 🌙") } }
@@ -779,11 +809,11 @@ class MainActivity : AppCompatActivity() {
         }
         val size = (minOf(byWidth, byHeight) * factor).toInt()
             .coerceIn(dp(140), byWidth.coerceAtLeast(dp(140)))
-        if (grandePortada.layoutParams.width != size) {
-            grandePortada.layoutParams = grandePortada.layoutParams.apply {
+        if (::marcoPortada.isInitialized && marcoPortada.layoutParams.width != size) {
+            marcoPortada.layoutParams = marcoPortada.layoutParams.apply {
                 width = size; height = size
             }
-            grandePortada.requestLayout()
+            marcoPortada.requestLayout()
         }
     }
     private fun attachVisualizer() {
@@ -1816,7 +1846,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Aplica ecualizador propio guardado (preset o bandas) + graves/espacial. */
     private fun applyEqualizerSettings() {
-        PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0), prefs.getInt("eq_reverb", 0))
+        PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0), prefs.getInt("eq_reverb", 0), prefs.getInt("eq_reverb_cantidad", 50))
         val eq = PlayerController.equalizer() ?: return
         runCatching {
             val enabled = prefs.getBoolean("eq_enabled", false)
@@ -1894,7 +1924,10 @@ class MainActivity : AppCompatActivity() {
     private fun saveEq10(on: Boolean, pre: Float, g: FloatArray, preset: String?) {
         prefs.edit().putBoolean("eq10_on", on).putFloat("eq10_pre", pre)
             .putString("eq10_gains", g.joinToString(",") { "%.1f".format(java.util.Locale.US, it) })
-            .apply { if (preset != null) putString("eq10_preset", preset) else remove("eq10_preset") }
+            .apply {
+                if (preset != null) putString("eq10_preset", preset) else remove("eq10_preset")
+                if (preset == null || !preset.startsWith("🎧")) remove("audifonos_perfil")
+            }
             .apply()
         Eq10.set(on, pre, g)
     }
@@ -1991,6 +2024,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
         box.addView(prot)
+        val perfilBtn = TextView(this).apply {
+            val actual = prefs.getString("audifonos_perfil", null)
+            text = "🎧 Perfil de audífonos: ${actual ?: "Ninguno"}  ›\n" +
+                "Solo se aplica si tú eliges uno; nada se cambia solo."
+            setTextColor(p.accent); textSize = 13f
+            setPadding(0, dp(10), 0, dp(10))
+            setOnClickListener { showHeadphoneProfiles() }
+        }
+        box.addView(perfilBtn)
         box.addView(TextView(this).apply {
             text = "Abajo siguen los efectos del sistema (ecualizador del teléfono, graves, espacial). Si usas ambos, baja un poco el preamp."
             setTextColor(p.soft); textSize = 11f
@@ -2101,7 +2143,7 @@ class MainActivity : AppCompatActivity() {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 prefs.edit().putInt(key, progress).apply()
-                PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0), prefs.getInt("eq_reverb", 0))
+                PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0), prefs.getInt("eq_reverb", 0), prefs.getInt("eq_reverb_cantidad", 50))
             }
             override fun onStartTrackingTouch(sb: SeekBar?) {}
             override fun onStopTrackingTouch(sb: SeekBar?) {}
@@ -2126,11 +2168,28 @@ class MainActivity : AppCompatActivity() {
         reverbs.forEachIndexed { i, nombre ->
             reverbBox.addView(chip(nombre, prefs.getInt("eq_reverb", 0) == i) {
                 prefs.edit().putInt("eq_reverb", i).apply()
-                PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0), i)
+                PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0), i, prefs.getInt("eq_reverb_cantidad", 50))
                 buildEqualizerPanel()
                 toast(if (i == 0) "Reverberación apagada" else "Reverb: $nombre 🏛")
             })
         }
+        val reverbCantidad = findViewById<SeekBar>(R.id.eqReverbCantidad)
+        val reverbEtiqueta = findViewById<TextView>(R.id.eqReverbEtiqueta)
+        fun reverbTexto(v: Int) = "🏛 Cantidad de reverberación: $v%" +
+            if (prefs.getInt("eq_reverb", 0) == 0) " (elige un ambiente arriba)" else ""
+        reverbCantidad.progress = prefs.getInt("eq_reverb_cantidad", 50)
+        reverbEtiqueta.text = reverbTexto(reverbCantidad.progress)
+        reverbCantidad.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                prefs.edit().putInt("eq_reverb_cantidad", progress).apply()
+                reverbEtiqueta.text = reverbTexto(progress)
+                PlayerController.applyAudioFx(prefs.getInt("eq_bass", 0), prefs.getInt("eq_virt", 0),
+                    prefs.getInt("eq_reverb", 0), progress)
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
         val volumen = findViewById<SeekBar>(R.id.eqVolumen)
         val volEtiqueta = findViewById<TextView>(R.id.eqVolumenEtiqueta)
         fun volTexto(mb: Int) = "🔊 Volumen extra (loudness): ${if (mb == 0) "apagado" else "%+.1f dB".format(mb / 100.0)}"
@@ -2189,7 +2248,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnEqRestablecer).setOnClickListener {
             prefs.edit().putBoolean("eq_enabled", false).remove("eq_bands").remove("eq_own_preset")
                 .remove("eq_preset").putInt("eq_bass", 0).putInt("eq_virt", 0)
-                .putInt("eq_reverb", 0).putInt("eq_loudness_mb", 0)
+                .putInt("eq_reverb", 0).putInt("eq_reverb_cantidad", 50).putInt("eq_loudness_mb", 0)
+                .remove("audifonos_perfil")
                 .putFloat("speed", 1f).putFloat("pitch", 1f).apply()
             PlayerController.loudnessGainMb = 0
             PlayerController.speed = 1f; PlayerController.pitch = 1f
@@ -2226,7 +2286,7 @@ class MainActivity : AppCompatActivity() {
             prefs.getBoolean("normalize", false),
             prefs.getFloat("pitch", 1f),
             prefs.getInt("eq_loudness_mb", 0),
-            prefs.getInt("eq_reverb", 0)
+            prefs.getInt("eq_reverb", 0), prefs.getInt("eq_reverb_cantidad", 50)
         )
     }
 
@@ -2820,6 +2880,10 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("Podcast y audiolibros", "Reproducción", "marcadores velocidad pistas largas") { showPodcasts() },
             SettingEntry("Modo coche", "Reproducción", "botones grandes conducir") { showCarMode() },
             SettingEntry("Chromecast", "Reproducción", "enviar television cast") { showCast() },
+            SettingEntry("Perfil de audífonos", "Sonido", "sony jbl bose beats sennheiser airpods galaxy buds xiaomi realme in-ear diadema") { showHeadphoneProfiles() },
+            SettingEntry("Reverberación ajustable", "Sonido", "reverb ambiente cantidad sala cuarto plate") { showEqualizer() },
+            SettingEntry("Letra sobre la portada", "Reproductor", "letras lrc pantalla karaoke sincronizada") { showLyricsCustomize() },
+            SettingEntry("Animación superpuesta en portada", "Reproductor", "particulas anillos ondas estrellas brillo") { showPlayerCustomize() },
             SettingEntry("Nubes", "Datos", "google drive dropbox onedrive box pcloud webdav nextcloud oauth") { showClouds() },
             SettingEntry("Acerca de", "App", "version permisos licencia") { showAbout() }
         )
@@ -3142,6 +3206,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         sheet().title("🎤 Estilo de letras", "Para letras .lrc locales")
+            .item("🖼", "Mostrar sobre portada/pantalla", "O toca el botón Letras del reproductor",
+                trailing = mapOf("portada" to "Sobre portada", "pantalla" to "Pantalla", "apagada" to "Apagada")[
+                    prefs.getString("letras_modo", "portada")] ?: "Sobre portada") {
+                choice("Letra sobre la portada", "letras_modo",
+                    listOf("portada", "pantalla", "apagada"),
+                    listOf("Sobre la portada (abajo)", "Pantalla completa de la portada", "Apagada"), "portada")
+            }
             .item("🔠", "Tamaño", null, trailing = "${prefs.getFloat("lyrics_size", 17f).toInt()} sp") {
                 val sizes = listOf(14f, 17f, 20f, 24f, 28f)
                 showChoiceSheet("Tamaño de letra", null, sizes.map { "${it.toInt()} sp" },
@@ -3338,6 +3409,155 @@ class MainActivity : AppCompatActivity() {
 
     private fun lyricsKey(track: Track): String =
         "letra_" + Integer.toHexString(track.uri.hashCode())
+
+
+    // ---------- perfiles de audífonos (solo si Brandon elige) ----------
+    private data class HeadphoneProfile(val name: String, val desc: String,
+                                        val curve: FloatArray, val bass: Int, val virt: Int)
+
+    /** Curvas suaves propias por marca/estilo. No son mediciones de laboratorio:
+     *  adaptan el EQ de 10 bandas + graves/espacial, y solo al elegirlas. */
+    private val headphoneProfiles = listOf(
+        HeadphoneProfile("Sony · graves suaves", "Calienta graves sin tapar voces",
+            floatArrayOf(3f,3f,2f,1f,0f,0f,0f,1f,1f,0f), 350, 150),
+        HeadphoneProfile("JBL · graves presentes", "Refuerza abajo y da brillo arriba",
+            floatArrayOf(2f,2f,1f,0f,0f,1f,1f,2f,2f,1f), 300, 200),
+        HeadphoneProfile("Bose · cálido equilibrado", "Suave, sin agudos que cansen",
+            floatArrayOf(2f,2f,1f,1f,0f,0f,0f,0f,-1f,-1f), 250, 250),
+        HeadphoneProfile("Beats · graves fuertes", "Para quien quiere pegada abajo",
+            floatArrayOf(4f,4f,3f,1f,-1f,0f,1f,2f,2f,1f), 500, 100),
+        HeadphoneProfile("Sennheiser · detalle", "Voces e instrumentos más claros",
+            floatArrayOf(1f,1f,0f,0f,1f,2f,2f,2f,1f,1f), 100, 200),
+        HeadphoneProfile("Audio-Technica · voces", "Medios al frente, agudos controlados",
+            floatArrayOf(0f,0f,0f,1f,2f,2f,1f,1f,0f,-1f), 50, 150),
+        HeadphoneProfile("Apple AirPods", "Equilibra graves y da aire arriba",
+            floatArrayOf(2f,2f,1f,0f,0f,1f,1f,2f,2f,2f), 200, 300),
+        HeadphoneProfile("Samsung Galaxy Buds", "Graves con cuerpo, voces claras",
+            floatArrayOf(3f,2f,1f,0f,1f,1f,1f,1f,1f,0f), 300, 200),
+        HeadphoneProfile("Xiaomi / Redmi Buds", "Quita exceso de graves, sube claridad",
+            floatArrayOf(-1f,-1f,0f,0f,1f,2f,2f,1f,0f,-1f), 100, 150),
+        HeadphoneProfile("realme Buds", "Menos boom, más voz y detalle",
+            floatArrayOf(-1f,0f,0f,0f,1f,2f,1f,1f,1f,0f), 100, 150),
+        HeadphoneProfile("In-ear genéricos", "Corrige graves flojos y agudos ásperos",
+            floatArrayOf(3f,3f,2f,0f,0f,1f,1f,0f,-2f,-2f), 350, 100),
+        HeadphoneProfile("Diadema genérica", "Escena amplia, graves con control",
+            floatArrayOf(2f,2f,1f,0f,0f,0f,1f,1f,2f,1f), 200, 350),
+        HeadphoneProfile("Estilo · Equilibrado", "Plano con un toque de graves",
+            floatArrayOf(1f,1f,0f,0f,0f,0f,0f,0f,0f,0f), 100, 100),
+        HeadphoneProfile("Estilo · Voces claras", "Para podcasts y canciones con letra",
+            floatArrayOf(-2f,-1f,0f,1f,3f,3f,2f,1f,0f,-1f), 0, 100),
+        HeadphoneProfile("Estilo · Graves potentes", "Electrónica, reguetón, metal pesado",
+            floatArrayOf(5f,5f,4f,2f,0f,0f,1f,2f,3f,2f), 600, 100),
+        HeadphoneProfile("Estilo · Agudos suaves", "Sin fatiga en escuchas largas",
+            floatArrayOf(2f,2f,1f,0f,0f,0f,-1f,-2f,-3f,-4f), 200, 150),
+        HeadphoneProfile("Estilo · Brillante", "Detalle y aire en platillos",
+            floatArrayOf(1f,1f,0f,0f,0f,1f,2f,3f,4f,3f), 100, 250)
+    )
+
+    private fun showHeadphoneProfiles() {
+        val actual = prefs.getString("audifonos_perfil", null)
+        val menu = sheet().title("🎧 Perfil de audífonos",
+            "Solo se aplica si eliges uno. Tu EQ no se toca solo.")
+            .item("🚫", "Ninguno", "No aplicar perfil (tu EQ queda como está)",
+                trailing = if (actual == null) "✓" else null) {
+                prefs.edit().remove("audifonos_perfil").apply()
+                toast("Sin perfil de audífonos; tu EQ no cambió")
+                if (findViewById<View>(R.id.panelEcualizador).visibility == View.VISIBLE) buildEqualizerPanel()
+            }
+        for (perfil in headphoneProfiles) {
+            menu.item("🎧", perfil.name, perfil.desc,
+                trailing = if (actual == perfil.name) "✓" else null) {
+                applyHeadphoneProfile(perfil)
+            }
+        }
+        menu.show()
+    }
+
+    private fun applyHeadphoneProfile(perfil: HeadphoneProfile) {
+        // Preamp -2 dB: la curva suma graves/agudos sin saturar (protección sigue activa).
+        saveEq10(true, -2f, perfil.curve.copyOf(), "🎧 " + perfil.name)
+        prefs.edit().putString("audifonos_perfil", perfil.name)
+            .putInt("eq_bass", perfil.bass).putInt("eq_virt", perfil.virt).apply()
+        PlayerController.applyAudioFx(perfil.bass, perfil.virt,
+            prefs.getInt("eq_reverb", 0), prefs.getInt("eq_reverb_cantidad", 50))
+        if (findViewById<View>(R.id.panelEcualizador).visibility == View.VISIBLE) buildEqualizerPanel()
+        toast("🎧 Perfil ${perfil.name} aplicado a tu EQ")
+    }
+
+    // ---------- letra intuitiva sobre portada/pantalla ----------
+    private fun updateLyricsOverlay() {
+        if (!::letrasOverlay.isInitialized || !::panelGrande.isInitialized) return
+        val modo = prefs.getString("letras_modo", "portada") ?: "portada"
+        val track = PlayerController.current
+        if (modo == "apagada" || panelGrande.visibility != View.VISIBLE ||
+            track == null || track.isRadio || track.isVideo) {
+            letrasOverlay.visibility = View.GONE; return
+        }
+        if (overlayUri != track.uri && overlayLoadingUri != track.uri) {
+            overlayLoadingUri = track.uri; overlayLines = emptyList(); overlayLastText = ""
+            val saved = prefs.getString(lyricsKey(track), null)
+            if (!saved.isNullOrBlank()) {
+                overlayLines = Lyrics.parse(saved); overlayUri = track.uri; overlayLoadingUri = null
+            } else {
+                Thread {
+                    val found = Lyrics.findLocal(this, track)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        overlayLines = if (found.isNullOrBlank()) emptyList() else Lyrics.parse(found)
+                        overlayUri = track.uri; overlayLoadingUri = null; overlayLastText = ""
+                        updateLyricsOverlay()
+                    }
+                }.start()
+            }
+        }
+        val pantalla = modo == "pantalla"
+        val lp = letrasOverlay.layoutParams as android.widget.FrameLayout.LayoutParams
+        val wantH = if (pantalla) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
+        val wantG = if (pantalla) android.view.Gravity.CENTER else android.view.Gravity.BOTTOM
+        if (lp.height != wantH || lp.gravity != wantG) {
+            lp.height = wantH; lp.gravity = wantG; letrasOverlay.layoutParams = lp
+        }
+        letrasOverlay.setBackgroundColor(if (pantalla) 0xB3000000.toInt() else 0x99000000.toInt())
+        letrasOverlay.gravity = android.view.Gravity.CENTER
+        val baseSize = prefs.getFloat("lyrics_size", 17f).coerceIn(14f, 24f)
+        letrasOverlay.textSize = if (pantalla) baseSize + 5f else baseSize
+        letrasOverlay.typeface = appTypeface(prefs.getBoolean("lyrics_bold", false))
+        val texto: CharSequence = when {
+            overlayLoadingUri == track.uri -> "🎤 Buscando letra .lrc…"
+            overlayLines.isEmpty() ->
+                "🎤 Sin letra .lrc para esta canción\nMantén presionado Letras para importar una"
+            else -> {
+                val lines = overlayLines
+                val pos = PlayerController.positionMs.toLong()
+                val idx = if (Lyrics.isSynchronized(lines)) {
+                    lines.indexOfLast { it.timeMs <= pos }.coerceAtLeast(0)
+                } else {
+                    val dur = PlayerController.durationMs.coerceAtLeast(1)
+                    ((pos.toFloat() / dur) * lines.size).toInt().coerceIn(0, lines.lastIndex)
+                }
+                val prev = lines.getOrNull(idx - 1)?.text.orEmpty()
+                val cur = lines[idx].text
+                val next = lines.getOrNull(idx + 1)?.text.orEmpty()
+                val full = listOf(prev, cur, next).filter { it.isNotBlank() }.joinToString("\n")
+                val start = full.indexOf(cur)
+                SpannableString(full).apply {
+                    if (start >= 0) {
+                        setSpan(StyleSpan(Typeface.BOLD), start, start + cur.length,
+                            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        setSpan(android.text.style.RelativeSizeSpan(1.18f), start, start + cur.length,
+                            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        setSpan(ForegroundColorSpan(playerAccent()), start, start + cur.length,
+                            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                }
+            }
+        }
+        letrasOverlay.visibility = View.VISIBLE
+        if (texto.toString() != overlayLastText) {
+            overlayLastText = texto.toString()
+            letrasOverlay.text = texto
+        }
+    }
 
     /** Letra .lrc local: importada, guardada o junto a la canción; sin internet. */
     private fun showLyrics(track: Track) {
@@ -3538,28 +3758,35 @@ class MainActivity : AppCompatActivity() {
             grandeArtista.typeface = appTypeface(prefs.getBoolean("bold_titles", false))
             grandeDatos.typeface = appTypeface(false)
         }
+        if (::portadaOverlay.isInitialized) {
+            portadaOverlay.mode = prefs.getString("portada_overlay", "ninguna") ?: "ninguna"
+            portadaOverlay.intensity = prefs.getInt("portada_overlay_intensidad", 1)
+            portadaOverlay.accentColor = playerAccent()
+            portadaOverlay.playing = PlayerController.isPlaying
+        }
+        overlayLastText = ""; updateLyricsOverlay()
         fitFullPlayer()
     }
 
     private fun animatePlayerPulse() {
-        if (!::grandePortada.isInitialized || panelGrande.visibility != View.VISIBLE) return
+        if (!::marcoPortada.isInitialized || panelGrande.visibility != View.VISIBLE) return
         val modo = prefs.getString("reproductor_animacion", "suave")
         if (!PlayerController.isPlaying || modo == "ninguna") {
-            if (grandePortada.scaleX != 1f) { grandePortada.scaleX = 1f; grandePortada.scaleY = 1f }
-            grandePortada.translationY = 0f
+            if (marcoPortada.scaleX != 1f) { marcoPortada.scaleX = 1f; marcoPortada.scaleY = 1f }
+            marcoPortada.translationY = 0f
             return
         }
         val t = System.currentTimeMillis() / 1000.0
         when (modo) {
             "latido" -> {
                 val s = 1f + 0.022f * kotlin.math.sin(t * 4.4).toFloat()
-                grandePortada.scaleX = s; grandePortada.scaleY = s
+                marcoPortada.scaleX = s; marcoPortada.scaleY = s
             }
-            "flotante" -> grandePortada.translationY = (kotlin.math.sin(t * 1.8) * dp(5)).toFloat()
-            "brillo" -> grandePortada.alpha = 0.88f + 0.12f * kotlin.math.sin(t * 2.6).toFloat()
+            "flotante" -> marcoPortada.translationY = (kotlin.math.sin(t * 1.8) * dp(5)).toFloat()
+            "brillo" -> marcoPortada.alpha = 0.88f + 0.12f * kotlin.math.sin(t * 2.6).toFloat()
             else -> { // suave
                 val s = 1f + 0.008f * kotlin.math.sin(t * 2.0).toFloat()
-                grandePortada.scaleX = s; grandePortada.scaleY = s
+                marcoPortada.scaleX = s; marcoPortada.scaleY = s
             }
         }
     }
@@ -3617,6 +3844,31 @@ class MainActivity : AppCompatActivity() {
                 choice("Animación al escuchar", "reproductor_animacion",
                     listOf("ninguna", "suave", "latido", "flotante", "brillo"),
                     listOf("Ninguna", "Suave", "Latido", "Flotante", "Brillo"), "suave")
+            }
+            .item("🌌", "Animación superpuesta en la portada", "Partículas, anillos, ondas… sobre la imagen",
+                trailing = mapOf("ninguna" to "Ninguna", "particulas" to "Partículas", "anillos" to "Anillos",
+                    "ondas" to "Ondas", "estrellas" to "Estrellas", "brillo" to "Brillo")[
+                    prefs.getString("portada_overlay", "ninguna")] ?: "Ninguna") {
+                choice("Animación superpuesta", "portada_overlay",
+                    listOf("ninguna", "particulas", "anillos", "ondas", "estrellas", "brillo"),
+                    listOf("Ninguna", "✨ Partículas que suben", "◎ Anillos que laten", "〰 Ondas",
+                        "★ Estrellas que parpadean", "💡 Brillo y barrido de luz"), "ninguna")
+            }
+            .item("🔆", "Intensidad de la animación superpuesta", null,
+                trailing = listOf("Suave", "Media", "Fuerte")[prefs.getInt("portada_overlay_intensidad", 1)]) {
+                showChoiceSheet("Intensidad", null, listOf("Suave", "Media", "Fuerte"),
+                    prefs.getInt("portada_overlay_intensidad", 1)) { i ->
+                    prefs.edit().putInt("portada_overlay_intensidad", i).apply()
+                    applyPlayerStyle(); showPlayerCustomize()
+                }
+            }
+            .section("Letra sobre la portada")
+            .item("🎤", "Letra .lrc sobre portada/pantalla", "Toca Letras en el reproductor para cambiar al momento",
+                trailing = mapOf("portada" to "Sobre portada", "pantalla" to "Pantalla", "apagada" to "Apagada")[
+                    prefs.getString("letras_modo", "portada")] ?: "Sobre portada") {
+                choice("Letra sobre la portada", "letras_modo",
+                    listOf("portada", "pantalla", "apagada"),
+                    listOf("Sobre la portada (abajo)", "Pantalla completa de la portada", "Apagada"), "portada")
             }
             .toggle("👆", "Gestos en la portada",
                 "Desliza para cambiar, doble toque pausa, arriba/abajo volumen",

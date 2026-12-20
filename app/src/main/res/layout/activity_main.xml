@@ -148,9 +148,22 @@
                 <Button android:id="@+id/btnVideoPantalla" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⛶ Pantalla y zoom" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="48dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
                 <Button android:id="@+id/btnVideoPistas" style="?android:attr/buttonStyleSmall" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="🎧 Audio · 💬 Subtítulos" android:maxLines="1" android:singleLine="true" android:textSize="12sp" android:minHeight="48dp" android:background="@drawable/bg_chip" android:paddingStart="2dp" android:paddingEnd="2dp"/>
             </LinearLayout>
-            <ImageView android:id="@+id/grandePortada" android:layout_width="320dp" android:layout_height="320dp"
-                android:layout_marginTop="2dp" android:contentDescription="Portada grande de la canción"
-                android:scaleType="centerCrop" android:src="@drawable/ic_portada"/>
+            <FrameLayout android:id="@+id/marcoPortada" android:layout_width="320dp" android:layout_height="320dp"
+                android:layout_marginTop="2dp">
+                <ImageView android:id="@+id/grandePortada" android:layout_width="match_parent" android:layout_height="match_parent"
+                    android:contentDescription="Portada grande de la canción"
+                    android:scaleType="centerCrop" android:src="@drawable/ic_portada"/>
+                <com.zakponeck.tumusicflow.ui.CoverOverlayView android:id="@+id/portadaOverlay"
+                    android:layout_width="match_parent" android:layout_height="match_parent"
+                    android:visibility="gone"/>
+                <TextView android:id="@+id/letrasOverlay" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_gravity="bottom"
+                    android:background="#99000000" android:gravity="center"
+                    android:paddingStart="14dp" android:paddingEnd="14dp"
+                    android:paddingTop="10dp" android:paddingBottom="12dp"
+                    android:textColor="#FFFFFF" android:textSize="17sp"
+                    android:visibility="gone"/>
+            </FrameLayout>
             <com.zakponeck.tumusicflow.ui.VisualizerView android:id="@+id/visualizador"
                 android:layout_width="match_parent" android:layout_height="26dp" android:layout_marginTop="2dp"/>
             <TextView android:id="@+id/grandeTitulo" android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -219,6 +232,9 @@
                     android:layout_marginTop="6dp" android:scrollbars="none">
                     <LinearLayout android:id="@+id/eqReverb" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
                 </HorizontalScrollView>
+                <TextView android:id="@+id/eqReverbEtiqueta" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                    android:text="🏛 Cantidad de reverberación: 50%" android:textColor="@color/texto" android:textSize="13sp"/>
+                <SeekBar android:id="@+id/eqReverbCantidad" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="100"/>
                 <TextView android:id="@+id/eqVolumenEtiqueta" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
                     android:text="🔊 Volumen extra (loudness)" android:textColor="@color/texto" android:textSize="13sp"/>
                 <SeekBar android:id="@+id/eqVolumen" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="30"/>

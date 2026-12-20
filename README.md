@@ -216,3 +216,25 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
   [docs/NUBES-OAUTH.md](docs/NUBES-OAUTH.md). Google Drive no requiere pegar
   ID en la app; Dropbox/OneDrive/Box/pCloud piden el ID público de tu app.
 - MEGA no incluido: no ofrece OAuth oficial para terceros sin contraseña.
+
+## v1.6.0 — reverb ajustable, letra sobre portada, animaciones y audífonos
+
+- **Reverberación ajustable:** ambiente (cuarto, sala, plate…) + deslizador
+  de **cantidad 0–100 %** con EnvironmentalReverb del sistema (respaldo
+  PresetReverb si el teléfono no lo expone). En 🎚 Efectos.
+- **Letra intuitiva sobre portada/pantalla:** la letra .lrc local aparece
+  sola sobre la portada (línea anterior, actual en negrita/color y
+  siguiente). Botón **Letras** cambia: sobre portada → pantalla completa
+  de la portada → oculta; mantener presionado abre la letra completa o
+  importar .lrc. Sin internet.
+- **Animaciones superpuestas en la portada a elegir:** partículas,
+  anillos, ondas, estrellas o brillo, con intensidad suave/media/fuerte,
+  en Personalizar reproductor. No bloquean los gestos de la portada.
+- **Perfiles de audífonos por marca/estilo, solo si eliges:** Sony, JBL,
+  Bose, Beats, Sennheiser, Audio-Technica, AirPods, Galaxy Buds,
+  Xiaomi/Redmi, realme, in-ear, diadema y estilos (equilibrado, voces,
+  graves, agudos suaves, brillante). Al elegir uno adapta el EQ de 10
+  bandas + graves/espacial; por defecto **Ninguno** y nada se cambia solo.
+  Curvas suaves propias, no mediciones de laboratorio.
+- Incluye las nubes OAuth de v1.5.0. Sin Spotify. Misma firma: instala
+  encima, sin desinstalar ni borrar datos.
