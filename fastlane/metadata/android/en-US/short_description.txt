@@ -1,0 +1,1 @@
+Lightweight offline player: local music, radio, video, EQ and playlists.

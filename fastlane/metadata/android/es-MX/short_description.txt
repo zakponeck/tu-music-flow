@@ -1,0 +1,1 @@
+Reproductor offline ligero: música local, radio, video, EQ y listas.

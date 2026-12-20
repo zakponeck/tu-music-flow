@@ -1,0 +1,14 @@
+Tu Music Flow is a lightweight music and video player for Android, built from scratch, with no ads, no subscriptions and no required account.
+
+Main features:
+* Local library with categories (albums, artists, genres, folders, years, formats), favorites, recents and most played.
+* Internet radio with bundled stations and import of your own M3U/M3U8 lists; radio recording with your permission.
+* Local video and IPTV only from your own M3U lists (no bundled sources), PiP and fullscreen.
+* 10-band and parametric equalizer, left/right balance, crossfade, speed, sleep timer and per-song EQ.
+* Lyrics are offline/manual only (your own .lrc files, karaoke editor); the app never searches lyrics online automatically.
+* Playlists, import/export M3U/PLS/XSPF/iTunes/Rekordbox/Musicolet, editable queue and backups.
+* DLNA/UPnP, Bluetooth/Wi-Fi Direct sharing, widget, Android Auto and Wear OS control.
+* Optional clouds and servers (Drive, Dropbox, OneDrive, Box, pCloud, WebDAV, Subsonic/Jellyfin/Plex) only if you set them up; local music works offline.
+* Themes, menu and home styles, 5 languages (Spanish, English, Portuguese, Polish and French) and optional PIN lock.
+
+No Spotify. Open source (MIT). Created by Brandon Alberto Mendoza Morales (zakponeck).

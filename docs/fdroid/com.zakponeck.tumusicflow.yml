@@ -1,0 +1,30 @@
+# BORRADOR para fdroiddata — NO enviado. No abrir MR sin aprobación de Brandon.
+# Bloqueo previo: quitar/aislar dependencias propietarias de Google Play Services
+# (play-services-cast-framework y play-services-auth) en un flavor libre.
+Categories:
+  - Multimedia
+License: MIT
+AuthorName: Brandon Alberto Mendoza Morales (zakponeck)
+AuthorEmail: vargvikernes05@gmail.com
+SourceCode: https://github.com/zakponeck/tu-music-flow
+IssueTracker: https://github.com/zakponeck/tu-music-flow/issues
+Changelog: https://github.com/zakponeck/tu-music-flow/releases
+
+AutoName: Tu Music Flow
+
+RepoType: git
+Repo: https://github.com/zakponeck/tu-music-flow.git
+
+Builds:
+  - versionName: 1.29.0
+    versionCode: 51
+    commit: 456858c
+    subdir: app
+    gradle:
+      - yes
+
+# Requiere tags de versión (p. ej. v1.29.0) en el repo para auto-actualizar.
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 1.29.0
+CurrentVersionCode: 51

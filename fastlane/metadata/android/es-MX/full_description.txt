@@ -1,0 +1,14 @@
+Tu Music Flow es un reproductor de música y video ligero para Android, creado desde cero, sin anuncios, sin suscripciones y sin cuenta obligatoria.
+
+Funciones principales:
+* Biblioteca local con categorías (álbumes, artistas, géneros, carpetas, años, formatos), favoritos, recientes y más escuchadas.
+* Radio por internet con estaciones incluidas e importación de tus listas M3U/M3U8; grabación de radio con tu permiso.
+* Video local e IPTV solo con tus propias listas M3U (sin fuentes incluidas), PiP y pantalla completa.
+* Ecualizador de 10 bandas y paramétrico, balance izquierda/derecha, crossfade, velocidad, temporizador de sueño y EQ por canción.
+* Letras solo offline/manuales (.lrc tuyos, editor karaoke); la app nunca busca letras en internet automáticamente.
+* Listas propias, importar/exportar M3U/PLS/XSPF/iTunes/Rekordbox/Musicolet, cola editable y copias de seguridad.
+* DLNA/UPnP, compartir por Bluetooth/Wi-Fi Direct, widget, Android Auto y control desde Wear OS.
+* Nubes y servidores opcionales (Drive, Dropbox, OneDrive, Box, pCloud, WebDAV, Subsonic/Jellyfin/Plex) solo si tú los configuras; la música local funciona sin conexión.
+* Temas, estilos de menú e inicio, 5 idiomas (español, inglés, portugués, polaco y francés) y bloqueo con PIN opcional.
+
+Sin Spotify. Código abierto (MIT). Creado por Brandon Alberto Mendoza Morales (zakponeck).
