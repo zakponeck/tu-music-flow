@@ -306,3 +306,21 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - Cast: sin fuga de Activity y el mini servidor local pide token de sesión (nadie más en el Wi-Fi descarga la pista). WebDAV/OneDrive/pCloud no mandan credenciales a otro host; respuestas de nube con tope y paginación acotada.
 - Widget no controlable por otras apps; ajustes fuera del backup de Android; M3U importado solo http(s) con tope; letra .lrc local con tope de tamaño; portada de notificación muestreada.
 - Sin Spotify. Letras solo offline/manual (.lrc local). Radios incluidas intactas (23). Misma firma: instala encima.
+
+## v1.20.0
+- **Balance izquierda/derecha** en Ecualizador y efectos: deslizador L/R con
+  imán al centro y botón Centro, guardado en el teléfono y en la copia.
+  Funciona aunque el EQ de 10 bandas esté apagado (en mono no cambia nada).
+- **Importar listas** de otros reproductores: M3U/M3U8, PLS y XSPF, varios
+  archivos a la vez, desde Listas → Importar listas, menú Herramientas o
+  Copia de seguridad. Cada lista se empareja con tu biblioteca por archivo,
+  carpeta, artista/título y duración; las URL http entran como radio y lo
+  local no encontrado se reporta sin agregar pistas rotas. No pisa listas
+  existentes: si el nombre ya está, crea "Nombre (importada)".
+- **DLNA/UPnP**: enviar lo que suena a un televisor o receptor en tu Wi-Fi
+  (descubrimiento SSDP y AVTransport propios, sin librerías nuevas), con
+  play/pausa, ±10 s, volumen y stop. El archivo local se sirve con el mismo
+  mini servidor con token de Chromecast; las canciones de nube no van por
+  DLNA. Necesita el mismo Wi-Fi y DLNA activado en el equipo.
+- Sin Spotify. Letras solo offline/manual (.lrc local). Radios incluidas
+  intactas (23). Misma firma: instala encima, sin desinstalar ni borrar datos.

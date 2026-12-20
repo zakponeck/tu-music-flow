@@ -27,7 +27,10 @@ object Eq10 {
     // type: 0 peaking, 1 low-shelf, 2 high-shelf
     class Snapshot(val enabled: Boolean, val preampDb: Float, val protect: Boolean,
                    gainsIn: FloatArray, val version: Long,
-                   parametricIn: List<ParametricBand> = emptyList()) {
+                   parametricIn: List<ParametricBand> = emptyList(),
+                   balanceIn: Float = 0f) {
+        /** Balance estéreo: -1 = solo izquierda, 0 = centro, +1 = solo derecha. */
+        val balance: Float = if (balanceIn.isFinite()) balanceIn.coerceIn(-1f, 1f) else 0f
         val parametric: List<ParametricBand> = parametricIn.take(5).map {
             ParametricBand(
                 if (it.freq.isFinite()) it.freq.coerceIn(20f, 18000f) else 1000f,
@@ -62,16 +65,24 @@ object Eq10 {
     @Synchronized fun set(on: Boolean, pre: Float, g: FloatArray) {
         val cur = ref.get()
         val cleanPre = if (pre.isFinite()) pre.coerceIn(-24f, 24f) else 0f
-        ref.set(Snapshot(on, cleanPre, cur.protect, g, cur.version + 1, cur.parametric))
+        ref.set(Snapshot(on, cleanPre, cur.protect, g, cur.version + 1, cur.parametric, cur.balance))
     }
     @Synchronized fun setParametric(bands: List<ParametricBand>, enable: Boolean? = null) {
         val cur = ref.get()
-        ref.set(Snapshot(enable ?: cur.enabled, cur.preampDb, cur.protect, cur.gains, cur.version + 1, bands))
+        ref.set(Snapshot(enable ?: cur.enabled, cur.preampDb, cur.protect, cur.gains, cur.version + 1, bands, cur.balance))
     }
     @Synchronized fun setProtect(on: Boolean) {
         val cur = ref.get()
-        ref.set(Snapshot(cur.enabled, cur.preampDb, on, cur.gains, cur.version + 1, cur.parametric))
+        ref.set(Snapshot(cur.enabled, cur.preampDb, on, cur.gains, cur.version + 1, cur.parametric, cur.balance))
     }
+
+    @Synchronized fun setBalance(balance: Float) {
+        val cur = ref.get()
+        val clean = if (balance.isFinite()) balance.coerceIn(-1f, 1f) else 0f
+        if (clean == cur.balance) return
+        ref.set(Snapshot(cur.enabled, cur.preampDb, cur.protect, cur.gains, cur.version + 1, cur.parametric, clean))
+    }
+    val balance: Float get() = snapshot.balance
 
     fun responseDb(hz: Double, g: FloatArray): Double {
         var total = 0.0
@@ -132,6 +143,7 @@ class EqProcessor : BaseAudioProcessor() {
     private var bytesPerSample = 2
     private var seenVersion = -1L
     private var wasEnabled = false
+    private var eqEnabled = false
     private var preGain = 1.0
     private var targetPreGain = 1.0
     private var protect = true
@@ -142,6 +154,10 @@ class EqProcessor : BaseAudioProcessor() {
     private var ramping = false
     private var z1 = Array(8) { DoubleArray(15) }
     private var z2 = Array(8) { DoubleArray(15) }
+    private var balanceLeft = 1.0
+    private var balanceRight = 1.0
+    private var targetBalanceLeft = 1.0
+    private var targetBalanceRight = 1.0
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         bytesPerSample = when (inputAudioFormat.encoding) {
@@ -155,10 +171,14 @@ class EqProcessor : BaseAudioProcessor() {
         encoding = inputAudioFormat.encoding
         channels = inputAudioFormat.channelCount
         seenVersion = -1L; wasEnabled = false; clearState()
+        balanceLeft = 1.0; balanceRight = 1.0; targetBalanceLeft = 1.0; targetBalanceRight = 1.0
         return inputAudioFormat
     }
 
-    override fun onFlush() { clearState(); seenVersion = -1L; wasEnabled = false }
+    override fun onFlush() {
+        clearState(); seenVersion = -1L; wasEnabled = false
+        balanceLeft = 1.0; balanceRight = 1.0; targetBalanceLeft = 1.0; targetBalanceRight = 1.0
+    }
     private fun clearState() { for (c in z1.indices) { z1[c].fill(0.0); z2[c].fill(0.0) } }
 
     private fun rebuild(snap: Eq10.Snapshot, snapToTarget: Boolean) {
@@ -194,9 +214,13 @@ class EqProcessor : BaseAudioProcessor() {
         }
         targetPreGain = 10.0.pow(snap.effectivePreDb() / 20.0)
         protect = snap.protect
+        // Ley simple sin subir volumen: se atenúa el lado contrario.
+        targetBalanceLeft = if (snap.balance > 0f) 1.0 - snap.balance else 1.0
+        targetBalanceRight = if (snap.balance < 0f) 1.0 + snap.balance else 1.0
         if (snapToTarget) {
             for (i in 0 until 15) { targetCoef[i].copyInto(coef[i]); active[i] = targetActive[i] }
             preGain = targetPreGain; ramping = false
+            balanceLeft = targetBalanceLeft; balanceRight = targetBalanceRight
         } else {
             for (i in 0 until 15) if (targetActive[i]) active[i] = true
             ramping = true
@@ -216,6 +240,10 @@ class EqProcessor : BaseAudioProcessor() {
         }
         val dp = targetPreGain - preGain
         if (kotlin.math.abs(dp) > 1e-9) { preGain += dp * k; done = false } else preGain = targetPreGain
+        val dl = targetBalanceLeft - balanceLeft
+        if (kotlin.math.abs(dl) > 1e-9) { balanceLeft += dl * k; done = false } else balanceLeft = targetBalanceLeft
+        val dr = targetBalanceRight - balanceRight
+        if (kotlin.math.abs(dr) > 1e-9) { balanceRight += dr * k; done = false } else balanceRight = targetBalanceRight
         if (done) {
             ramping = false
             for (i in 0 until 15) active[i] = targetActive[i]
@@ -225,6 +253,14 @@ class EqProcessor : BaseAudioProcessor() {
     private fun clearStateIfIdle() { if (active.none { it }) clearState() }
 
     private fun filter(x: Double, ch: Int): Double {
+        // Balance también funciona con el EQ apagado; en mono no cambia nada.
+        val balanceGain = when {
+            channels < 2 -> 1.0
+            ch == 0 -> balanceLeft
+            ch == 1 -> balanceRight
+            else -> 1.0
+        }
+        if (!eqEnabled) return x * balanceGain
         var v = x * preGain
         for (i in 0 until 15) {
             if (!active[i]) continue
@@ -234,7 +270,7 @@ class EqProcessor : BaseAudioProcessor() {
             z2[ch][i] = c[2] * v - c[4] * y
             v = y
         }
-        return softLimit(v)
+        return softLimit(v) * balanceGain
     }
 
     /** Limitador suave: por encima de -1 dBFS comprime con tanh, nunca recorta duro. */
@@ -254,10 +290,12 @@ class EqProcessor : BaseAudioProcessor() {
         if (size == 0) return
         val out = replaceOutputBuffer(size).order(ByteOrder.nativeOrder())
         val snap = Eq10.snapshot
-        if (!snap.enabled) {
+        val procesar = snap.enabled || snap.balance != 0f || balanceLeft < 0.999 || balanceRight < 0.999
+        if (!procesar) {
             if (wasEnabled) { clearState(); wasEnabled = false; seenVersion = -1L }
             out.put(inputBuffer); out.flip(); return
         }
+        eqEnabled = snap.enabled
         if (!wasEnabled) { // reactivación limpia: sin estado de pista/momento anterior
             clearState(); rebuild(snap, snapToTarget = true); wasEnabled = true
         } else if (seenVersion != snap.version) rebuild(snap, snapToTarget = false)

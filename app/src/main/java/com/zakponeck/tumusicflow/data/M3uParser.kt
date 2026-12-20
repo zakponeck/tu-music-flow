@@ -60,4 +60,89 @@ object M3uParser {
         }
         return tracks
     }
+
+    /** Una entrada de lista importada: ruta/URL tal cual + título/duración si el archivo los trae. */
+    data class Entry(val location: String, val title: String = "", val durationSec: Long = -1L)
+    data class Imported(val name: String, val description: String, val entries: List<Entry>)
+
+    /**
+     * Listas de otros reproductores: M3U/M3U8 (con #PLAYLIST/#DESCRIPTION de
+     * nuestro propio exportador), PLS (vía fromPls) y XSPF. A diferencia de
+     * parse() (solo radio http), aquí se conservan rutas locales para poder
+     * emparejarlas con la biblioteca del teléfono. Nada se ejecuta ni se
+     * descarga: solo texto, con topes de tamaño.
+     */
+    fun parsePlaylists(textIn: String, fallbackName: String): List<Imported> {
+        val text = textIn.removePrefix("\uFEFF").take(5_000_000)
+        if (text.contains("<playlist", true) && text.contains("<trackList", true)) {
+            return parseXspf(text, fallbackName)
+        }
+        val normalized = if (text.contains("[playlist]", true)) fromPls(text) else text
+        val out = mutableListOf<Imported>()
+        var name: String? = null
+        var description = ""
+        var entries = mutableListOf<Entry>()
+        var pendingTitle = ""
+        var pendingDuration = -1L
+        var total = 0
+        fun flush() {
+            if (entries.isNotEmpty()) {
+                out += Imported((name?.takeIf { it.isNotBlank() } ?: fallbackName).take(120),
+                    description.take(500), entries.toList())
+            }
+            entries = mutableListOf(); description = ""; pendingTitle = ""; pendingDuration = -1L
+        }
+        for (raw in normalized.lineSequence()) {
+            if (total >= 10000) break
+            val line = raw.trim()
+            when {
+                line.isEmpty() -> Unit
+                line.startsWith("#PLAYLIST:", true) -> {
+                    flush()
+                    name = line.substringAfter(':').trim().take(120).ifBlank { null }
+                }
+                line.startsWith("#DESCRIPTION:", true) ->
+                    description = line.substringAfter(':').trim().take(500)
+                line.startsWith("#EXTINF", true) -> {
+                    val resto = line.substringAfter(':', "")
+                    pendingDuration = resto.substringBefore(',').trim().toLongOrNull() ?: -1L
+                    pendingTitle = resto.substringAfter(',', "").trim().take(300)
+                }
+                line.startsWith("#") -> Unit
+                line.length > 4000 -> { pendingTitle = ""; pendingDuration = -1L }
+                else -> {
+                    entries += Entry(line, pendingTitle, pendingDuration); total++
+                    pendingTitle = ""; pendingDuration = -1L
+                }
+            }
+        }
+        flush()
+        return out
+    }
+
+    private fun xmlUnescape(s: String): String = s
+        .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+        .replace("&apos;", "'").replace("&#39;", "'").replace("&amp;", "&").trim()
+
+    /** XSPF mínimo sin parser XML del sistema: título de lista y location/title/creator/duration por pista. */
+    private fun parseXspf(text: String, fallbackName: String): List<Imported> {
+        fun tag(block: String, name: String): String =
+            Regex("<$name(?:\\s[^>]*)?>(.*?)</$name>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                .find(block)?.groupValues?.get(1)?.let { xmlUnescape(it) }.orEmpty()
+        val antesDePistas = text.substringBefore("<trackList", text)
+        val nombre = tag(antesDePistas, "title").ifBlank { fallbackName }.take(120)
+        val entries = Regex("<track(?:\\s[^>]*)?>(.*?)</track>",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .findAll(text).take(10000).mapNotNull { m ->
+                val block = m.groupValues[1]
+                val loc = tag(block, "location")
+                if (loc.isBlank() || loc.length > 4000) return@mapNotNull null
+                val titulo = tag(block, "title")
+                val creador = tag(block, "creator")
+                val durMs = tag(block, "duration").toLongOrNull() ?: -1L
+                Entry(loc, listOf(creador, titulo).filter { it.isNotBlank() }.joinToString(" - ").take(300),
+                    if (durMs > 0) durMs / 1000 else -1L)
+            }.toList()
+        return if (entries.isEmpty()) emptyList() else listOf(Imported(nombre, "", entries))
+    }
 }

@@ -161,6 +161,11 @@ object CastManager {
         }
     }
 
+    /** URL local con token para DLNA (mismo servidor que Chromecast). */
+    fun localUrlFor(context: Context, track: Track): String? = startServer(context, track)
+
+    fun stopLocalServer() = stopServer()
+
     private fun localIp(): String? = runCatching {
         NetworkInterface.getNetworkInterfaces().toList()
             .flatMap { it.inetAddresses.toList() }
@@ -247,6 +252,8 @@ object CastManager {
                     append("Accept-Ranges: bytes\r\n")
                     if (length > 0) append("Content-Length: $length\r\n")
                     append("Access-Control-Allow-Origin: *\r\n")
+                    append("transferMode.dlna.org: Streaming\r\n")
+                    append("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n")
                     append("Connection: close\r\n\r\n")
                 }
                 out.write(header.toByteArray())

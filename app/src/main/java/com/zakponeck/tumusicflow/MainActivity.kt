@@ -270,6 +270,11 @@ class MainActivity : AppCompatActivity() {
             } ?: toast("No se pudo leer el archivo")
     }
 
+    private val importPlaylists = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) importPlaylistFiles(uris.take(20))
+    }
+
     private val importLyrics = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         val track = pendienteLetra; pendienteLetra = null
         if (uri == null || track == null) return@registerForActivityResult
@@ -1228,7 +1233,7 @@ class MainActivity : AppCompatActivity() {
                     playAndOpen( visible, Random.nextInt(visible.size))
                 }
             }
-            Tab.LISTAS -> { openPlaylist = PlaylistStore.FAVORITES; refresh() }
+            Tab.LISTAS -> importPlaylists.launch(arrayOf("*/*"))
             Tab.RADIO -> {
                 // Quita solo las importadas guardadas; las incluidas quedan.
                 prefs.edit().remove("radio_importada_m3u").apply()
@@ -1615,7 +1620,7 @@ class MainActivity : AppCompatActivity() {
                 btnAccion2.text = "🗂 Categorías"
             }
             Tab.CATEGORIAS -> { btnAccion1.text = "← Atrás"; btnAccion2.text = "🔀 Reproducir todo" }
-            Tab.LISTAS -> { btnAccion1.text = "➕ Nueva lista"; btnAccion2.text = "⭐ Favoritos" }
+            Tab.LISTAS -> { btnAccion1.text = "➕ Nueva lista"; btnAccion2.text = "📥 Importar listas" }
             Tab.RADIO -> { btnAccion1.text = "📥 Importar M3U"; btnAccion2.text = "📻 Quitar importadas" }
             Tab.VIDEOS -> { btnAccion1.text = "🎬 ${videos.size} videos"; btnAccion2.text = "📁 Carpetas" }
             Tab.COLA -> { btnAccion1.text = "🧹 Quitar siguientes"; btnAccion2.text = "🔀 Mezclar siguientes" }
@@ -2188,6 +2193,7 @@ class MainActivity : AppCompatActivity() {
         Eq10.setProtect(prefs.getBoolean("eq10_protect", true))
         Eq10.set(prefs.getBoolean("eq10_on", false), prefs.getFloat("eq10_pre", 0f), eq10Gains())
         Eq10.setParametric(parametricBands())
+        Eq10.setBalance(prefs.getFloat("balance_lr", 0f).let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f })
     }
     // Throttle: arrastrar/animar llama decenas de veces por segundo; se aplica y
     // guarda como máximo cada 90 ms, siempre con el último valor.
@@ -2303,6 +2309,53 @@ class MainActivity : AppCompatActivity() {
             }
         }
         box.addView(prot)
+        // Balance izquierda/derecha: funciona aunque el EQ esté apagado.
+        var balance = prefs.getFloat("balance_lr", 0f).let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
+        val balanceEtiqueta = TextView(this).apply { setTextColor(p.text); textSize = 13f }
+        fun paintBalance() {
+            val pct = kotlin.math.round(kotlin.math.abs(balance) * 100).toInt()
+            balanceEtiqueta.text = when {
+                balance < -0.005f -> "🎧 Balance L/R: izquierda $pct%"
+                balance > 0.005f -> "🎧 Balance L/R: derecha $pct%"
+                else -> "🎧 Balance L/R: centro"
+            }
+        }
+        paintBalance()
+        val balanceBarra = SeekBar(this).apply {
+            max = 200; progress = ((balance + 1f) * 100).toInt().coerceIn(0, 200)
+            contentDescription = "Balance izquierda derecha"
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    balance = (v - 100) / 100f
+                    if (kotlin.math.abs(balance) < 0.03f) balance = 0f // imán al centro
+                    paintBalance()
+                    prefs.edit().putFloat("balance_lr", balance).apply()
+                    Eq10.setBalance(balance)
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) { progress = ((balance + 1f) * 100).toInt() }
+            })
+        }
+        val balanceCentro = Button(this).apply {
+            text = "Centro"; textSize = 12f; maxLines = 1; isSingleLine = true
+            setBackgroundResource(R.drawable.bg_chip)
+            backgroundTintList = ColorStateList.valueOf(p.surface); setTextColor(p.text)
+            setOnClickListener {
+                balance = 0f; balanceBarra.progress = 100; paintBalance()
+                prefs.edit().putFloat("balance_lr", 0f).apply(); Eq10.setBalance(0f)
+            }
+        }
+        val balanceFila = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(TextView(this@MainActivity).apply { text = "L"; setTextColor(p.soft); textSize = 12f })
+            addView(balanceBarra, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(TextView(this@MainActivity).apply { text = "R"; setTextColor(p.soft); textSize = 12f })
+            addView(balanceCentro, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginStart = dp(8) })
+        }
+        box.addView(balanceEtiqueta, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        box.addView(balanceFila)
         val perfilBtn = TextView(this).apply {
             val actual = prefs.getString("audifonos_perfil", null)
             text = "🎧 Perfil de audífonos: ${actual ?: "Ninguno"}  ›\n" +
@@ -2703,6 +2756,148 @@ class MainActivity : AppCompatActivity() {
             .setMessage(lines.joinToString("\n")).setPositiveButton("Cerrar", null).show()
     }
 
+
+    // ---------- importar listas de otros reproductores (M3U/PLS/XSPF) ----------
+    private fun normalizeImport(s: String): String =
+        java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(regexAcentos, "").replace('_', ' ').replace('-', ' ')
+            .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+
+    private fun displayNameOf(uri: Uri): String = runCatching {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0).orEmpty() else "" }
+    }.getOrDefault("").ifBlank { uri.lastPathSegment.orEmpty().substringAfterLast('/') }
+
+    private fun readPlaylistText(uri: Uri): String? = runCatching {
+        val bytes = contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            while (out.size() <= 5_000_000) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        } ?: return@runCatching null
+        when {
+            bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
+                String(bytes, Charsets.UTF_16LE)
+            bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
+                String(bytes, Charsets.UTF_16BE)
+            else -> {
+                val utf8 = String(bytes, Charsets.UTF_8)
+                if (utf8.count { it == '\uFFFD' } > 8) String(bytes, Charsets.ISO_8859_1) else utf8
+            }
+        }
+    }.getOrNull()
+
+    /**
+     * Empareja una entrada importada con la biblioteca: uri exacta, nombre de
+     * archivo + carpeta, o artista/título/duración del #EXTINF. Las URL http
+     * que no estén en radio entran como estación. Lo local no encontrado no
+     * se agrega roto: se cuenta y se reporta.
+     */
+    private fun matchImported(
+        entry: M3uParser.Entry,
+        byUri: Map<String, Track>,
+        byFile: Map<String, List<Track>>,
+        byTitle: Map<String, List<Track>>
+    ): Track? {
+        val loc = entry.location.trim()
+        byUri[loc]?.let { return it }
+        val decoded = runCatching { Uri.decode(loc) }.getOrDefault(loc).replace('\\', '/')
+        if (decoded.startsWith("http://", true) || decoded.startsWith("https://", true)) {
+            val titulo = entry.title.ifBlank {
+                decoded.substringAfterLast('/').substringBefore('?').ifBlank { "Estación importada" }
+            }.take(200)
+            return Track(id = decoded, title = titulo, artist = "Radio", uri = decoded, isRadio = true)
+        }
+        val path = decoded.removePrefix("file://").substringBefore('?')
+        val fileName = path.substringAfterLast('/')
+        val stem = fileName.substringBeforeLast('.')
+        val (artistaExt, tituloExt) = if (entry.title.contains(" - ")) {
+            entry.title.substringBefore(" - ").trim() to entry.title.substringAfter(" - ").trim()
+        } else "" to entry.title.trim()
+        val candidatos = LinkedHashSet<Track>()
+        byFile[normalizeImport(fileName)]?.let { candidatos += it }
+        byTitle[normalizeImport(tituloExt)]?.let { candidatos += it }
+        byTitle[normalizeImport(stem)]?.let { candidatos += it }
+        if (candidatos.isEmpty()) return null
+        val pathNorm = normalizeImport(path)
+        fun score(t: Track): Int {
+            var sc = 0
+            if (t.fileName.isNotBlank() && normalizeImport(t.fileName) == normalizeImport(fileName)) sc += 50
+            if (t.folder.isNotBlank() && pathNorm.contains(normalizeImport(t.folder))) sc += 20
+            if (tituloExt.isNotBlank() && normalizeImport(t.title) == normalizeImport(tituloExt)) sc += 30
+            if (stem.isNotBlank() && normalizeImport(t.title) == normalizeImport(stem)) sc += 20
+            if (artistaExt.isNotBlank() && normalizeImport(t.artist) == normalizeImport(artistaExt)) sc += 20
+            if (entry.durationSec > 0 && t.durationMs > 0) {
+                val diff = kotlin.math.abs(entry.durationSec - t.durationMs / 1000)
+                sc += when { diff <= 2 -> 15; diff <= 5 -> 8; diff > 15 -> -25; else -> 0 }
+            }
+            return sc
+        }
+        val mejor = candidatos.maxByOrNull { score(it) } ?: return null
+        return if (score(mejor) >= 30) mejor else null
+    }
+
+    private fun importPlaylistFiles(uris: List<Uri>) {
+        toast("Importando listas… 📥")
+        val snapshotLibrary = library; val snapshotVideos = videos; val snapshotRadio = radio
+        Thread {
+            val all = snapshotLibrary + snapshotVideos + snapshotRadio
+            val byUri = all.associateBy { it.uri }
+            val byFile = all.filter { it.fileName.isNotBlank() }
+                .groupBy { normalizeImport(it.fileName) }
+            val byTitle = all.groupBy { normalizeImport(it.title) }
+            val resultados = mutableListOf<Triple<M3uParser.Imported, List<Track>, Int>>()
+            var archivosSinListas = 0
+            for (uri in uris) {
+                val nombreArchivo = displayNameOf(uri)
+                val fallback = nombreArchivo.substringBeforeLast('.')
+                    .ifBlank { "Lista importada" }.take(120)
+                val text = readPlaylistText(uri)
+                val listas = if (text.isNullOrBlank()) emptyList()
+                    else runCatching { M3uParser.parsePlaylists(text, fallback) }.getOrDefault(emptyList())
+                if (listas.isEmpty()) { archivosSinListas++; continue }
+                for (lista in listas) {
+                    val tracks = mutableListOf<Track>()
+                    var noEncontradas = 0
+                    for (entry in lista.entries) {
+                        val match = matchImported(entry, byUri, byFile, byTitle)
+                        if (match == null) noEncontradas++ else tracks += match
+                    }
+                    resultados += Triple(lista, tracks.distinctBy { it.uri }, noEncontradas)
+                }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val lineas = mutableListOf<String>()
+                var primera: String? = null
+                for ((imported, tracks, noEncontradas) in resultados) {
+                    val nombreFinal = store.createImported(imported.name, tracks, imported.description)
+                    if (nombreFinal == null) {
+                        lineas += "• ${imported.name}: 0 encontradas ($noEncontradas no están en tu biblioteca)"
+                    } else {
+                        if (primera == null) primera = nombreFinal
+                        lineas += "• $nombreFinal: ${tracks.size} canciones" +
+                            if (noEncontradas > 0) " ($noEncontradas no encontradas)" else ""
+                    }
+                }
+                if (archivosSinListas > 0) lineas += "• $archivosSinListas archivo(s) sin listas válidas"
+                if (lineas.isEmpty()) lineas += "No se encontró ninguna lista válida (M3U, PLS o XSPF)."
+                if (snapshotLibrary.isEmpty()) lineas += "\nOjo: tu biblioteca aún no cargaba; las rutas locales no se pudieron emparejar."
+                dlg().setTitle("📥 Importar listas")
+                    .setMessage(lineas.joinToString("\n"))
+                    .setPositiveButton(if (primera != null) "Abrir lista" else "Cerrar") { _, _ ->
+                        if (primera != null) { tab = Tab.LISTAS; openPlaylist = primera; refresh() }
+                    }
+                    .setNegativeButton("Cerrar", null).show()
+                refresh()
+            }
+        }.start()
+    }
+
     private fun askNewPlaylist() {
         val input = EditText(this).apply { hint = getString(R.string.nombre_lista) }
         val desc = EditText(this).apply { hint = "Descripción (opcional)"; minLines = 2 }
@@ -2910,9 +3105,11 @@ class MainActivity : AppCompatActivity() {
             MenuEntry("📥", "Importar M3U", "Agrega estaciones") { importM3u.launch(arrayOf("*/*")) },
             MenuEntry("☁", "Nubes", "Drive, Dropbox, OneDrive…") { showClouds() },
             MenuEntry("📺", "Enviar a Chromecast") { showCast() },
+            MenuEntry("📺", "Enviar por DLNA", "Televisor o receptor en tu Wi-Fi") { showDlna() },
             MenuEntry("🎙", "Podcast y audiolibros") { showPodcasts() })),
         Triple("🧰", "Herramientas", listOf(
             MenuEntry("➕", "Nueva lista") { askNewPlaylist() },
+            MenuEntry("📥", "Importar listas", "M3U, PLS o XSPF de otro reproductor") { importPlaylists.launch(arrayOf("*/*")) },
             MenuEntry("⏰", "Alarma musical") { showAlarm() },
             MenuEntry("🧹", "Duplicados") { showDuplicates() },
             MenuEntry("ℹ", "Datos de la canción actual") { PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero") })),
@@ -2981,6 +3178,8 @@ class MainActivity : AppCompatActivity() {
             .item("🎙", "Podcast y audiolibros", "Marcadores y velocidad") { showPodcasts() }
             .item("🚗", "Modo coche", "Botones grandes") { showCarMode() }
             .item("📺", "Enviar a Chromecast", "Música, video o radio") { showCast() }
+            .item("📺", "Enviar por DLNA", "Televisor o receptor en tu Wi-Fi") { showDlna() }
+            .item("📥", "Importar listas", "M3U, PLS o XSPF de otro reproductor") { importPlaylists.launch(arrayOf("*/*")) }
             .item("🎨", "Personalizar reproductor", "Visualizador, fondo, botones, animaciones") { showPlayerCustomize() }
             .item("🔁", "Repetir un tramo (A–B)", "Para practicar o aprender una parte") { showAB() }
             .item("🧹", "Duplicados", "Canciones repetidas en tu biblioteca") { showDuplicates() }
@@ -3210,6 +3409,9 @@ class MainActivity : AppCompatActivity() {
         sheet().title("Copia de seguridad", "Listas, favoritos, recientes, conteos y ajustes. No incluye tu música.")
             .item("☁", "Exportar copia JSON") { exportBackup.launch("tu-music-flow-copia.json") }
             .item("📥", "Importar copia JSON") { importBackup.launch(arrayOf("application/json", "*/*")) }
+            .item("📥", "Importar listas", "M3U, PLS o XSPF; se emparejan con tu biblioteca") {
+                importPlaylists.launch(arrayOf("*/*"))
+            }
             .item("📋", "Exportar listas en M3U", "Para otros reproductores") {
                 exportM3u.launch("tu-music-flow-listas.m3u")
             }
@@ -3284,6 +3486,9 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("Podcast y audiolibros", "Reproducción", "marcadores velocidad pistas largas") { showPodcasts() },
             SettingEntry("Modo coche", "Reproducción", "botones grandes conducir") { showCarMode() },
             SettingEntry("Chromecast", "Reproducción", "enviar television cast") { showCast() },
+            SettingEntry("DLNA", "Reproducción", "enviar television dlna upnp receptor wifi") { showDlna() },
+            SettingEntry("Importar listas", "Datos", "importar listas m3u pls xspf musicolet otro reproductor") { importPlaylists.launch(arrayOf("*/*")) },
+            SettingEntry("Balance izquierda/derecha", "Sonido", "balance lr izquierda derecha estereo audifonos") { showEqualizer() },
             SettingEntry("Perfil de audífonos", "Sonido", "sony jbl bose beats sennheiser airpods galaxy buds xiaomi realme in-ear diadema") { showHeadphoneProfiles() },
             SettingEntry("Reverberación ajustable", "Sonido", "reverb ambiente cantidad sala cuarto plate") { showEqualizer() },
             SettingEntry("Letra sobre la portada", "Reproductor", "letras lrc pantalla karaoke sincronizada") { showLyricsCustomize() },
@@ -5617,6 +5822,75 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCast() {
         com.zakponeck.tumusicflow.cast.CastManager.showPicker(this, PlayerController.current)
+    }
+
+    /** DLNA/UPnP: buscar televisores/receptores en el Wi-Fi y enviar lo que suena. */
+    private fun showDlna() {
+        val track = PlayerController.current
+        if (track == null) { toast("Reproduce algo primero y luego envíalo por DLNA 📺"); return }
+        if (track.isCloud) {
+            toast("Las canciones de nube no van por DLNA; descárgala offline primero")
+            return
+        }
+        val buscando = sheet().title("📺 DLNA", "Buscando equipos en tu Wi-Fi…")
+            .item("⏳", "Buscando…", "Televisores y receptores DLNA/UPnP") {}
+        buscando.show()
+        com.zakponeck.tumusicflow.cast.DlnaManager.discover(this) { devices ->
+            if (isFinishing || isDestroyed) return@discover
+            buscando.dismiss()
+            if (devices.isEmpty()) {
+                dlg().setTitle("📺 DLNA")
+                    .setMessage("No se encontró ningún equipo DLNA en tu Wi-Fi.\n\n" +
+                        "Revisa que el televisor/receptor esté encendido, en el mismo Wi-Fi que el teléfono " +
+                        "y con DLNA/UPnP activado. Algunos routers aíslan los equipos entre sí (aislamiento AP).")
+                    .setPositiveButton("Buscar de nuevo") { _, _ -> showDlna() }
+                    .setNegativeButton("Cerrar", null).show()
+                return@discover
+            }
+            val sh = sheet().title("📺 Enviar por DLNA", track.title.take(60))
+            devices.forEach { device ->
+                val host = runCatching { java.net.URI(device.location).host }.getOrNull().orEmpty()
+                sh.item("📺", device.name,
+                    listOf(device.model, host).filter { it.isNotBlank() }.joinToString(" · ")) {
+                    toast("Enviando a ${device.name}…")
+                    com.zakponeck.tumusicflow.cast.DlnaManager.send(this, device, track) { ok, msg ->
+                        if (isFinishing || isDestroyed) return@send
+                        toast(msg)
+                        if (ok) {
+                            if (PlayerController.isPlaying) PlayerController.toggle()
+                            showDlnaControls()
+                        }
+                    }
+                }
+            }
+            sh.show()
+        }
+    }
+
+    private fun showDlnaControls() {
+        val device = com.zakponeck.tumusicflow.cast.DlnaManager.currentDevice ?: return
+        sheet().title("📺 DLNA · ${device.name}",
+            com.zakponeck.tumusicflow.cast.DlnaManager.currentTitle.take(60))
+            .item("⏯", "Reproducir / pausar") {
+                com.zakponeck.tumusicflow.cast.DlnaManager.playPause { _, msg -> toast(msg) }
+            }
+            .item("⏪", "Retroceder 10 s") {
+                com.zakponeck.tumusicflow.cast.DlnaManager.seekBy(-10) { _, msg -> toast(msg) }
+            }
+            .item("⏩", "Adelantar 10 s") {
+                com.zakponeck.tumusicflow.cast.DlnaManager.seekBy(10) { _, msg -> toast(msg) }
+            }
+            .item("🔉", "Volumen −") {
+                com.zakponeck.tumusicflow.cast.DlnaManager.volumeBy(-5) { _, msg -> toast(msg) }
+            }
+            .item("🔊", "Volumen +") {
+                com.zakponeck.tumusicflow.cast.DlnaManager.volumeBy(5) { _, msg -> toast(msg) }
+            }
+            .item("⏹", "Detener DLNA") {
+                com.zakponeck.tumusicflow.cast.DlnaManager.stop { _, msg -> toast(msg) }
+            }
+            .item("📺", "Enviar a otro equipo") { showDlna() }
+            .show()
     }
 
 
