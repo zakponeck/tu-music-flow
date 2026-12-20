@@ -122,7 +122,7 @@ object PlayerController {
 
     fun setSkipSilence(on: Boolean) {
         skipSilenceOn = on
-        runCatching { player?.skipSilenceEnabled = on }
+        runCatching { player?.skipSilenceEnabled = on; standby?.skipSilenceEnabled = on }
     }
 
     private var player: ExoPlayer? = null
