@@ -5114,7 +5114,7 @@ class MainActivity : AppCompatActivity() {
             val kv = pair.split("=", limit = 2)
             if (kv.size == 2) params[Uri.decode(kv[0])] = Uri.decode(kv[1])
         }
-        if (!expectedState.isNullOrBlank() && params["state"] != expectedState) {
+        if (expectedState.isNullOrBlank() || params["state"] != expectedState) {
             toast("${prov.label}: regreso OAuth no válido"); return true
         }
         CloudStore.putPlain(this, "oauth_state_${prov.id}", null)
@@ -5125,7 +5125,7 @@ class MainActivity : AppCompatActivity() {
         if (prov == CloudProvider.PCLOUD) {
             val token = params["access_token"]
             if (token.isNullOrBlank()) { toast("pCloud no devolvió token"); return true }
-            val host = params["hostname"]?.takeIf { it.isNotBlank() }
+            val host = params["hostname"]?.takeIf { it == "api.pcloud.com" || it == "eapi.pcloud.com" }
                 ?: if (params["locationid"] == "2") "eapi.pcloud.com" else "api.pcloud.com"
             CloudStore.putPlain(this, "pcloud_host", host)
             CloudStore.saveTokens(this, prov, token, null, 0)
@@ -5220,7 +5220,7 @@ class MainActivity : AppCompatActivity() {
         return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
     }
     // ---------- v1.13.0 ----------
-    private var grabandoRadio = false
+    @Volatile private var grabandoRadio = false
     private var grabacionRadioArchivo: java.io.File? = null
     private val exportTema = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
@@ -5269,12 +5269,12 @@ class MainActivity : AppCompatActivity() {
         bands.indices.forEach { i ->
             var band = bands[i]
             val title = TextView(this).apply { setTextColor(p.text); textSize = 14f; setTypeface(typeface, Typeface.BOLD) }
-            fun paint() { title.text = "Banda ${i+1} · ${band.freq.toInt()} Hz · Q ${"%.2f".format(band.q)} · ${"%+.1f".format(band.gainDb)} dB · ${tipos[band.type]}" }
+            fun paint() { title.text = "Banda ${i+1} · ${band.freq.toInt()} Hz · Q ${"%.2f".format(band.q)} · ${"%+.1f".format(band.gainDb)} dB · ${tipos[band.type.coerceIn(0,2)]}" }
             paint(); col.addView(title)
-            val typeBtn = Button(this).apply { text = "Tipo: ${tipos[band.type]}"; textSize = 12f }
+            val typeBtn = Button(this).apply { text = "Tipo: ${tipos[band.type.coerceIn(0,2)]}"; textSize = 12f }
             typeBtn.setOnClickListener {
                 band = band.copy(type = (band.type + 1) % 3); bands[i] = band
-                typeBtn.text = "Tipo: ${tipos[band.type]}"; paint(); saveParametric(bands)
+                typeBtn.text = "Tipo: ${tipos[band.type.coerceIn(0,2)]}"; paint(); saveParametric(bands)
             }
             col.addView(typeBtn)
             fun slider(label: String, max: Int, progress: Int, onChange: (Int) -> Unit) {
@@ -5620,7 +5620,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun cloudOfflineDir() = java.io.File(filesDir, "nube-offline").apply { mkdirs() }
     private fun showCloudOffline() {
-        val files = cloudOfflineDir().listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }
+        val files = (cloudOfflineDir().listFiles()?.toList().orEmpty() + java.io.File(filesDir, "podcast-offline").listFiles()?.toList().orEmpty())?.filter { it.isFile && !it.name.endsWith(".part") }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
         val sh = sheet().title("⬇ Nube offline", "Descargadas en este teléfono; suenan sin internet")
         val cur = PlayerController.current
@@ -5629,7 +5629,7 @@ class MainActivity : AppCompatActivity() {
             dlg().setTitle("⬇ Descargar nube offline")
                 .setMessage("Se descargarán ${cloudTracks.size} canciones a este teléfono. Puede tardar y ocupar espacio. ¿Seguir?")
                 .setNegativeButton("Cancelar", null)
-                .setPositiveButton("Descargar") { _, _ -> cloudTracks.forEach { downloadCloudTrack(it, quiet = true) }; toast("Descargando nube en segundo plano ⬇") }
+                .setPositiveButton("Descargar") { _, _ -> Thread { cloudTracks.take(200).forEach { runCatching { CloudApi.downloadTrack(this, it, java.io.File(cloudOfflineDir(), (it.artist+" - "+it.title).replace(Regex("[^A-Za-z0-9 _-]"),"").take(70).ifBlank{"cancion"}+"-"+Integer.toHexString(it.uri.hashCode())+"."+(it.fileName.substringAfterLast(".","mp3").lowercase().takeIf{x->x.length in 2..5}?: "mp3"))) } }; runOnUiThread { if (!isFinishing && !isDestroyed) toast("Descargas offline terminadas ⬇") } }.start(); toast("Descargando nube en segundo plano ⬇") }
                 .show()
         }
         if (files.isEmpty()) sh.item("ℹ", "Sin descargas offline", "Abre una nube, reproduce una canción y vuelve aquí") {}
@@ -5718,7 +5718,7 @@ class MainActivity : AppCompatActivity() {
             }
             texto.startsWith("reproduce") || texto.startsWith("pon ") || texto.startsWith("toca") -> {
                 val query = texto.removePrefix("reproduce").removePrefix("pon ").removePrefix("toca").trim()
-                val found = library.firstOrNull {
+                val found = if (query.isBlank()) null else library.firstOrNull {
                     it.title.lowercase().contains(query) || it.artist.lowercase().contains(query)
                 }
                 if (found != null) playAndOpen(library, library.indexOf(found))
@@ -5758,8 +5758,8 @@ class MainActivity : AppCompatActivity() {
             val e = values.optJSONObject(key) ?: return@forEach
             when (e.optString("t")) {
                 "b" -> editor.putBoolean(key, e.optBoolean("v"))
-                "i" -> editor.putInt(key, e.optInt("v"))
-                "f" -> editor.putFloat(key, e.optDouble("v").toFloat())
+                "i" -> editor.putInt(key, e.optInt("v").coerceIn(-1000, 1000))
+                "f" -> editor.putFloat(key, e.optDouble("v").takeIf { it.isFinite() }?.toFloat()?.coerceIn(-10f, 10f) ?: 1f)
                 "s" -> editor.putString(key, e.optString("v"))
             }
         }

@@ -315,6 +315,7 @@ fun recents(): List<Track> {
         val settings = JSONObject()
         val sp = appContext.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
         for ((k, v) in sp.all) {
+            if (k == "lb_token" || k.startsWith("oauth_") || k.contains("token") || k.contains("secret") || k.contains("password")) continue
             val entry = when (v) {
                 is Boolean -> JSONObject().put("t", "b").put("v", v)
                 is Int -> JSONObject().put("t", "i").put("v", v)
@@ -359,9 +360,12 @@ fun recents(): List<Track> {
         descriptions.keys().forEach { require(descriptions.opt(it) is String) }
         val settingsRaw = o.optString("settings", "")
         val settings = if (settingsRaw.isBlank()) null else JSONObject(settingsRaw)
-        prefs.edit().putString("listen_by_month_json", o.optString("listenByMonth", "{}"))
-            .putString("plays_by_year_json", o.optString("playsByYear", "{}"))
-        prefs.edit().putString(KEY, playlistsRaw)
+        val listenByMonthRaw = o.optString("listenByMonth", "{}")
+        val playsByYearRaw = o.optString("playsByYear", "{}")
+        JSONObject(listenByMonthRaw); JSONObject(playsByYearRaw)
+        prefs.edit().putString("listen_by_month_json", listenByMonthRaw)
+            .putString("plays_by_year_json", playsByYearRaw)
+            .putString(KEY, playlistsRaw)
             .putString(RECENTS_KEY, recentsRaw)
             .putString(COUNTS_KEY, countsRaw)
             .putString(DESCRIPTIONS_KEY, descriptionsRaw).apply()
@@ -370,7 +374,10 @@ fun recents(): List<Track> {
             val sp = appContext.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
             val editor = sp.edit()
             settings.keys().forEach { k ->
+                if (k == "lb_token" || k.startsWith("oauth_") || k.contains("token") || k.contains("secret") || k.contains("password")) return@forEach
                 val e = settings.optJSONObject(k) ?: return@forEach
+                if (e.optString("t") == "f" && !e.optDouble("v").isFinite()) return@forEach
+                if (e.optString("t") == "s" && e.optString("v").length > 200000) return@forEach
                 when (e.optString("t")) {
                     "b" -> editor.putBoolean(k, e.optBoolean("v"))
                     "i" -> editor.putInt(k, e.optInt("v"))
