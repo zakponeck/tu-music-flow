@@ -2606,6 +2606,13 @@ class MainActivity : AppCompatActivity() {
                 checked = prefs.getBoolean("normalize", false)) { on ->
                 prefs.edit().putBoolean("normalize", on).apply(); applyPlaybackSettings()
             }
+            .item("📻", "Búfer de radio", "Solo radio: guarda audio por adelantado, menos cortes al perder señal",
+                trailing = listOf("Normal", "Grande", "Máximo")[prefs.getInt("radio_buffer", 0).coerceIn(0, 2)]) {
+                showChoiceSheet("Búfer de radio", "Solo afecta a la radio, con tope de memoria. Video y música local quedan normal. Se aplica la próxima vez que reproduzcas radio.",
+                    listOf("Normal", "Grande (30 s)", "Máximo (60 s)"), prefs.getInt("radio_buffer", 0).coerceIn(0, 2)) { i ->
+                    prefs.edit().putInt("radio_buffer", i).apply(); toast("Listo. Se aplica la próxima vez que reproduzcas radio")
+                }
+            }
             .toggle("🤫", "Omitir silencios", "Salta los silencios largos dentro de las canciones",
                 checked = prefs.getBoolean("omitir_silencios", false)) { on ->
                 prefs.edit().putBoolean("omitir_silencios", on).apply(); PlayerController.setSkipSilence(on)

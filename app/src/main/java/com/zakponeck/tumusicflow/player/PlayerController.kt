@@ -126,6 +126,8 @@ object PlayerController {
     }
 
     private var player: ExoPlayer? = null
+    private var playerRadioBuffer = false
+    private var rebuildingForBuffer = false
     private var standby: ExoPlayer? = null
     private var crossfading = false
     private var crossfadeForIndex = -1
@@ -322,6 +324,9 @@ object PlayerController {
             crossfadeForIndex = -1
             if (sleepAtEndFlag) { sleepAtEndFlag = false; runCatching { exo.pauseAtEndOfMediaItems = false } }
             radioRetries = 0
+            if (!rebuildingForBuffer && (current?.isRadio == true) != playerRadioBuffer) {
+                handler.post { rebuildForBufferType() }
+            }
             applyWakeMode()
             current?.let { appContext?.let { ctx -> PlaybackService.start(ctx, it) } }
             applyNormalize(); applyAudioFx(bassStrength.toInt(), virtualizerStrength.toInt())
@@ -454,7 +459,31 @@ object PlayerController {
         }
     }
 
-    private fun newPlayer(context: Context): ExoPlayer {
+    /**
+     * Búfer grande SOLO para radio. Video, local, nube y podcast usan el
+     * LoadControl normal de Media3. Además hay tope duro de bytes y no se
+     * prioriza tiempo sobre tamaño: en el realme no puede comer RAM sin límite
+     * (Grande ≤16 MB, Máximo ≤24 MB por reproductor; la radio a 320 kbps
+     * llena 300 s con ~12 MB, así que el tope no recorta la radio real).
+     */
+    private fun buildLoadControl(ctx: Context, radio: Boolean): androidx.media3.exoplayer.DefaultLoadControl {
+        if (!radio) return androidx.media3.exoplayer.DefaultLoadControl.Builder().build()
+        val modo = ctx.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
+            .getInt("radio_buffer", 0).coerceIn(0, 2)
+        if (modo == 0) return androidx.media3.exoplayer.DefaultLoadControl.Builder().build()
+        // min, max, para empezar, tras un corte (ms) y tope de bytes
+        val (min, max, start, rebuf, bytes) = when (modo) {
+            1 -> listOf(30_000, 120_000, 2_000, 8_000, 16 * 1024 * 1024)
+            else -> listOf(60_000, 300_000, 3_000, 15_000, 24 * 1024 * 1024)
+        }
+        return androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(min, max, start, rebuf)
+            .setTargetBufferBytes(bytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+    }
+
+    private fun newPlayer(context: Context, radioBuffer: Boolean = false): ExoPlayer {
         // Foco de audio: ExoPlayer pide foco, baja volumen con avisos y
         // pausa con llamadas/otras apps de música.
         val attrs = AudioAttributes.Builder()
@@ -485,6 +514,7 @@ object PlayerController {
         }
         val exo = ExoPlayer.Builder(app, factory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(app).setDataSourceFactory(dataSourceFactory))
+            .setLoadControl(buildLoadControl(app, radioBuffer))
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -501,16 +531,45 @@ object PlayerController {
         return exo
     }
 
-    private fun ensurePlayer(context: Context): ExoPlayer {
+    private fun ensurePlayer(context: Context, radioBuffer: Boolean): ExoPlayer {
         appContext = context.applicationContext
         registerNoisyReceiver(context)
-        player?.let { return it }
-        val exo = newPlayer(context)
+        player?.let { existing ->
+            if (playerRadioBuffer == radioBuffer) return existing
+            // Cambió el tipo de fuente: el búfer grande es solo de radio,
+            // así que se recrea el reproductor con el LoadControl correcto.
+            runCatching { existing.stop(); existing.release() }
+            player = null
+        }
+        val exo = newPlayer(context, radioBuffer)
         exo.addListener(listenerFor(exo))
         player = exo
+        playerRadioBuffer = radioBuffer
         handler.removeCallbacks(ticker)
         handler.post(ticker)
         return exo
+    }
+
+    /** Cola mixta: al pasar de radio a local/video (o al revés) recrea con el búfer correcto. */
+    private fun rebuildForBufferType() {
+        if (rebuildingForBuffer) return
+        val ctx = appContext ?: return
+        val track = current ?: return
+        if ((track.isRadio) == playerRadioBuffer) return
+        rebuildingForBuffer = true
+        val savedQueue = queue; val savedIndex = index
+        val savedPos = if (track.isRadio) 0L else positionMs.toLong()
+        val wasPlaying = isPlaying
+        val exo = ensurePlayer(ctx, track.isRadio)
+        exo.volume = 1f
+        exo.setMediaItems(savedQueue.map { mediaItemFor(it) }, savedIndex, savedPos)
+        exo.prepare()
+        if (wasPlaying) exo.play() else exo.pause()
+        applyWakeMode(); applyNormalize()
+        applyAudioFx(bassStrength.toInt(), virtualizerStrength.toInt())
+        PlaybackService.start(ctx, track)
+        rebuildingForBuffer = false
+        onChanged?.invoke()
     }
 
     /** Subtítulos externos elegidos/importados por URI de video: uri -> (subUri, mime). */
@@ -569,9 +628,9 @@ object PlayerController {
     fun playQueue(context: Context, tracks: List<Track>, startIndex: Int) {
         if (tracks.isEmpty()) return
         cancelCrossfade(restoreVolume = true)
-        val exo = ensurePlayer(context)
         queue = tracks
         index = startIndex.coerceIn(0, tracks.lastIndex)
+        val exo = ensurePlayer(context, tracks[index].isRadio)
         if (current?.isRadio != true || radioNowPlayingStation != current?.title) {
             radioNowPlaying = null; radioNowPlayingStation = current?.title
         }
@@ -593,9 +652,9 @@ object PlayerController {
     /** Restaura última cola/posición en pausa, sin reproducir sola. */
     fun restoreQueue(context: Context, tracks: List<Track>, startIndex: Int, positionMs: Long) {
         if (tracks.isEmpty() || player != null) return
-        val exo = ensurePlayer(context)
         queue = tracks
         index = startIndex.coerceIn(0, tracks.lastIndex)
+        val exo = ensurePlayer(context, tracks[index].isRadio)
         exo.volume = 1f
         applyWakeMode()
         exo.setMediaItems(tracks.map { mediaItemFor(it) }, index, positionMs.coerceAtLeast(0L))
