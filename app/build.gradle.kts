@@ -99,3 +99,16 @@ tasks.register<Copy>("copiarApkNormalDebug") {
 tasks.configureEach {
     if (name == "assembleDebug") finalizedBy("copiarApkNormalDebug")
 }
+
+// Diagnóstico CI: el log completo no es accesible sin admin; emitir la
+// causa del fallo como anotación de GitHub para poder leerla por API.
+gradle.buildFinished {
+    var f: Throwable? = failure
+    var nivel = 0
+    while (f != null && nivel < 6) {
+        val msg = (f.message ?: f.javaClass.name).replace("\n", "%0A").take(1500)
+        println("::error::BUILDFAIL[$nivel] $msg")
+        f = f.cause
+        nivel++
+    }
+}
