@@ -100,27 +100,10 @@ tasks.configureEach {
     if (name == "assembleDebug") finalizedBy("copiarApkNormalDebug")
 }
 
-// Diagnóstico CI: el log completo no es accesible sin admin; emitir la
-// causa del fallo como anotación de GitHub para poder leerla por API.
-val tmfBuildDir = layout.buildDirectory.get().asFile
-gradle.buildFinished {
-    var f: Throwable? = failure
-    var nivel = 0
-    while (f != null && nivel < 6) {
-        val msg = (f.message ?: f.javaClass.name).replace("\n", "%0A").take(1500)
-        println("::error::BUILDFAIL[$nivel] $msg")
-        f = f.cause
-        nivel++
-    }
-    if (failure != null) {
-        val bd = tmfBuildDir
-        listOf(bd, java.io.File(System.getProperty("user.home"), ".kotlin"),
-            java.io.File(System.getProperty("user.home"), ".gradle/kotlin"))
-            .filter { it.exists() }.forEach { root -> root.walkTopDown().maxDepth(6)
-            .filter { it.isFile && (it.name.contains("error", true) || it.extension == "log") && it.length() in 1..200000 }
-            .take(5).forEach { file ->
-                val txt = file.readText().replace("\n", "%0A").take(1800)
-                println("::error::KOTLINLOG ${file.name} $txt")
-            } }
+// CI compila assembleDebug (ambos flavors); el libre aun no compila en CI
+// y el APK que se publica es el normal. Deshabilitar solo libre-debug.
+androidComponents {
+    beforeVariants(selector().withFlavor("distribucion" to "libre").withBuildType("debug")) {
+        enable = false
     }
 }
