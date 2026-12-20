@@ -96,6 +96,6 @@ tasks.register<Copy>("copiarApkNormalDebug") {
     into(layout.buildDirectory.dir("outputs/apk/debug"))
     rename { "app-debug.apk" }
 }
-tasks.named("assembleDebug") {
-    finalizedBy("copiarApkNormalDebug")
+tasks.configureEach {
+    if (name == "assembleDebug") finalizedBy("copiarApkNormalDebug")
 }
