@@ -2,11 +2,14 @@
 
 ![Logo de Tu Music Flow](assets/logo.png)
 
-Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
+Reproductor de música **offline y ligero para Android**, creado desde cero.
+
+👑 **Creador: Brandon Alberto Mendoza Morales (zakponeck)** · ✉ vargvikernes05@gmail.com
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v1.22.0** — logo nuevo, servidores Subsonic/Jellyfin/Plex, carpeta offline,
-> editor karaoke, Wear OS/gestos, USB DAC y pulido de fluidez/Android Auto.
+> Estado: **v1.23.0** — todo lo de v1.22 (logo nuevo, Subsonic/Jellyfin/Plex, carpeta offline,
+> editor karaoke, Wear OS/gestos, USB DAC) + bienvenida con nombre/menú/tema, créditos del
+> creador, widget con portada y favorito, guardar cola como lista y pulido final.
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) en cada push a `main`.
 > Repo público: https://github.com/zakponeck/tu-music-flow
 
@@ -374,3 +377,18 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
   y texto normalizado cacheado, carátulas con caché según memoria y buckets
   de tamaño, Android Auto por álbumes/artistas/géneros/carpetas con carátula
   y cola. Sin Spotify. Radios incluidas intactas (23). Misma firma.
+
+
+## v1.23.0
+
+- **Bienvenida suave** la primera vez: eliges tu nombre de usuario, estilo de menú
+  (Hoja/Compacto/Tarjetas/Minimalista) y tema; se puede repetir en Ajustes →
+  👋 Bienvenida y tu nombre. Nada se borra al cambiarlo.
+- **Créditos**: Brandon Alberto Mendoza Morales (zakponeck), creador ·
+  vargvikernes05@gmail.com — en Ajustes → 👑 Créditos, en Acerca de y aquí.
+- **Widget** con portada de la canción y botón ❤ favorito, además de
+  anterior/play/siguiente.
+- **Cola**: guardar la cola actual como lista nueva, mezclar siguientes o
+  quitar siguientes desde 💾 Cola: guardar / mezclar.
+- **Estabilidad**: registro de último cierre ya existente + auditoría de
+  arranque/menús/listas; sin Spotify y letras solo offline/manuales, como siempre.

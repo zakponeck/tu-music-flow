@@ -9,6 +9,7 @@ import android.content.Intent
 import android.widget.RemoteViews
 import com.zakponeck.tumusicflow.MainActivity
 import com.zakponeck.tumusicflow.R
+import com.zakponeck.tumusicflow.data.PlaylistStore
 import com.zakponeck.tumusicflow.data.Track
 import com.zakponeck.tumusicflow.player.PlayerController
 
@@ -27,6 +28,14 @@ class MusicWidgetProvider : AppWidgetProvider() {
                 else openApp(context)
             ACTION_PREVIOUS -> if (PlayerController.current != null) PlayerController.previous()
                 else openApp(context)
+            ACTION_FAVORITE -> {
+                val cur = PlayerController.current
+                if (cur == null) openApp(context) else runCatching {
+                    val store = PlaylistStore(context)
+                    if (store.isFavorite(cur)) store.removeFrom(PlaylistStore.FAVORITES, cur.uri)
+                    else store.addFavorite(cur)
+                }
+            }
             else -> return
         }
         updateAll(context, PlayerController.current, PlayerController.isPlaying)
@@ -45,6 +54,7 @@ class MusicWidgetProvider : AppWidgetProvider() {
         const val ACTION_TOGGLE = "com.zakponeck.tumusicflow.widget.TOGGLE"
         const val ACTION_NEXT = "com.zakponeck.tumusicflow.widget.NEXT"
         const val ACTION_PREVIOUS = "com.zakponeck.tumusicflow.widget.PREVIOUS"
+        const val ACTION_FAVORITE = "com.zakponeck.tumusicflow.widget.FAVORITE"
         private const val PREFS = "tu_music_flow_widget"
 
         fun updateAll(context: Context, track: Track?, playing: Boolean) {
@@ -53,6 +63,10 @@ class MusicWidgetProvider : AppWidgetProvider() {
                 .putString("title", track?.title ?: "Tu Music Flow")
                 .putString("artist", track?.subtitle ?: "Toca para abrir tu música")
                 .putBoolean("playing", playing)
+                .putString("artwork", track?.artworkUri.orEmpty())
+                .putBoolean("fav", track?.let {
+                    runCatching { PlaylistStore(app).isFavorite(it) }.getOrDefault(false)
+                } ?: false)
                 .apply()
             val manager = AppWidgetManager.getInstance(app)
             val ids = manager.getAppWidgetIds(ComponentName(app, MusicWidgetProvider::class.java))
@@ -81,6 +95,18 @@ class MusicWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widgetAnterior, broadcast(context, ACTION_PREVIOUS, 11))
             views.setOnClickPendingIntent(R.id.widgetPlay, broadcast(context, ACTION_TOGGLE, 12))
             views.setOnClickPendingIntent(R.id.widgetSiguiente, broadcast(context, ACTION_NEXT, 13))
+            views.setTextViewText(R.id.widgetFavorito,
+                if (prefs.getBoolean("fav", false)) "❤" else "🤍")
+            views.setOnClickPendingIntent(R.id.widgetFavorito, broadcast(context, ACTION_FAVORITE, 14))
+            // Portada pequeña decodificada; si falla queda el logo.
+            val art = prefs.getString("artwork", "").orEmpty()
+            if (art.isNotBlank()) runCatching {
+                val bmp = context.contentResolver.openInputStream(android.net.Uri.parse(art))?.use { input ->
+                    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+                    android.graphics.BitmapFactory.decodeStream(input, null, opts)
+                }
+                if (bmp != null) views.setImageViewBitmap(R.id.widgetPortada, bmp)
+            }
             return views
         }
 

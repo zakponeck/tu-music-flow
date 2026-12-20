@@ -74,7 +74,8 @@ object PlaylistImportExtra {
             // El regex anterior no anida bien; se corta por "<key>Name</key>" dentro de Playlists.
             val chunks = section.split(Regex("""(?=<key>Name</key>)""", RegexOption.IGNORE_CASE))
             for (chunk in chunks.drop(1).take(500)) {
-                val name = field(chunk, "Name").ifBlank { continue }
+                val name = field(chunk, "Name")
+                if (name.isBlank()) continue
                 if (chunk.contains("<key>Master</key>", true) && name.equals("Library", true)) continue
                 val ids = Regex("""<key>Track ID</key>\s*<integer>(\d+)</integer>""", RegexOption.IGNORE_CASE)
                     .findAll(chunk).map { it.groupValues[1] }.take(10000).toList()

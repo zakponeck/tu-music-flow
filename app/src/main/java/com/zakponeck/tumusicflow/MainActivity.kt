@@ -641,6 +641,9 @@ class MainActivity : AppCompatActivity() {
         requestAudioIfNeeded()
         refresh(); updatePlayerUi()
         handleOAuthIntent(intent)
+        if (!prefs.getBoolean("bienvenida_hecha", false)) {
+            handler.postDelayed({ if (!isFinishing && !isDestroyed) showWelcome() }, 600)
+        }
         prefs.getString("ultimo_crash", null)?.let { crash ->
             prefs.edit().remove("ultimo_crash").apply()
             dlg().setTitle("La app se cerró la vez pasada")
@@ -1221,6 +1224,39 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (!goBack()) super.onBackPressed() }
 
+
+    /** Acciones de cola: guardar como lista o mezclar siguientes. */
+    private fun showQueueActions() {
+        val q = PlayerController.queue
+        if (q.isEmpty()) { toast("La cola está vacía"); return }
+        sheet().title("⏭ Cola · ${q.size} canciones", "Guárdala como lista o mezcla lo que sigue")
+            .item("💾", "Guardar cola como lista", "Crea una lista nueva con estas ${q.size} canciones") {
+                val input = EditText(this).apply {
+                    hint = "Nombre de la lista"
+                    setText("Cola " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("es", "MX"))
+                        .format(java.util.Date()))
+                    setSelectAllOnFocus(true)
+                }
+                dlg().setTitle("💾 Guardar cola").setView(input)
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Guardar") { _, _ ->
+                        val nombre = input.text.toString().trim().take(80).ifBlank { "Cola guardada" }
+                        val creada = store.createImported(nombre, q.toList())
+                        toast(if (creada != null) "Lista guardada: $creada 💾" else "No pude guardar la cola")
+                    }.show()
+            }
+            .item("🔀", "Mezclar siguientes", "La canción actual no se mueve") {
+                toast(if (PlayerController.shuffleUpcoming()) "Siguientes mezcladas 🔀" else "Necesitas al menos 2 siguientes")
+                refresh(); updatePlayerUi()
+            }
+            .item("🧹", "Quitar siguientes", "Deja solo la canción actual", danger = true) {
+                val n = PlayerController.clearUpcoming()
+                toast(if (n > 0) "Se quitaron $n siguientes de la cola" else "No hay siguientes que quitar")
+                refresh(); updatePlayerUi()
+            }
+            .show()
+    }
+
     private fun onAction1() {
         when (tab) {
             Tab.BIBLIOTECA -> {
@@ -1260,10 +1296,7 @@ class MainActivity : AppCompatActivity() {
                 toast("Importadas borradas; quedan las incluidas: ${radio.size} 📻"); refresh()
             }
             Tab.VIDEOS -> goCategory(Category.CARPETAS)
-            Tab.COLA -> {
-                toast(if (PlayerController.shuffleUpcoming()) "Siguientes mezcladas 🔀" else "Necesitas al menos 2 siguientes")
-                refresh(); updatePlayerUi()
-            }
+            Tab.COLA -> showQueueActions()
             Tab.NUBES -> cloudProviderActual?.let { loadCloud(it) } ?: showClouds()
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
@@ -1642,7 +1675,7 @@ class MainActivity : AppCompatActivity() {
             Tab.LISTAS -> { btnAccion1.text = "➕ Nueva lista"; btnAccion2.text = "📥 Importar listas" }
             Tab.RADIO -> { btnAccion1.text = "📥 Importar M3U"; btnAccion2.text = "📻 Quitar importadas" }
             Tab.VIDEOS -> { btnAccion1.text = "🎬 ${videos.size} videos"; btnAccion2.text = "📁 Carpetas" }
-            Tab.COLA -> { btnAccion1.text = "🧹 Quitar siguientes"; btnAccion2.text = "🔀 Mezclar siguientes" }
+            Tab.COLA -> { btnAccion1.text = "🧹 Quitar siguientes"; btnAccion2.text = "💾 Cola: guardar / mezclar" }
             Tab.NUBES -> { btnAccion1.text = "☁ Cambiar nube"; btnAccion2.text = "🔄 Actualizar" }
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
@@ -2671,6 +2704,8 @@ class MainActivity : AppCompatActivity() {
             .toggle("🎚", "Fundido al pausar y reproducir", null, checked = prefs.getBoolean("fade_play_pause", true)) { on ->
                 prefs.edit().putBoolean("fade_play_pause", on).apply(); applyPlaybackSettings()
             }
+            .item("👋", "Bienvenida y tu nombre", "Elegir nombre, estilo de menú y tema otra vez") { showWelcome() }
+            .item("👑", "Créditos", "Brandon Alberto Mendoza Morales (zakponeck) · vargvikernes05@gmail.com") { showAbout() }
             .section("Sonido")
             .item("⏩", "Velocidad", null, trailing = "${speed}x") {
                 val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -3468,9 +3503,54 @@ class MainActivity : AppCompatActivity() {
                 checked = auto) { on -> prefs.edit().putBoolean("backup_auto", on).apply() }
             .show()
     }
+
+    /** Bienvenida primera vez: nombre, estilo de menú y tema, suave y sin obligar. */
+    private fun showWelcome() {
+        val nombreActual = prefs.getString("nombre", "Brandon").orEmpty().ifBlank { "Brandon" }
+        val input = EditText(this).apply {
+            setText(nombreActual); hint = "Tu nombre"; setSelectAllOnFocus(true)
+        }
+        val estilos = listOf("Hoja clásica", "Compacto", "Tarjetas", "Minimalista")
+        val temas = listOf("oscuro", "amoled", "claro", "morado", "azul", "turquesa")
+        var estiloSel = prefs.getInt("estilo_menu", 0).coerceIn(0, 3)
+        var temaSel = temas.indexOf(prefs.getString("tema", "oscuro")).coerceAtLeast(0)
+        val info = TextView(this).apply {
+            text = "🎵 Bienvenido a Tu Music Flow\n\nElige tu nombre, cómo quieres los menús y el tema. " +
+                "Todo se puede cambiar después en Ajustes, sin perder tu música ni tus listas."
+            textSize = 16f
+        }
+        val btnEstilo = Button(this).apply { text = "☰ Menú: ${estilos[estiloSel]}" }
+        btnEstilo.setOnClickListener {
+            estiloSel = (estiloSel + 1) % estilos.size
+            btnEstilo.text = "☰ Menú: ${estilos[estiloSel]}"
+        }
+        val btnTema = Button(this).apply { text = "🎨 Tema: ${temas[temaSel].replaceFirstChar { it.uppercase() }}" }
+        btnTema.setOnClickListener {
+            temaSel = (temaSel + 1) % temas.size
+            btnTema.text = "🎨 Tema: ${temas[temaSel].replaceFirstChar { it.uppercase() }}"
+        }
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), 0)
+            addView(info); addView(input); addView(btnEstilo); addView(btnTema)
+        }
+        dlg().setTitle("👋 Tu Music Flow").setView(col)
+            .setNegativeButton("Ahora no") { _, _ ->
+                prefs.edit().putBoolean("bienvenida_hecha", true).apply()
+            }
+            .setPositiveButton("Empezar 🎵") { _, _ ->
+                val nombre = input.text.toString().trim().take(40).ifBlank { "Brandon" }
+                prefs.edit().putString("nombre", nombre)
+                    .putInt("estilo_menu", estiloSel)
+                    .putString("tema", temas[temaSel])
+                    .putBoolean("bienvenida_hecha", true).apply()
+                applyTheme(); refresh()
+                toast("¡Hola, $nombre! 🎵")
+            }.show()
+    }
+
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.4.0")
-            .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
+        dlg().setTitle("Tu Music Flow v1.23.0")
+            .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\n👑 Creador: Brandon Alberto Mendoza Morales (zakponeck)\n✉ vargvikernes05@gmail.com\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo público: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
 
@@ -5753,48 +5833,6 @@ class MainActivity : AppCompatActivity() {
             if (grupos.isEmpty()) "No encontré canciones repetidas"
             else "${grupos.size} grupos · podrías recuperar ${mb(totalRecuperable)}")
         if (grupos.isNotEmpty()) {
-            if (cur != null && !cur.isRadio && !cur.isVideo && !cur.isCloud) {
-            sh.item("👆", "Tap tempo", "Toca al ritmo y guarda el BPM de esta canción") { showTapTempo(cur) }
-            sh.item("✏", "Corregir BPM a mano", cachedBpm(cur)?.let { "Ahora: ${it.first} BPM" } ?: "Sin BPM guardado") {
-                val input = EditText(this).apply {
-                    hint = "BPM (40-240)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                    cachedBpm(cur)?.let { setText(it.first.toString()) }
-                }
-                dlg().setTitle("✏ BPM de ${cur.title}").setView(input)
-                    .setNegativeButton("Cancelar", null)
-                    .setPositiveButton("Guardar") { _, _ ->
-                        val bpm = input.text.toString().toIntOrNull()
-                        if (bpm == null || bpm !in 40..240) toast("Escribe un BPM entre 40 y 240")
-                        else {
-                            val key = cachedBpm(cur)?.second.orEmpty()
-                            prefs.edit().putString(bpmKey(cur), "$bpm|$key|100").apply()
-                            toast("BPM guardado: $bpm 🎧"); showDjBpm()
-                        }
-                    }.show()
-            }
-        }
-        sh.item("📚", "Analizar biblioteca por lote", "Hasta 100 locales sin BPM, en segundo plano") {
-            val pool = library.filter { !it.isRadio && !it.isVideo && cachedBpm(it) == null }.take(100)
-            if (pool.isEmpty()) { toast("Tu biblioteca ya tiene BPM o no hay locales"); return@item }
-            toast("Analizando BPM de ${pool.size} canciones…")
-            Thread {
-                var ok = 0
-                pool.forEach { t -> if (runCatching { analyzeBpm(t) }.isSuccess) ok++ }
-                runOnUiThread { if (!isFinishing && !isDestroyed) toast("BPM listo en $ok/${pool.size} canciones 🎧") }
-            }.start()
-        }
-        sh.item("🎚", "Reproducir por rango BPM", "Solo canciones ya analizadas") {
-            val ranges = listOf(60 to 90, 90 to 110, 110 to 130, 130 to 160, 160 to 200)
-            showChoiceSheet("🎚 Rango BPM", "Canciones locales con BPM guardado",
-                ranges.map { "${it.first}-${it.second} BPM" }, -1) { i ->
-                val (lo, hi) = ranges[i]
-                val found = library.filter { t ->
-                    val bpm = cachedBpm(t)?.first; bpm != null && bpm in lo..hi
-                }.sortedBy { cachedBpm(it)?.first ?: 0 }
-                if (found.isEmpty()) toast("Sin canciones analizadas en $lo-$hi BPM; analiza por lote primero")
-                else { toast("${found.size} canciones $lo-$hi BPM 🎧"); playAndOpen(found, 0) }
-            }
-        }
         sh.item("ℹ", "Cómo leerlo",
                 "Exacto = mismo tamaño y duración. Parecido = mismo título/artista y duración cercana " +
                     "(feat./remaster no cuentan). Nada se borra solo: tú eliges copia por copia.") {}
@@ -6708,6 +6746,48 @@ class MainActivity : AppCompatActivity() {
                 }
             }.start()
         }
+        if (cur != null && !cur.isRadio && !cur.isVideo && !cur.isCloud) {
+        sh.item("👆", "Tap tempo", "Toca al ritmo y guarda el BPM de esta canción") { showTapTempo(cur) }
+        sh.item("✏", "Corregir BPM a mano", cachedBpm(cur)?.let { "Ahora: ${it.first} BPM" } ?: "Sin BPM guardado") {
+            val input = EditText(this).apply {
+                hint = "BPM (40-240)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                cachedBpm(cur)?.let { setText(it.first.toString()) }
+            }
+            dlg().setTitle("✏ BPM de ${cur.title}").setView(input)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Guardar") { _, _ ->
+                    val bpm = input.text.toString().toIntOrNull()
+                    if (bpm == null || bpm !in 40..240) toast("Escribe un BPM entre 40 y 240")
+                    else {
+                        val key = cachedBpm(cur)?.second.orEmpty()
+                        prefs.edit().putString(bpmKey(cur), "$bpm|$key|100").apply()
+                        toast("BPM guardado: $bpm 🎧"); showDjBpm()
+                    }
+                }.show()
+        }
+    }
+    sh.item("📚", "Analizar biblioteca por lote", "Hasta 100 locales sin BPM, en segundo plano") {
+        val pool = library.filter { !it.isRadio && !it.isVideo && cachedBpm(it) == null }.take(100)
+        if (pool.isEmpty()) { toast("Tu biblioteca ya tiene BPM o no hay locales"); return@item }
+        toast("Analizando BPM de ${pool.size} canciones…")
+        Thread {
+            var ok = 0
+            pool.forEach { t -> if (runCatching { analyzeBpm(t) }.isSuccess) ok++ }
+            runOnUiThread { if (!isFinishing && !isDestroyed) toast("BPM listo en $ok/${pool.size} canciones 🎧") }
+        }.start()
+    }
+    sh.item("🎚", "Reproducir por rango BPM", "Solo canciones ya analizadas") {
+        val ranges = listOf(60 to 90, 90 to 110, 110 to 130, 130 to 160, 160 to 200)
+        showChoiceSheet("🎚 Rango BPM", "Canciones locales con BPM guardado",
+            ranges.map { "${it.first}-${it.second} BPM" }, -1) { i ->
+            val (lo, hi) = ranges[i]
+            val found = library.filter { t ->
+                val bpm = cachedBpm(t)?.first; bpm != null && bpm in lo..hi
+            }.sortedBy { cachedBpm(it)?.first ?: 0 }
+            if (found.isEmpty()) toast("Sin canciones analizadas en $lo-$hi BPM; analiza por lote primero")
+            else { toast("${found.size} canciones $lo-$hi BPM 🎧"); playAndOpen(found, 0) }
+        }
+    }
         sh.item("ℹ", "Cómo leerlo", "BPM y tono son estimados; puede marcar mitad/doble en géneros con pulso ambiguo") {}
         sh.show()
     }
