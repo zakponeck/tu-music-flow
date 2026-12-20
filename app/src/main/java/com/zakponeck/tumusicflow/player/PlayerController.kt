@@ -446,6 +446,21 @@ object PlayerController {
         }
     }
 
+    /** Búfer de radio estilo TuneIn: cuanto más grande, menos cortes aunque se vaya la señal un momento. */
+    private fun buildLoadControl(ctx: Context): androidx.media3.exoplayer.DefaultLoadControl {
+        val modo = ctx.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE).getInt("radio_buffer", 0)
+        // min, max, para empezar, tras un corte (milisegundos)
+        val (min, max, start, rebuf) = when (modo) {
+            1 -> listOf(30_000, 120_000, 2_000, 8_000)
+            2 -> listOf(60_000, 300_000, 3_000, 15_000)
+            else -> listOf(15_000, 50_000, 2_500, 5_000)
+        }
+        return androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(min, max, start, rebuf)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+    }
+
     private fun newPlayer(context: Context): ExoPlayer {
         // Foco de audio: ExoPlayer pide foco, baja volumen con avisos y
         // pausa con llamadas/otras apps de música.
@@ -477,6 +492,7 @@ object PlayerController {
         }
         val exo = ExoPlayer.Builder(app, factory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(app).setDataSourceFactory(dataSourceFactory))
+            .setLoadControl(buildLoadControl(app))
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()

@@ -2599,6 +2599,13 @@ class MainActivity : AppCompatActivity() {
                 checked = prefs.getBoolean("normalize", false)) { on ->
                 prefs.edit().putBoolean("normalize", on).apply(); applyPlaybackSettings()
             }
+            .item("📻", "Búfer de radio", "Guarda audio por adelantado: menos cortes y menos retraso al perder señal",
+                trailing = listOf("Normal", "Grande", "Máximo")[prefs.getInt("radio_buffer", 0).coerceIn(0, 2)]) {
+                showChoiceSheet("Búfer de radio", "Más búfer = más estable, pero tarda un poco más en empezar y gasta más memoria. Se aplica al reiniciar la app.",
+                    listOf("Normal (15 s)", "Grande (30 s)", "Máximo (60 s)"), prefs.getInt("radio_buffer", 0).coerceIn(0, 2)) { i ->
+                    prefs.edit().putInt("radio_buffer", i).apply(); toast("Listo. Cierra y abre la app para aplicarlo")
+                }
+            }
             .toggle("🤫", "Omitir silencios", "Salta los silencios largos dentro de las canciones",
                 checked = prefs.getBoolean("omitir_silencios", false)) { on ->
                 prefs.edit().putBoolean("omitir_silencios", on).apply(); PlayerController.setSkipSilence(on)
