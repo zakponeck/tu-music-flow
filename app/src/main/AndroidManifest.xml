@@ -40,6 +40,21 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".widget.MusicWidgetProvider"
+            android:exported="true"
+            android:label="Tu Music Flow">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.zakponeck.tumusicflow.widget.TOGGLE" />
+                <action android:name="com.zakponeck.tumusicflow.widget.NEXT" />
+                <action android:name="com.zakponeck.tumusicflow.widget.PREVIOUS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/music_widget_info" />
+        </receiver>
+
         <service
             android:name=".player.PlaybackService"
             android:exported="false"

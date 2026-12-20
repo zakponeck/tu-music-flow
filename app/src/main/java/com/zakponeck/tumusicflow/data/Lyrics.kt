@@ -1,0 +1,100 @@
+package com.zakponeck.tumusicflow.data
+
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+
+/** Letra local sincronizada (.lrc) o texto plano importado por el usuario. */
+data class LyricLine(val timeMs: Long, val text: String)
+
+object Lyrics {
+    private val stamp = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
+    private val offsetTag = Regex("""(?i)\[offset:\s*([+-]?\d+)]""")
+
+    fun parse(raw: String): List<LyricLine> {
+        val clean = raw.removePrefix("\uFEFF")
+        val offset = offsetTag.find(clean)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val out = mutableListOf<LyricLine>()
+        clean.lineSequence().forEach { line ->
+            val matches = stamp.findAll(line).toList()
+            if (matches.isEmpty()) return@forEach
+            val text = line.replace(stamp, "").trim()
+            if (text.isBlank()) return@forEach
+            matches.forEach { m ->
+                val min = m.groupValues[1].toLongOrNull() ?: 0L
+                val sec = m.groupValues[2].toLongOrNull() ?: 0L
+                val fracRaw = m.groupValues[3]
+                val frac = when (fracRaw.length) {
+                    0 -> 0L
+                    1 -> fracRaw.toLong() * 100L
+                    2 -> fracRaw.toLong() * 10L
+                    else -> fracRaw.take(3).toLong()
+                }
+                out += LyricLine(((min * 60L + sec) * 1000L + frac + offset).coerceAtLeast(0L), text)
+            }
+        }
+        if (out.isNotEmpty()) return out.sortedBy { it.timeMs }
+        // .txt/.lrc sin tiempos: se muestra como letra completa, sin sincronía.
+        return clean.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("[") }
+            .mapIndexed { i, text -> LyricLine(i.toLong(), text) }
+            .toList()
+    }
+
+    fun isSynchronized(lines: List<LyricLine>): Boolean =
+        lines.size > 1 && lines.last().timeMs > 1000L
+
+    /**
+     * Busca un .lrc local con el mismo título (y variantes artista-título)
+     * preferentemente en la misma carpeta de la canción. No usa internet.
+     */
+    fun findLocal(context: Context, track: Track): String? {
+        if (track.isRadio || track.isVideo) return null
+        val candidates = listOf(
+            "${track.title}.lrc",
+            "${track.artist} - ${track.title}.lrc",
+            "${track.title} - ${track.artist}.lrc"
+        ).map { it.lowercase() }.toSet()
+        val collection = MediaStore.Files.getContentUri("external")
+        val projection = mutableListOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.DISPLAY_NAME
+        )
+        if (Build.VERSION.SDK_INT >= 29) {
+            projection += MediaStore.Files.FileColumns.RELATIVE_PATH
+        }
+        var best: Pair<Int, Uri>? = null
+        runCatching {
+            context.contentResolver.query(
+                collection, projection.toTypedArray(),
+                "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?",
+                arrayOf("%.lrc"), null
+            )?.use { c ->
+                val idCol = c.getColumnIndex(MediaStore.Files.FileColumns._ID)
+                val nameCol = c.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val pathCol = if (Build.VERSION.SDK_INT >= 29) {
+                    c.getColumnIndex(MediaStore.Files.FileColumns.RELATIVE_PATH)
+                } else -1
+                while (c.moveToNext()) {
+                    val name = if (nameCol >= 0) c.getString(nameCol).orEmpty() else ""
+                    if (name.lowercase() !in candidates) continue
+                    val path = if (pathCol >= 0) c.getString(pathCol).orEmpty().trim('/') else ""
+                    val score = when {
+                        path.equals(track.folder.trim('/'), ignoreCase = true) -> 0
+                        path.isBlank() -> 2
+                        else -> 1
+                    }
+                    val uri = Uri.withAppendedPath(collection, c.getLong(idCol).toString())
+                    if (best == null || score < best!!.first) best = score to uri
+                    if (score == 0) break
+                }
+            }
+        }
+        val uri = best?.second ?: return null
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+}

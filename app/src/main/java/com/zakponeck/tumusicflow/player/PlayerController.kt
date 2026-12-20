@@ -550,6 +550,89 @@ object PlayerController {
         onChanged?.invoke()
     }
 
+
+    /** Cola editable: las operaciones se aplican también a ExoPlayer. */
+    fun playAt(position: Int) {
+        val exo = player ?: return
+        if (position !in queue.indices) return
+        cancelCrossfade(restoreVolume = true)
+        crossfadeForIndex = -1
+        index = position
+        exo.seekTo(position, 0L)
+        exo.volume = 1f
+        exo.play()
+        onChanged?.invoke()
+    }
+
+    fun addNext(track: Track): Boolean {
+        val exo = player ?: return false
+        if (queue.isEmpty()) return false
+        cancelCrossfade(restoreVolume = true)
+        val at = (index + 1).coerceIn(0, queue.size)
+        queue = queue.toMutableList().apply { add(at, track) }
+        exo.addMediaItem(at, MediaItem.fromUri(track.uri))
+        onChanged?.invoke()
+        return true
+    }
+
+    fun addToQueue(track: Track): Boolean {
+        val exo = player ?: return false
+        if (queue.isEmpty()) return false
+        cancelCrossfade(restoreVolume = true)
+        queue = queue + track
+        exo.addMediaItem(MediaItem.fromUri(track.uri))
+        onChanged?.invoke()
+        return true
+    }
+
+    fun moveQueue(from: Int, to: Int): Boolean {
+        val exo = player ?: return false
+        if (from !in queue.indices || to !in queue.indices || from == to) return false
+        // La actual no se mueve: evita saltos y confusión con crossfade/aleatorio.
+        if (from == index || to == index) return false
+        cancelCrossfade(restoreVolume = true)
+        queue = queue.toMutableList().apply { add(to, removeAt(from)) }
+        exo.moveMediaItem(from, to)
+        onChanged?.invoke()
+        return true
+    }
+
+    fun removeQueueAt(position: Int): Boolean {
+        val exo = player ?: return false
+        if (position !in queue.indices || position == index || queue.size <= 1) return false
+        cancelCrossfade(restoreVolume = true)
+        queue = queue.toMutableList().apply { removeAt(position) }
+        exo.removeMediaItem(position)
+        if (position < index) index--
+        onChanged?.invoke()
+        return true
+    }
+
+    /** Quita todo lo que sigue; conserva actual y anteriores. */
+    fun clearUpcoming(): Int {
+        val exo = player ?: return 0
+        if (index < 0 || index >= queue.lastIndex) return 0
+        cancelCrossfade(restoreVolume = true)
+        val removed = queue.size - index - 1
+        queue = queue.take(index + 1)
+        exo.removeMediaItems(index + 1, exo.mediaItemCount)
+        onChanged?.invoke()
+        return removed
+    }
+
+    /** Mezcla solo las siguientes, sin tocar la que suena. */
+    fun shuffleUpcoming(): Boolean {
+        val exo = player ?: return false
+        if (index < 0 || queue.size - index < 3) return false
+        cancelCrossfade(restoreVolume = true)
+        val upcoming = queue.drop(index + 1).shuffled()
+        queue = queue.take(index + 1) + upcoming
+        exo.removeMediaItems(index + 1, exo.mediaItemCount)
+        exo.addMediaItems(upcoming.map { MediaItem.fromUri(it.uri) })
+        onChanged?.invoke()
+        return true
+    }
+
     fun cycleRepeat(): Repeat {
         repeat = when (repeat) { Repeat.OFF -> Repeat.ALL; Repeat.ALL -> Repeat.ONE; Repeat.ONE -> Repeat.OFF }
         return repeat

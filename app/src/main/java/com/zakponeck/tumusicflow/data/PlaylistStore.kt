@@ -370,6 +370,16 @@ fun recents(): List<Track> {
         cachedCounts = null
     }
 
+    /** Tiempo real escuchado desde v1.1.0, solo en el teléfono. */
+    fun addListenMs(ms: Long) {
+        if (ms <= 0L) return
+        val total = prefs.getLong("listen_ms_total", 0L) + ms
+        prefs.edit().putLong("listen_ms_total", total)
+            .putLong("listen_last_ms", System.currentTimeMillis()).apply()
+    }
+
+    fun listenMsTotal(): Long = prefs.getLong("listen_ms_total", 0L)
+
     fun playCounts(): Map<String, Int> {
         cachedCounts?.let { return it }
         val raw = prefs.getString(COUNTS_KEY, null) ?: return emptyMap()

@@ -22,4 +22,5 @@
     <string name="error_radio">No se pudo conectar con esta estación de radio. Revisa tu conexión o prueba otra estación.</string>
     <string name="radio_en_vivo">Radio en vivo</string>
     <string name="notif_canal">Reproducción</string>
+    <string name="widget_descripcion">Canción actual y controles de Tu Music Flow</string>
 </resources>

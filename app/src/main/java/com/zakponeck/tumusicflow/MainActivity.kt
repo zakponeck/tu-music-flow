@@ -48,6 +48,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.zakponeck.tumusicflow.data.ArtworkLoader
+import com.zakponeck.tumusicflow.data.Lyrics
 import com.zakponeck.tumusicflow.data.M3uParser
 import com.zakponeck.tumusicflow.data.MusicRepository
 import com.zakponeck.tumusicflow.data.PlaylistStore
@@ -57,12 +58,13 @@ import com.zakponeck.tumusicflow.player.Eq10
 import com.zakponeck.tumusicflow.player.PlayerController
 import com.zakponeck.tumusicflow.ui.SheetMenu
 import com.zakponeck.tumusicflow.ui.VisualizerView
+import com.zakponeck.tumusicflow.widget.MusicWidgetProvider
 import android.view.animation.DecelerateInterpolator
 import java.util.Calendar
 import kotlin.random.Random
 
 class MainActivity : AppCompatActivity() {
-    private enum class Tab { INICIO, BIBLIOTECA, CATEGORIAS, LISTAS, RADIO, VIDEOS, BUSCAR, AJUSTES }
+    private enum class Tab { INICIO, BIBLIOTECA, CATEGORIAS, LISTAS, RADIO, VIDEOS, BUSCAR, AJUSTES, COLA }
     private enum class Category(val label: String, val icon: String, val grouped: Boolean) {
         TODAS("Todas las canciones", "🎵", false),
         GENEROS("Géneros", "🎸", true),
@@ -153,11 +155,23 @@ class MainActivity : AppCompatActivity() {
     private var pendienteAccion: String = ""
     private var pendienteValor: String = ""
     private var ultimoUriPortada: String? = null
+    private var pendienteLetra: Track? = null
+    private var escuchaPendienteMs = 0L
+    private var ultimaEscuchaGuardadaMs = 0L
 
     private val handler = Handler(Looper.getMainLooper())
     private var seeking = false
     private val ticker = object : Runnable {
         override fun run() {
+            if (PlayerController.isPlaying && PlayerController.current?.isVideo != true) {
+                escuchaPendienteMs += 500L
+                val ahora = System.currentTimeMillis()
+                if (ahora - ultimaEscuchaGuardadaMs >= 30_000L && ::store.isInitialized) {
+                    store.addListenMs(escuchaPendienteMs)
+                    escuchaPendienteMs = 0L
+                    ultimaEscuchaGuardadaMs = ahora
+                }
+            }
             if (!seeking) {
                 val dur = PlayerController.durationMs
                 if (dur > 0) {
@@ -193,6 +207,21 @@ class MainActivity : AppCompatActivity() {
                     toast("Radio importada y guardada: ${parsed.size} estaciones, ${radio.size} en total 📻")
                 } else toast("Ese archivo no traía estaciones válidas")
             } ?: toast("No se pudo leer el archivo")
+    }
+
+    private val importLyrics = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        val track = pendienteLetra; pendienteLetra = null
+        if (uri == null || track == null) return@registerForActivityResult
+        val text = runCatching {
+            contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()
+        if (text.isNullOrBlank() || Lyrics.parse(text).isEmpty()) {
+            toast("Ese archivo no traía letra válida")
+        } else {
+            prefs.edit().putString(lyricsKey(track), text.take(200_000)).apply()
+            toast("Letra guardada para esta canción 🎤")
+            showLyrics(track)
+        }
     }
 
     private val exportBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
@@ -356,6 +385,13 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnAgregarGrande).setOnClickListener {
             PlayerController.current?.let { askAddToPlaylist(it) } ?: toast("Elige una canción primero")
         }
+        findViewById<Button>(R.id.btnLetrasGrande).setOnClickListener {
+            PlayerController.current?.let { showLyrics(it) } ?: toast("Elige una canción primero")
+        }
+        findViewById<Button>(R.id.btnColaGrande).setOnClickListener {
+            closeFullPlayer(); go(Tab.COLA)
+        }
+        findViewById<Button>(R.id.btnEstadisticasGrande).setOnClickListener { showStats() }
         grandeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) grandeTiempoActual.text = formatTime(progress.toLong())
@@ -434,7 +470,12 @@ class MainActivity : AppCompatActivity() {
              ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) ==
                 PackageManager.PERMISSION_GRANTED)) loadLibrary()
     }
-    override fun onPause() { saveLastQueue(force = true); handler.removeCallbacks(ticker); super.onPause() }
+    override fun onPause() {
+        if (::store.isInitialized && escuchaPendienteMs > 0L) {
+            store.addListenMs(escuchaPendienteMs); escuchaPendienteMs = 0L
+        }
+        saveLastQueue(force = true); handler.removeCallbacks(ticker); super.onPause()
+    }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -916,6 +957,11 @@ class MainActivity : AppCompatActivity() {
             Tab.LISTAS -> askNewPlaylist()
             Tab.RADIO -> importM3u.launch(arrayOf("*/*"))
             Tab.VIDEOS -> toast("${videos.size} videos en tu teléfono 🎬")
+            Tab.COLA -> {
+                val n = PlayerController.clearUpcoming()
+                toast(if (n > 0) "Se quitaron $n siguientes de la cola" else "No hay siguientes que quitar")
+                refresh(); updatePlayerUi()
+            }
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
     }
@@ -936,6 +982,10 @@ class MainActivity : AppCompatActivity() {
                 toast("Importadas borradas; quedan las incluidas: ${radio.size} 📻"); refresh()
             }
             Tab.VIDEOS -> goCategory(Category.CARPETAS)
+            Tab.COLA -> {
+                toast(if (PlayerController.shuffleUpcoming()) "Siguientes mezcladas 🔀" else "Necesitas al menos 2 siguientes")
+                refresh(); updatePlayerUi()
+            }
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
     }
@@ -1098,6 +1148,7 @@ class MainActivity : AppCompatActivity() {
             Tab.VIDEOS -> "Buscar video o carpeta…"
             Tab.LISTAS -> "Buscar lista o canción…"
             Tab.BUSCAR -> "Buscar en todo: pistas, álbumes, artistas…"
+            Tab.COLA -> "Buscar en la cola…"
             else -> "Buscar canción, artista o álbum…"
         }
         when (tab) {
@@ -1109,6 +1160,7 @@ class MainActivity : AppCompatActivity() {
             Tab.LISTAS -> { btnAccion1.text = "➕ Nueva lista"; btnAccion2.text = "⭐ Favoritos" }
             Tab.RADIO -> { btnAccion1.text = "📥 Importar M3U"; btnAccion2.text = "📻 Quitar importadas" }
             Tab.VIDEOS -> { btnAccion1.text = "🎬 ${videos.size} videos"; btnAccion2.text = "📁 Carpetas" }
+            Tab.COLA -> { btnAccion1.text = "🧹 Quitar siguientes"; btnAccion2.text = "🔀 Mezclar siguientes" }
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
 
@@ -1135,6 +1187,19 @@ class MainActivity : AppCompatActivity() {
                 store.names().map { Row(it, "${store.tracks(it).size} canciones · toca para abrir", key = it) }
             }
             tab == Tab.AJUSTES -> { emptyText = ""; emptyList() }
+            tab == Tab.COLA -> {
+                rutaText = "⏭ Cola · ${PlayerController.queue.size} canciones"
+                emptyText = "La cola está vacía.\nReproduce una canción y aquí podrás editar lo que sigue."
+                PlayerController.queue.mapIndexed { i, t ->
+                    val marca = when {
+                        i == PlayerController.index -> "▶ Sonando ahora"
+                        i == PlayerController.index + 1 -> "⏭ Siguiente"
+                        i < PlayerController.index -> "Ya sonó"
+                        else -> "En cola"
+                    }
+                    Row(t.title, "$marca · ${t.subtitle}", t, key = i.toString())
+                }
+            }
             tab == Tab.BUSCAR -> {
                 emptyText = "Escribe para buscar o toca una búsqueda reciente 🔍"
                 searchRows()
@@ -1197,6 +1262,9 @@ class MainActivity : AppCompatActivity() {
     private fun onRowClicked(row: Row, state: RowState) {
         if (state.tab == Tab.BUSCAR) saveRecentSearch()
         when {
+            state.tab == Tab.COLA -> row.key?.toIntOrNull()?.let { pos ->
+                PlayerController.playAt(pos); refresh(); updatePlayerUi()
+            }
             state.openPlaylist != null -> playRow(row, state.visible)
             state.tab == Tab.LISTAS -> { tab = Tab.LISTAS; openPlaylist = row.key; refresh(); animateList(1) }
             state.tab == Tab.CATEGORIAS && state.category == null -> {
@@ -1225,6 +1293,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onRowLongClicked(row: Row, state: RowState): Boolean {
+        if (state.tab == Tab.COLA) {
+            val pos = row.key?.toIntOrNull() ?: return false
+            val track = row.track ?: return false
+            val actual = pos == PlayerController.index
+            val sh = sheet().trackHeader(track)
+                .item("▶", "Reproducir desde aquí") {
+                    PlayerController.playAt(pos); refresh(); updatePlayerUi()
+                }
+            if (!actual) {
+                sh.item("⬆", "Subir en la cola") {
+                    toast(if (PlayerController.moveQueue(pos, pos - 1)) "Subió en la cola" else "No se puede subir más")
+                    refresh(); updatePlayerUi()
+                }.item("⬇", "Bajar en la cola") {
+                    toast(if (PlayerController.moveQueue(pos, pos + 1)) "Bajó en la cola" else "No se puede bajar más")
+                    refresh(); updatePlayerUi()
+                }.item("⏭", "Poner como siguiente") {
+                    val destino = PlayerController.index + 1
+                    toast(if (PlayerController.moveQueue(pos, destino)) "Quedó como siguiente" else "Ya es la siguiente")
+                    refresh(); updatePlayerUi()
+                }.item("➖", "Quitar de la cola", danger = true) {
+                    toast(if (PlayerController.removeQueueAt(pos)) "Quitada de la cola" else "No se pudo quitar")
+                    refresh(); updatePlayerUi()
+                }
+            }
+            sh.show()
+            return true
+        }
         // Lista propia: renombrar o borrar la lista (Favoritos no).
         if (state.openPlaylist == null && state.tab == Tab.LISTAS) {
             val name = row.key ?: return false
@@ -1251,6 +1346,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
         sh.item("➕", "Agregar a una lista…") { askAddToPlaylist(track) }
+        if (PlayerController.queue.isNotEmpty() && !track.isVideo) {
+            sh.item("⏭", "Reproducir siguiente") {
+                toast(if (PlayerController.addNext(track)) "Quedó como siguiente ⏭" else "Primero reproduce algo")
+                refresh(); updatePlayerUi()
+            }
+            sh.item("🎵", "Agregar al final de la cola") {
+                toast(if (PlayerController.addToQueue(track)) "Agregada a la cola 🎵" else "Primero reproduce algo")
+                refresh(); updatePlayerUi()
+            }
+        }
+        if (!track.isRadio && !track.isVideo) {
+            sh.item("🎤", "Letra local (.lrc)") { showLyrics(track) }
+        }
         val currentList = state.openPlaylist
         if (currentList != null && currentList != PlaylistStore.FAVORITES) {
             sh.item("➖", "Quitar de esta lista") {
@@ -2110,6 +2218,7 @@ class MainActivity : AppCompatActivity() {
             .item("⭐", "Listas", "Favoritos y tus listas") { go(Tab.LISTAS) }
             .item("📻", "Radio") { go(Tab.RADIO) }
             .item("🎬", "Videos") { go(Tab.VIDEOS) }
+            .item("⏭", "Cola siguiente", "${PlayerController.queue.size} canciones") { go(Tab.COLA) }
             .section("Explorar")
             .item("🎸", "Géneros") { goCategory(Category.GENEROS) }
             .item("🎤", "Artistas") { goCategory(Category.ARTISTAS) }
@@ -2122,6 +2231,10 @@ class MainActivity : AppCompatActivity() {
             .item("🎚", "Ecualizador y efectos") { showEqualizer() }
             .item("▶", "Reproducción", "Crossfade, velocidad, fundidos") { showPlaybackSettings() }
             .item("🌙", "Temporizador de sueño") { showSleepTimer() }
+            .item("🎤", "Letra de la canción actual", "Archivo .lrc local") {
+                PlayerController.current?.let { showLyrics(it) } ?: toast("Elige una canción primero")
+            }
+            .item("📊", "Estadísticas de escucha") { showStats() }
             .item("ℹ", "Datos de la canción actual") {
                 PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
             }
@@ -2374,8 +2487,138 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+
+    private fun lyricsKey(track: Track): String =
+        "letra_" + Integer.toHexString(track.uri.hashCode())
+
+    /** Letra .lrc local: importada, guardada o junto a la canción; sin internet. */
+    private fun showLyrics(track: Track) {
+        if (track.isRadio || track.isVideo) { toast("La letra local es para canciones del teléfono"); return }
+        val saved = prefs.getString(lyricsKey(track), null)
+        if (!saved.isNullOrBlank()) { showLyricsDialog(track, saved, "guardada en la app"); return }
+        toast("Buscando letra .lrc en tu teléfono…")
+        Thread {
+            val found = Lyrics.findLocal(this, track)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (!found.isNullOrBlank()) showLyricsDialog(track, found, "archivo .lrc local")
+                else {
+                    dlg().setTitle("🎤 Letra local")
+                        .setMessage("No encontré un archivo .lrc para “${track.title}”.\n\n" +
+                            "Puedes ponerlo junto a la canción con el mismo nombre, por ejemplo:\n" +
+                            "${track.title}.lrc\n\no importarlo ahora y queda guardado solo para esta canción.")
+                        .setNegativeButton("Cerrar", null)
+                        .setPositiveButton("Importar .lrc") { _, _ ->
+                            pendienteLetra = track
+                            importLyrics.launch(arrayOf("*/*"))
+                        }.show()
+                }
+            }
+        }.start()
+    }
+
+    private fun showLyricsDialog(track: Track, raw: String, source: String) {
+        val lines = Lyrics.parse(raw)
+        if (lines.isEmpty()) { toast("Esa letra no traía líneas válidas"); return }
+        val synced = Lyrics.isSynchronized(lines)
+        val p = palette()
+        val textView = TextView(this).apply {
+            textSize = 17f
+            setTextColor(p.text)
+            setPadding(dp(18), dp(12), dp(18), dp(18))
+            setLineSpacing(0f, 1.35f)
+        }
+        val scroll = ScrollView(this).apply { addView(textView) }
+        fun render() {
+            if (!synced) {
+                textView.text = lines.joinToString("\n") { it.text }
+                return
+            }
+            val pos = if (PlayerController.current?.uri == track.uri) {
+                PlayerController.positionMs.toLong()
+            } else 0L
+            val current = lines.indexOfLast { it.timeMs <= pos }
+            textView.text = lines.mapIndexed { i, line ->
+                if (i == current) "▶ ${line.text}" else "   ${line.text}"
+            }.joinToString("\n")
+            if (current >= 0) {
+                val y = (current * dp(28) - dp(120)).coerceAtLeast(0)
+                scroll.post { scroll.smoothScrollTo(0, y) }
+            }
+        }
+        render()
+        val dialog = dlg().setTitle("🎤 ${track.title}")
+            .setMessage(if (synced) "Letra sincronizada · $source" else "Letra completa · $source")
+            .setView(scroll)
+            .setNegativeButton("Cerrar", null)
+            .setNeutralButton("Cambiar .lrc") { _, _ ->
+                pendienteLetra = track
+                importLyrics.launch(arrayOf("*/*"))
+            }
+            .create()
+        val updater = object : Runnable {
+            override fun run() {
+                if (!dialog.isShowing) return
+                render()
+                handler.postDelayed(this, 500)
+            }
+        }
+        dialog.setOnShowListener { if (synced) handler.post(updater) }
+        dialog.setOnDismissListener { handler.removeCallbacks(updater) }
+        dialog.show()
+    }
+
+    /** Estadísticas locales: conteos existentes + tiempo escuchado desde v1.1.0. */
+    private fun showStats() {
+        if (escuchaPendienteMs > 0L) {
+            store.addListenMs(escuchaPendienteMs); escuchaPendienteMs = 0L
+        }
+        val counts = store.playCounts()
+        val byUri = (library + store.recents() + store.tracks(PlaylistStore.FAVORITES))
+            .associateBy { it.uri }
+        val played = counts.entries.mapNotNull { (uri, n) -> byUri[uri]?.let { it to n } }
+        val totalPlays = counts.values.sum()
+        fun top(label: String, key: (Track) -> String): String {
+            val totals = mutableMapOf<String, Int>()
+            played.forEach { (track, n) ->
+                val name = key(track).ifBlank { "Sin dato" }
+                totals[name] = (totals[name] ?: 0) + n
+            }
+            val best = totals.entries.sortedByDescending { it.value }.take(5)
+            if (best.isEmpty()) return "$label: todavía sin datos"
+            return label + ":\n" + best.joinToString("\n") { "• ${it.key} — ${it.value}" }
+        }
+        val topTracks = played.sortedByDescending { it.second }.take(5)
+        val listenMs = store.listenMsTotal()
+        val listenText = when {
+            listenMs <= 0L -> "desde esta versión empezará a contar"
+            listenMs < 3_600_000L -> "${listenMs / 60_000L} min"
+            else -> "${listenMs / 3_600_000L} h ${(listenMs % 3_600_000L) / 60_000L} min"
+        }
+        val message = buildString {
+            append("🎵 Biblioteca: ${library.size} canciones · ${videos.size} videos · ${radio.size} radios\n")
+            append("⭐ Favoritos: ${store.tracks(PlaylistStore.FAVORITES).size} · Listas: ${store.names().size}\n")
+            append("▶ Reproducciones registradas: $totalPlays\n")
+            append("⏱ Tiempo escuchado: $listenText\n\n")
+            if (topTracks.isNotEmpty()) {
+                append("🔥 Canciones más escuchadas:\n")
+                topTracks.forEach { (track, n) -> append("• ${track.title} — $n veces\n") }
+                append("\n")
+            }
+            append(top("🎤 Artistas", { it.artist })).append("\n\n")
+            append(top("💿 Álbumes", { it.album })).append("\n\n")
+            append(top("🎸 Géneros", { it.genre }))
+            append("\n\nTodo se guarda solo en tu teléfono.")
+        }
+        dlg().setTitle("📊 Estadísticas de escucha")
+            .setMessage(message)
+            .setPositiveButton("Cerrar", null)
+            .show()
+    }
+
     private fun updatePlayerUi() {
         val track = PlayerController.current
+        runCatching { MusicWidgetProvider.updateAll(this, track, PlayerController.isPlaying) }
         nowTitle.text = track?.title ?: getString(R.string.reproduciendo_nada)
         nowArtist.text = track?.subtitle.orEmpty()
         nowData.text = track?.let {
