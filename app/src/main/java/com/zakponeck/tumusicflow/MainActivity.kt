@@ -54,6 +54,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.zakponeck.tumusicflow.data.ArtworkLoader
+import com.zakponeck.tumusicflow.data.OnlineApi
 import com.zakponeck.tumusicflow.data.LyricLine
 import com.zakponeck.tumusicflow.data.Lyrics
 import com.zakponeck.tumusicflow.data.M3uParser
@@ -1839,6 +1840,7 @@ class MainActivity : AppCompatActivity() {
         if (!track.isRadio && !track.isCloud) sh.item("🏷", "Visor de etiquetas", "Etiquetas incrustadas y valores múltiples") { showTagViewer(track) }
         if (!track.isRadio && !track.isVideo && !track.isCloud) {
             sh.item("🏷", "Editar etiquetas…", "Título, artista, álbum, año y género") { askEditTags(track) }
+            sh.item("🌐", "Buscar datos y carátula en internet", "MusicBrainz · solo al tocar") { buscarDatosOnline(track) }
             sh.item("🖼", "Cambiar carátula…", "Imagen de tu teléfono") {
                 pendientePortada = track; pickArtwork.launch(arrayOf("image/*"))
             }
@@ -4032,16 +4034,64 @@ class MainActivity : AppCompatActivity() {
         if (track.isRadio || track.isVideo) { toast("La letra local es para canciones del teléfono"); return }
         val saved = prefs.getString(lyricsKey(track), null)
         if (!saved.isNullOrBlank()) { showLyricsDialog(track, saved, "guardada offline en la app"); return }
-        dlg().setTitle("🎤 Letra offline")
-            .setMessage("Esta canción no tiene letra guardada.\n\n" +
-                "Tu Music Flow no busca letras solo ni en internet. Puedes importar un .lrc " +
-                "o buscar manualmente un .lrc ya guardado en tu teléfono.")
-            .setNegativeButton("Cerrar", null)
-            .setNeutralButton("Buscar .lrc en teléfono") { _, _ -> buscarLrcManual(track) }
-            .setPositiveButton("Importar .lrc") { _, _ ->
-                pendienteLetra = track
-                importLyrics.launch(arrayOf("*/*"))
-            }.show()
+        sheet().title("🎤 Letra", "Esta canción no tiene letra guardada")
+            .item("🌐", "Buscar en internet (LRCLIB)", "Solo envía artista, título y duración; la letra queda guardada offline") { buscarLetraOnline(track) }
+            .item("📥", "Importar .lrc", "Un archivo de tu teléfono") { pendienteLetra = track; importLyrics.launch(arrayOf("*/*")) }
+            .item("🔎", "Buscar .lrc en teléfono", "Junto al archivo de la canción") { buscarLrcManual(track) }
+            .show()
+    }
+
+    private fun buscarLetraOnline(track: Track) {
+        toast("Buscando letra en internet…")
+        Thread {
+            val letra = OnlineApi.lrclib(track.artist, track.title, track.album, (track.durationMs / 1000L).toInt())
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (letra.isNullOrBlank()) { toast("No encontré letra para esta canción"); return@runOnUiThread }
+                prefs.edit().putString(lyricsKey(track), letra.take(200_000)).apply()
+                if (overlayUri == track.uri) { overlayUri = null; overlayLines = emptyList(); overlayLastText = "" }
+                showLyricsDialog(track, letra, "LRCLIB, guardada offline")
+            }
+        }.start()
+    }
+
+    private fun buscarDatosOnline(track: Track) {
+        toast("Buscando en MusicBrainz…")
+        Thread {
+            val res = OnlineApi.musicBrainz(track.title, track.artist)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (res.isEmpty()) { toast("No encontré datos para esta canción"); return@runOnUiThread }
+                val sh = sheet().title("🌐 Datos encontrados", "Elige el que coincide con tu canción")
+                res.forEach { r ->
+                    sh.item("🎵", r.title, listOf(r.artist, r.album, if (r.year > 0) r.year.toString() else "").filter { it.isNotBlank() }.joinToString(" · ")) { aplicarDatosOnline(track, r) }
+                }
+                sh.show()
+            }
+        }.start()
+    }
+
+    private fun aplicarDatosOnline(track: Track, r: OnlineApi.Mb) {
+        val sh = sheet().title(r.title, listOf(r.artist, r.album).filter { it.isNotBlank() }.joinToString(" · "))
+        if (!track.isCloud) sh.item("🏷", "Aplicar etiquetas", "Título, artista, álbum y año (Android pedirá permiso)") {
+            val sep = "\u001f"
+            requestWrite(track, "etiquetas", listOf(r.title, r.artist, r.album.ifBlank { track.album },
+                if (r.year > 0) r.year.toString() else (if (track.year > 0) track.year.toString() else ""), track.genre).joinToString(sep))
+        }
+        if (r.releaseId.isNotBlank()) sh.item("🖼", "Descargar carátula", "Cover Art Archive; queda como carátula personalizada") {
+            toast("Descargando carátula…")
+            Thread {
+                val bytes = OnlineApi.cover(r.releaseId)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (bytes == null || bytes.size < 1000) { toast("Ese disco no tiene carátula disponible"); return@runOnUiThread }
+                    runCatching { ArtworkLoader.overrideFile(this, track).writeBytes(bytes) }
+                    ArtworkLoader.clearFor(track); ultimoUriPortada = null; refresh(); updatePlayerUi()
+                    toast("Carátula guardada 🖼")
+                }
+            }.start()
+        }
+        sh.show()
     }
 
     /** Búsqueda local de .lrc: solo por toque explícito del usuario. */
@@ -4091,9 +4141,11 @@ class MainActivity : AppCompatActivity() {
             setLineSpacing(0f, prefs.getFloat("lyrics_spacing", 1.35f))
         }
         val scroll = ScrollView(this).apply { addView(textView) }
+        var trad: List<String>? = null
+        fun conTrad(i: Int, t: String) = t + (trad?.getOrNull(i)?.takeIf { it.isNotBlank() && it != t }?.let { "\n      ↳ $it" } ?: "")
         fun render() {
             if (!synced) {
-                textView.text = lines.joinToString("\n") { it.text }
+                textView.text = lines.mapIndexed { i, l -> conTrad(i, l.text) }.joinToString("\n")
                 return
             }
             val pos = if (PlayerController.current?.uri == track.uri) {
@@ -4102,7 +4154,7 @@ class MainActivity : AppCompatActivity() {
             val current = lines.indexOfLast { it.timeMs <= pos }
             val marker = prefs.getString("lyrics_marker", "▶") ?: "▶"
             textView.text = lines.mapIndexed { i, line ->
-                if (i == current) "$marker ${line.text}" else "   ${line.text}"
+                if (i == current) "$marker ${conTrad(i, line.text)}" else "   ${conTrad(i, line.text)}"
             }.joinToString("\n")
             if (current >= 0) {
                 val y = (current * dp(28) - dp(120)).coerceAtLeast(0)
@@ -4114,6 +4166,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage(if (synced) "Letra sincronizada · $source" else "Letra completa · $source")
             .setView(scroll)
             .setNegativeButton("Cerrar", null)
+            .setPositiveButton("🌐 Traducir", null)
             .setNeutralButton("Cambiar .lrc") { _, _ ->
                 pendienteLetra = track
                 importLyrics.launch(arrayOf("*/*"))
@@ -4126,7 +4179,21 @@ class MainActivity : AppCompatActivity() {
                 handler.postDelayed(this, 500)
             }
         }
-        dialog.setOnShowListener { if (synced) handler.post(updater) }
+        dialog.setOnShowListener {
+            if (synced) handler.post(updater)
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setOnClickListener { btn ->
+                if (trad != null) { trad = null; render(); return@setOnClickListener }
+                toast("Traduciendo… (se envía el texto de la letra a MyMemory)")
+                val destino = if (com.zakponeck.tumusicflow.ui.Idioma.en) "en" else "es"
+                Thread {
+                    val r = OnlineApi.translate(lines.map { it.text }, destino)
+                    runOnUiThread {
+                        if (!dialog.isShowing) return@runOnUiThread
+                        if (r == null) toast("No se pudo traducir ahora") else { trad = r; render() }
+                    }
+                }.start()
+            }
+        }
         dialog.setOnDismissListener { handler.removeCallbacks(updater) }
         dialog.show()
     }
