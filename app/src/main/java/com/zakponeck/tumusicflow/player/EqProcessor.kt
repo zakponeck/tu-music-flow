@@ -23,8 +23,19 @@ object Eq10 {
     const val RANGE_DB = 12f
     const val Q = 1.41
 
+    data class ParametricBand(val freq: Float, val q: Float, val gainDb: Float, val type: Int = 0)
+    // type: 0 peaking, 1 low-shelf, 2 high-shelf
     class Snapshot(val enabled: Boolean, val preampDb: Float, val protect: Boolean,
-                   gainsIn: FloatArray, val version: Long) {
+                   gainsIn: FloatArray, val version: Long,
+                   parametricIn: List<ParametricBand> = emptyList()) {
+        val parametric: List<ParametricBand> = parametricIn.take(5).map {
+            ParametricBand(
+                if (it.freq.isFinite()) it.freq.coerceIn(20f, 18000f) else 1000f,
+                if (it.q.isFinite()) it.q.coerceIn(0.3f, 10f) else 1.41f,
+                if (it.gainDb.isFinite()) it.gainDb.coerceIn(-RANGE_DB, RANGE_DB) else 0f,
+                it.type.coerceIn(0, 2)
+            )
+        }
         val gains: FloatArray = FloatArray(10) { i ->
             val v = gainsIn.getOrElse(i) { 0f }
             if (v.isFinite()) v.coerceIn(-RANGE_DB, RANGE_DB) else 0f
@@ -34,7 +45,7 @@ object Eq10 {
             var m = 0.0
             for (k in 0..240) {
                 val hz = 20.0 * (1000.0).pow(k / 240.0) // 20 Hz .. 20 kHz logarítmico
-                val r = responseDb(hz, gains)
+                val r = responseDb(hz, gains) + parametricResponseDb(hz, parametric)
                 if (r > m) m = r
             }
             m.toFloat()
@@ -51,11 +62,15 @@ object Eq10 {
     @Synchronized fun set(on: Boolean, pre: Float, g: FloatArray) {
         val cur = ref.get()
         val cleanPre = if (pre.isFinite()) pre.coerceIn(-24f, 24f) else 0f
-        ref.set(Snapshot(on, cleanPre, cur.protect, g, cur.version + 1))
+        ref.set(Snapshot(on, cleanPre, cur.protect, g, cur.version + 1, cur.parametric))
+    }
+    @Synchronized fun setParametric(bands: List<ParametricBand>, enable: Boolean? = null) {
+        val cur = ref.get()
+        ref.set(Snapshot(enable ?: cur.enabled, cur.preampDb, cur.protect, cur.gains, cur.version + 1, bands))
     }
     @Synchronized fun setProtect(on: Boolean) {
         val cur = ref.get()
-        ref.set(Snapshot(cur.enabled, cur.preampDb, on, cur.gains, cur.version + 1))
+        ref.set(Snapshot(cur.enabled, cur.preampDb, on, cur.gains, cur.version + 1, cur.parametric))
     }
 
     fun responseDb(hz: Double, g: FloatArray): Double {
@@ -76,6 +91,37 @@ object Eq10 {
         }
         return total
     }
+
+    fun parametricResponseDb(hz: Double, bands: List<ParametricBand>): Double {
+        var total = 0.0; val fs = 48000.0
+        for (band in bands) {
+            if (band.gainDb == 0f) continue
+            val c = coefficients(band.freq.toDouble(), band.q.toDouble(), band.gainDb.toDouble(), band.type, fs)
+            val w = 2 * PI * hz / fs
+            val c1 = cos(w); val s1 = sin(w); val c2 = cos(2*w); val s2 = sin(2*w)
+            val nr = c[0] + c[1]*c1 + c[2]*c2; val ni = -(c[1]*s1 + c[2]*s2)
+            val dr = 1.0 + c[3]*c1 + c[4]*c2; val di = -(c[3]*s1 + c[4]*s2)
+            total += 10 * log10((nr*nr+ni*ni)/(dr*dr+di*di))
+        }
+        return total
+    }
+
+    /** RBJ biquad normalizado: peaking / low-shelf / high-shelf. */
+    fun coefficients(freq: Double, q: Double, gainDb: Double, type: Int, fs: Double): DoubleArray {
+        val a = 10.0.pow(gainDb / 40.0)
+        val w0 = 2 * PI * freq.coerceIn(10.0, fs/2.2) / fs
+        val alpha = sin(w0) / (2 * q.coerceIn(0.3, 10.0))
+        val cw = cos(w0); val sq = 2 * kotlin.math.sqrt(a) * alpha
+        val b: DoubleArray; val aa: DoubleArray
+        when (type) {
+            1 -> { b = doubleArrayOf(a*((a+1)-(a-1)*cw+sq), 2*a*((a-1)-(a+1)*cw), a*((a+1)-(a-1)*cw-sq))
+                   aa = doubleArrayOf((a+1)+(a-1)*cw+sq, -2*((a-1)+(a+1)*cw), (a+1)+(a-1)*cw-sq) }
+            2 -> { b = doubleArrayOf(a*((a+1)+(a-1)*cw+sq), -2*a*((a-1)+(a+1)*cw), a*((a+1)+(a-1)*cw-sq))
+                   aa = doubleArrayOf((a+1)-(a-1)*cw+sq, 2*((a-1)-(a+1)*cw), (a+1)-(a-1)*cw-sq) }
+            else -> { b = doubleArrayOf(1+alpha*a, -2*cw, 1-alpha*a); aa = doubleArrayOf(1+alpha/a, -2*cw, 1-alpha/a) }
+        }
+        return doubleArrayOf(b[0]/aa[0], b[1]/aa[0], b[2]/aa[0], aa[1]/aa[0], aa[2]/aa[0])
+    }
 }
 
 /** Procesador propio: 10 peaking biquad + preamp + limitador suave.
@@ -89,13 +135,13 @@ class EqProcessor : BaseAudioProcessor() {
     private var preGain = 1.0
     private var targetPreGain = 1.0
     private var protect = true
-    private val coef = Array(10) { DoubleArray(5) }        // coeficientes en uso (con rampa)
-    private val targetCoef = Array(10) { DoubleArray(5) }  // destino
-    private var active = BooleanArray(10)
-    private var targetActive = BooleanArray(10)
+    private val coef = Array(15) { DoubleArray(5) }        // coeficientes en uso (con rampa)
+    private val targetCoef = Array(15) { DoubleArray(5) }  // destino
+    private var active = BooleanArray(15)
+    private var targetActive = BooleanArray(15)
     private var ramping = false
-    private var z1 = Array(8) { DoubleArray(10) }
-    private var z2 = Array(8) { DoubleArray(10) }
+    private var z1 = Array(8) { DoubleArray(15) }
+    private var z2 = Array(8) { DoubleArray(15) }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         bytesPerSample = when (inputAudioFormat.encoding) {
@@ -136,13 +182,23 @@ class EqProcessor : BaseAudioProcessor() {
                 targetCoef[i][3] = 0.0; targetCoef[i][4] = 0.0
             }
         }
+        for (j in 0 until 5) {
+            val i = 10 + j; val band = snap.parametric.getOrNull(j)
+            targetActive[i] = band != null && band.gainDb != 0f && band.freq < fs / 2.2
+            if (targetActive[i] && band != null) {
+                Eq10.coefficients(band.freq.toDouble(), band.q.toDouble(), band.gainDb.toDouble(), band.type, fs)
+                    .copyInto(targetCoef[i])
+            } else {
+                targetCoef[i][0]=1.0; targetCoef[i][1]=0.0; targetCoef[i][2]=0.0; targetCoef[i][3]=0.0; targetCoef[i][4]=0.0
+            }
+        }
         targetPreGain = 10.0.pow(snap.effectivePreDb() / 20.0)
         protect = snap.protect
         if (snapToTarget) {
-            for (i in 0 until 10) { targetCoef[i].copyInto(coef[i]); active[i] = targetActive[i] }
+            for (i in 0 until 15) { targetCoef[i].copyInto(coef[i]); active[i] = targetActive[i] }
             preGain = targetPreGain; ramping = false
         } else {
-            for (i in 0 until 10) if (targetActive[i]) active[i] = true
+            for (i in 0 until 15) if (targetActive[i]) active[i] = true
             ramping = true
         }
         seenVersion = snap.version
@@ -153,7 +209,7 @@ class EqProcessor : BaseAudioProcessor() {
         if (!ramping) return
         val k = 0.004
         var done = true
-        for (i in 0 until 10) for (j in 0 until 5) {
+        for (i in 0 until 15) for (j in 0 until 5) {
             val d = targetCoef[i][j] - coef[i][j]
             if (kotlin.math.abs(d) > 1e-9) { coef[i][j] += d * k; done = false }
             else coef[i][j] = targetCoef[i][j]
@@ -162,7 +218,7 @@ class EqProcessor : BaseAudioProcessor() {
         if (kotlin.math.abs(dp) > 1e-9) { preGain += dp * k; done = false } else preGain = targetPreGain
         if (done) {
             ramping = false
-            for (i in 0 until 10) active[i] = targetActive[i]
+            for (i in 0 until 15) active[i] = targetActive[i]
             clearStateIfIdle()
         }
     }
@@ -170,7 +226,7 @@ class EqProcessor : BaseAudioProcessor() {
 
     private fun filter(x: Double, ch: Int): Double {
         var v = x * preGain
-        for (i in 0 until 10) {
+        for (i in 0 until 15) {
             if (!active[i]) continue
             val c = coef[i]
             val y = c[0] * v + z1[ch][i]

@@ -281,3 +281,11 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
   el teléfono (hasta 100, con estación), sobreviven cerrar la app, se
   copian tocándolas y se pueden borrar desde el botón Canción.
 - Incluye v1.7.0/v1.8.0. Misma firma: instala encima sin borrar datos.
+
+
+## v1.13.0
+- EQ paramétrico 5 bandas (frecuencia/Q/ganancia/campana-shelf), karaoke por palabra solo enhanced .lrc local offline.
+- DJ BPM/tono estimado local y mezcla por BPM con crossfade; grabar radio solo con confirmación de permiso.
+- Podcast RSS suscripciones/episodios/descarga; nubes sync listas JSON y descarga offline (permisos escritura OAuth al reconectar).
+- Control por voz, temas importar/exportar JSON, estadísticas por mes/año/década desde esta versión.
+- Sin Spotify. Letras nunca se buscan automáticamente ni en internet.

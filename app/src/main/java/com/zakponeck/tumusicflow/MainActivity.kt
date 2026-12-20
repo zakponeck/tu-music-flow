@@ -2153,6 +2153,7 @@ class MainActivity : AppCompatActivity() {
     private fun loadEq10() {
         Eq10.setProtect(prefs.getBoolean("eq10_protect", true))
         Eq10.set(prefs.getBoolean("eq10_on", false), prefs.getFloat("eq10_pre", 0f), eq10Gains())
+        Eq10.setParametric(parametricBands())
     }
     // Throttle: arrastrar/animar llama decenas de veces por segundo; se aplica y
     // guarda como máximo cada 90 ms, siempre con el último valor.
@@ -2864,6 +2865,7 @@ class MainActivity : AppCompatActivity() {
                 PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
             }
             .section("App")
+            .item("✨", "Novedades v1.13.0", "EQ paramétrico, DJ, RSS, voz, temas…") { showV113Menu() }
             .item("🔍", "Buscar ajustes", "Escribe tema, letras, iconos, copia…") { showSettingsSearch() }
             .item("👁", "Vista previa de apariencia", "Inicio, biblioteca, álbum, artista…") { showAppearancePreview() }
             .item("⚙", "Personalización", "Tema, inicio, caché") { showSettings() }
@@ -3941,8 +3943,28 @@ class MainActivity : AppCompatActivity() {
                 val next = lines.getOrNull(idx + 1)?.text.orEmpty()
                 val full = listOf(prev, cur, next).filter { it.isNotBlank() }.joinToString("\n")
                 val start = full.indexOf(cur)
+                val line = lines[idx]
+                val wordIdx = if (line.words.isNotEmpty()) line.words.indexOfLast { it.timeMs <= pos } else -1
                 SpannableString(full).apply {
-                    if (start >= 0) {
+                    if (start >= 0 && wordIdx >= 0) {
+                        // Karaoke offline: palabra actual del enhanced .lrc local.
+                        var searchFrom = start
+                        line.words.forEachIndexed { wi, w ->
+                            val at = full.indexOf(w.text, searchFrom)
+                            if (at >= 0) {
+                                if (wi <= wordIdx) setSpan(ForegroundColorSpan(playerAccent()), at, at + w.text.length,
+                                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                if (wi == wordIdx) {
+                                    setSpan(StyleSpan(Typeface.BOLD), at, at + w.text.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                    setSpan(android.text.style.RelativeSizeSpan(1.25f), at, at + w.text.length,
+                                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                    setSpan(android.text.style.BackgroundColorSpan(0x5533B5E5), at, at + w.text.length,
+                                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                }
+                                searchFrom = at + w.text.length
+                            }
+                        }
+                    } else if (start >= 0) {
                         setSpan(StyleSpan(Typeface.BOLD), start, start + cur.length,
                             Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
                         setSpan(android.text.style.RelativeSizeSpan(1.18f), start, start + cur.length,
@@ -3953,8 +3975,9 @@ class MainActivity : AppCompatActivity() {
                 }
         }
         letrasOverlay.visibility = View.VISIBLE
-        if (texto.toString() != overlayLastText) {
-            overlayLastText = texto.toString()
+        val overlayKey = texto.toString() + "|" + (PlayerController.positionMs / 250)
+        if (overlayKey != overlayLastText) {
+            overlayLastText = overlayKey
             letrasOverlay.text = texto
         }
     }
@@ -4109,6 +4132,25 @@ class MainActivity : AppCompatActivity() {
             append(top("🎤 Artistas", { it.artist })).append("\n\n")
             append(top("💿 Álbumes", { it.album })).append("\n\n")
             append(top("🎸 Géneros", { it.genre }))
+            val byMonth = store.listenByMonth()
+            val byYearMs = byMonth.entries.groupBy { it.key.take(4) }
+                .mapValues { e -> e.value.sumOf { it.value } }.toSortedMap()
+            val playsYear = store.playsByYear()
+            append("\n\n📅 Por años (desde v1.13.0):")
+            if (byYearMs.isEmpty() && playsYear.isEmpty()) append("\n• Empezará a contar desde esta versión")
+            (byYearMs.keys + playsYear.keys).toSortedSet().forEach { y ->
+                val ms = byYearMs[y] ?: 0L
+                append("\n• $y — ${playsYear[y] ?: 0} reproducciones · ${ms / 60000} min")
+                byMonth.filterKeys { it.startsWith(y) }.forEach { (m, v) ->
+                    append("\n   $m: ${v / 60000} min")
+                }
+            }
+            val decades = played.groupBy { if (it.first.year > 0) "${it.first.year / 10 * 10}s" else "Sin año" }
+                .mapValues { e -> e.value.sumOf { it.second } }.entries.sortedByDescending { it.value }.take(5)
+            if (decades.isNotEmpty()) {
+                append("\n\n💿 Décadas más escuchadas:")
+                decades.forEach { append("\n• ${it.key} — ${it.value}") }
+            }
             append("\n\nTodo se guarda solo en tu teléfono.")
         }
         dlg().setTitle("📊 Estadísticas de escucha")
@@ -4810,7 +4852,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Nubes OAuth (solo lectura, sin contraseña en la app) ----------
     private fun showClouds() {
-        val sh = sheet().title("☁ Nubes", "OAuth oficial en el navegador del proveedor · solo lectura")
+        val sh = sheet().title("☁ Nubes", "OAuth oficial en el navegador del proveedor · música y sync de listas")
         CloudProvider.values().forEach { prov ->
             val connected = CloudStore.isConnected(this, prov)
             val clientOk = prov == CloudProvider.DRIVE || prov == CloudProvider.WEBDAV ||
@@ -4834,10 +4876,13 @@ class MainActivity : AppCompatActivity() {
     private fun cloudProviderMenu(prov: CloudProvider) {
         val connected = CloudStore.isConnected(this, prov)
         val sh = sheet().title("${prov.icon} ${prov.label}",
-            if (connected) "Conectado · solo lectura" else "Inicio de sesión oficial, sin contraseña en la app")
+            if (connected) "Conectado · música, offline y sync listas" else "Inicio de sesión oficial, sin contraseña en la app")
         if (connected) {
             sh.item("🎵", "Ver mi música", "Listar audios de ${prov.label}") { loadCloud(prov) }
             sh.item("🔄", "Actualizar lista") { loadCloud(prov) }
+            sh.item("⬆", "Subir listas a esta nube", "Sync JSON: listas, favoritos y ajustes") { syncPlaylistsCloud(prov, true) }
+            sh.item("⬇", "Bajar listas de esta nube", "Aplica la copia guardada en ${prov.label}") { syncPlaylistsCloud(prov, false) }
+            sh.item("💾", "Nube offline", "Descargar para escuchar sin internet") { showCloudOffline() }
             sh.item("🔌", "Desconectar", "Borra los tokens guardados en este teléfono", danger = true) {
                 CloudStore.disconnect(this, prov)
                 if (cloudProviderActual == prov) { cloudTracks = emptyList(); cloudLabel = ""; cloudProviderActual = null }
@@ -4894,10 +4939,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCloudHelp(prov: CloudProvider) {
         val text = when (prov) {
-            CloudProvider.DRIVE -> "Google Drive usa Google Identity Services oficial.\n\nConfiguración única en Google Cloud Console:\n1. Crea un proyecto y activa Google Drive API.\n2. Pantalla de consentimiento OAuth: externa, agrega tu correo como usuario de prueba.\n3. Credenciales → ID de cliente OAuth → Android.\n4. Paquete: com.zakponeck.tumusicflow\n5. Huella SHA-1 de firma: B7:B4:4E:A1:14:84:B5:E2:C7:0A:EE:43:AA:A3:15:8C:72:5A:0D:24\n6. Vuelve aquí e inicia sesión: Google pide tu cuenta y permiso de solo lectura (drive.readonly). La app nunca ve tu contraseña."
-            CloudProvider.DROPBOX -> "1. dropbox.com/developers/apps → Create app → Scoped access → Full Dropbox.\n2. Permissions: files.metadata.read y files.content.read. Submit.\n3. Settings → Redirect URIs agrega:\n${CloudApi.redirectUri(prov)}\n4. Copia la App key y pégala en “ID público de tu app”.\n5. Inicia sesión oficial (PKCE, sin secreto)."
-            CloudProvider.ONEDRIVE -> "1. Microsoft Entra → Registros de aplicaciones → Nuevo registro, cuentas personales y organizativas.\n2. Autenticación → Agregar plataforma Android: paquete com.zakponeck.tumusicflow y huella de firma SHA-1 B7:B4:4E:A1:14:84:B5:E2:C7:0A:EE:43:AA:A3:15:8C:72:5A:0D:24\n   Redirect resultante:\n${CloudApi.redirectUri(prov)}\n3. Permisos API delegados: Microsoft Graph Files.Read y offline_access.\n4. Copia el ID de aplicación (cliente) y pégalo en “ID público de tu app”.\n5. Inicia sesión oficial (PKCE, sin secreto)."
-            CloudProvider.BOX -> "1. Box Developer Console → Create Platform App → Custom App → User Authentication (OAuth 2.0).\n2. Configuration → OAuth 2.0 Redirect URI:\n${CloudApi.redirectUri(prov)}\n3. Application Scopes: Read all files and folders.\n4. Copia Client ID a “ID público” y Client Secret a “Secreto de tu app Box” (Box lo exige; queda cifrado).\n5. Inicia sesión oficial."
+            CloudProvider.DRIVE -> "Google Drive usa Google Identity Services oficial.\n\nConfiguración única en Google Cloud Console:\n1. Crea un proyecto y activa Google Drive API.\n2. Pantalla de consentimiento OAuth: externa, agrega tu correo como usuario de prueba.\n3. Credenciales → ID de cliente OAuth → Android.\n4. Paquete: com.zakponeck.tumusicflow\n5. Huella SHA-1 de firma: B7:B4:4E:A1:14:84:B5:E2:C7:0A:EE:43:AA:A3:15:8C:72:5A:0D:24\n6. Vuelve aquí e inicia sesión: Google pide tu cuenta y permisos drive.readonly + drive.file para sync de listas. La app nunca ve tu contraseña."
+            CloudProvider.DROPBOX -> "1. dropbox.com/developers/apps → Create app → Scoped access → Full Dropbox.\n2. Permissions: files.metadata.read, files.content.read y files.content.write (sync listas). Submit.\n3. Settings → Redirect URIs agrega:\n${CloudApi.redirectUri(prov)}\n4. Copia la App key y pégala en “ID público de tu app”.\n5. Inicia sesión oficial (PKCE, sin secreto)."
+            CloudProvider.ONEDRIVE -> "1. Microsoft Entra → Registros de aplicaciones → Nuevo registro, cuentas personales y organizativas.\n2. Autenticación → Agregar plataforma Android: paquete com.zakponeck.tumusicflow y huella de firma SHA-1 B7:B4:4E:A1:14:84:B5:E2:C7:0A:EE:43:AA:A3:15:8C:72:5A:0D:24\n   Redirect resultante:\n${CloudApi.redirectUri(prov)}\n3. Permisos API delegados: Microsoft Graph Files.ReadWrite y offline_access.\n4. Copia el ID de aplicación (cliente) y pégalo en “ID público de tu app”.\n5. Inicia sesión oficial (PKCE, sin secreto)."
+            CloudProvider.BOX -> "1. Box Developer Console → Create Platform App → Custom App → User Authentication (OAuth 2.0).\n2. Configuration → OAuth 2.0 Redirect URI:\n${CloudApi.redirectUri(prov)}\n3. Application Scopes: Read and write all files and folders (sync listas).\n4. Copia Client ID a “ID público” y Client Secret a “Secreto de tu app Box” (Box lo exige; queda cifrado).\n5. Inicia sesión oficial."
             CloudProvider.PCLOUD -> "1. docs.pcloud.com/my_apps → crea tu app.\n2. Redirect URI:\n${CloudApi.redirectUri(prov)}\n3. Copia el Client ID y pégalo en “ID público de tu app”.\n4. Inicia sesión oficial: pCloud devuelve el token a la app, sin contraseña."
             CloudProvider.WEBDAV -> "Nextcloud: escribe la dirección de tu servidor (https://…) y se abre su Login Flow oficial en el navegador; la app recibe una contraseña de aplicación revocable, nunca tu contraseña principal.\n\nWebDAV genérico: servidor, usuario y contraseña de aplicación/token de tu proveedor (no tu contraseña principal)."
         }
@@ -4908,7 +4953,7 @@ class MainActivity : AppCompatActivity() {
         when (prov) {
             CloudProvider.DRIVE -> {
                 val request = AuthorizationRequest.builder()
-                    .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.readonly")))
+                    .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.readonly"), Scope("https://www.googleapis.com/auth/drive.file")))
                     .build()
                 Identity.getAuthorizationClient(this).authorize(request)
                     .addOnSuccessListener { result ->
@@ -5174,6 +5219,581 @@ class MainActivity : AppCompatActivity() {
         val total = ms / 1000; val h = total / 3600; val m = (total % 3600) / 60; val s = total % 60
         return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
     }
+    // ---------- v1.13.0 ----------
+    private var grabandoRadio = false
+    private var grabacionRadioArchivo: java.io.File? = null
+    private val exportTema = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        runCatching { contentResolver.openOutputStream(uri)?.use { it.write(temaJson().toByteArray()) } }
+            .onSuccess { toast("Tema exportado 🎨") }.onFailure { toast("No se pudo exportar el tema") }
+    }
+    private val importTema = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val text = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+        if (text != null && aplicarTemaJson(text)) { toast("Tema importado 🎨"); applyTheme(); refresh() }
+        else toast("Ese archivo no es un tema de Tu Music Flow")
+    }
+    private val vozLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val dichos = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+        val texto = dichos?.firstOrNull()?.lowercase().orEmpty()
+        if (texto.isBlank()) { toast("No te escuché 🎙"); return@registerForActivityResult }
+        ejecutarComandoVoz(texto)
+    }
+
+    private fun parametricBands(): MutableList<Eq10.ParametricBand> {
+        val raw = prefs.getString("eq_param", "") ?: ""
+        val out = raw.split(";").mapNotNull { part ->
+            val v = part.split(",").mapNotNull { it.toFloatOrNull() }
+            if (v.size >= 4) Eq10.ParametricBand(v[0], v[1], v[2], v[3].toInt()) else null
+        }.toMutableList()
+        val defaults = listOf(60f, 250f, 1000f, 4000f, 12000f)
+        while (out.size < 5) out += Eq10.ParametricBand(defaults[out.size], 1.41f, 0f, when (out.size) { 0 -> 1; 4 -> 2; else -> 0 })
+        return out.take(5).toMutableList()
+    }
+    private fun saveParametric(bands: List<Eq10.ParametricBand>, enable: Boolean = true) {
+        prefs.edit().putString("eq_param", bands.joinToString(";") {
+            "${it.freq},${it.q},${it.gainDb},${it.type}"
+        }).putBoolean("eq10_on", enable).apply()
+        Eq10.setParametric(bands, enable)
+    }
+    private fun showParametricEq() {
+        val bands = parametricBands(); val p = palette()
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; setPadding(dp(18), dp(10), dp(18), dp(10))
+        }
+        col.addView(TextView(this).apply {
+            text = "5 bandas reales: frecuencia, Q/ancho, ganancia y tipo. Se escucha al mover; protección anti-distorsión sigue activa."
+            setTextColor(p.soft); textSize = 13f
+        })
+        val tipos = listOf("Campana", "Graves shelf", "Agudos shelf")
+        bands.indices.forEach { i ->
+            var band = bands[i]
+            val title = TextView(this).apply { setTextColor(p.text); textSize = 14f; setTypeface(typeface, Typeface.BOLD) }
+            fun paint() { title.text = "Banda ${i+1} · ${band.freq.toInt()} Hz · Q ${"%.2f".format(band.q)} · ${"%+.1f".format(band.gainDb)} dB · ${tipos[band.type]}" }
+            paint(); col.addView(title)
+            val typeBtn = Button(this).apply { text = "Tipo: ${tipos[band.type]}"; textSize = 12f }
+            typeBtn.setOnClickListener {
+                band = band.copy(type = (band.type + 1) % 3); bands[i] = band
+                typeBtn.text = "Tipo: ${tipos[band.type]}"; paint(); saveParametric(bands)
+            }
+            col.addView(typeBtn)
+            fun slider(label: String, max: Int, progress: Int, onChange: (Int) -> Unit) {
+                col.addView(TextView(this).apply { text = label; setTextColor(p.soft); textSize = 12f })
+                col.addView(SeekBar(this).apply {
+                    this.max = max; this.progress = progress
+                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(sb: SeekBar?, v: Int, fromUser: Boolean) {
+                            if (!fromUser) return; onChange(v); bands[i] = band; paint(); saveParametric(bands)
+                        }
+                        override fun onStartTrackingTouch(sb: SeekBar?) {}
+                        override fun onStopTrackingTouch(sb: SeekBar?) {}
+                    })
+                })
+            }
+            val freqProgress = ((kotlin.math.log10(band.freq / 20f) / kotlin.math.log10(900f)) * 1000).toInt().coerceIn(0, 1000)
+            slider("Frecuencia 20 Hz–18 kHz", 1000, freqProgress) { v ->
+                band = band.copy(freq = (20f * Math.pow(900.0, v / 1000.0)).toFloat())
+            }
+            slider("Q / ancho 0.3–10", 970, ((band.q - 0.3f) * 100).toInt().coerceIn(0, 970)) { v ->
+                band = band.copy(q = 0.3f + v / 100f)
+            }
+            slider("Ganancia −12 a +12 dB", 240, ((band.gainDb + 12f) * 10).toInt().coerceIn(0, 240)) { v ->
+                band = band.copy(gainDb = v / 10f - 12f)
+            }
+        }
+        val scroll = ScrollView(this).apply { addView(col) }
+        dlg().setTitle("🎛 EQ paramétrico").setView(scroll)
+            .setNeutralButton("Aplanar") { _, _ ->
+                saveParametric(bands.map { it.copy(gainDb = 0f) }); toast("EQ paramétrico plano")
+            }
+            .setPositiveButton("Listo", null).show()
+    }
+
+    private fun bpmKey(track: Track) = "bpm_" + Integer.toHexString(track.uri.hashCode())
+    private fun cachedBpm(track: Track): Pair<Int, String>? {
+        val raw = prefs.getString(bpmKey(track), null) ?: return null
+        val parts = raw.split("|"); val bpm = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        return bpm to (parts.getOrNull(1) ?: "")
+    }
+    /** BPM/tono estimados decodificando hasta 45 s locales. Sin internet. */
+    private fun analyzeBpm(track: Track): Pair<Int, String> {
+        cachedBpm(track)?.let { return it }
+        val extractor = android.media.MediaExtractor()
+        val energies = mutableListOf<Double>()
+        val chroma = DoubleArray(12)
+        try {
+            extractor.setDataSource(this, Uri.parse(track.uri), null)
+            var audioIndex = -1; var format: android.media.MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                if (f.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true) { audioIndex = i; format = f; break }
+            }
+            if (audioIndex < 0 || format == null) error("Sin pista de audio")
+            extractor.selectTrack(audioIndex)
+            val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: error("Sin formato")
+            val codec = android.media.MediaCodec.createDecoderByType(mime)
+            codec.configure(format, null, null, 0); codec.start()
+            val sampleRate = format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)
+            val channels = runCatching { format.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(2).coerceAtLeast(1)
+            val window = (sampleRate / 100).coerceAtLeast(1) // 10 ms
+            var sum = 0.0; var count = 0; var frames = 0L
+            val pcm = mutableListOf<Float>()
+            var inputDone = false; var outputDone = false
+            val info = android.media.MediaCodec.BufferInfo()
+            while (!outputDone && frames < sampleRate * 45L) {
+                if (!inputDone) {
+                    val idx = codec.dequeueInputBuffer(10_000)
+                    if (idx >= 0) {
+                        val buf = codec.getInputBuffer(idx)!!
+                        val size = extractor.readSampleData(buf, 0)
+                        if (size < 0) { codec.queueInputBuffer(idx, 0, 0, 0, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true }
+                        else { codec.queueInputBuffer(idx, 0, size, extractor.sampleTime, 0); extractor.advance() }
+                    }
+                }
+                val outIdx = codec.dequeueOutputBuffer(info, 10_000)
+                if (outIdx >= 0) {
+                    if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                    val buf = codec.getOutputBuffer(outIdx)
+                    if (buf != null && info.size > 0) {
+                        buf.position(info.offset); buf.limit(info.offset + info.size)
+                        val shorts = buf.order(java.nio.ByteOrder.nativeOrder()).asShortBuffer()
+                        while (shorts.hasRemaining() && frames < sampleRate * 45L) {
+                            var mono = 0.0
+                            repeat(channels) { if (shorts.hasRemaining()) mono += shorts.get() / 32768.0 }
+                            mono /= channels; frames++; sum += mono * mono; count++
+                            if (pcm.size < sampleRate * 20) pcm += mono.toFloat()
+                            if (count >= window) { energies += kotlin.math.sqrt(sum / count); sum = 0.0; count = 0 }
+                        }
+                    }
+                    codec.releaseOutputBuffer(outIdx, false)
+                }
+            }
+            codec.stop(); codec.release()
+            // Cromagrama aproximado Goertzel, notas C..B en 3 octavas.
+            val chunk = 4096
+            var start = 0
+            while (start + chunk < pcm.size) {
+                for (note in 0 until 12) {
+                    var power = 0.0
+                    for (octave in 2..4) {
+                        val freq = 440.0 * Math.pow(2.0, (note - 9 + (octave - 4) * 12) / 12.0)
+                        val w = 2 * Math.PI * freq / sampleRate; val coeff = 2 * kotlin.math.cos(w)
+                        var s1 = 0.0; var s2 = 0.0
+                        for (n in 0 until chunk) { val s0 = pcm[start + n] + coeff * s1 - s2; s2 = s1; s1 = s0 }
+                        power += s1 * s1 + s2 * s2 - coeff * s1 * s2
+                    }
+                    chroma[note] += kotlin.math.sqrt(kotlin.math.abs(power))
+                }
+                start += sampleRate / 2
+            }
+        } finally { extractor.release() }
+        if (energies.size < 300) error("Canción muy corta para estimar BPM")
+        val onset = DoubleArray(energies.size)
+        for (i in 1 until energies.size) onset[i] = maxOf(0.0, energies[i] - energies[i - 1])
+        var bestLag = 50; var bestScore = -1.0
+        for (lag in 30..100) { // 200..60 BPM, ventana 10 ms
+            var score = 0.0; var norm = 0.0
+            for (i in lag until onset.size) { score += onset[i] * onset[i - lag]; norm += onset[i] * onset[i] }
+            val normalized = if (norm > 0) score / norm else 0.0
+            val bpm = 6000.0 / lag
+            val prior = 1.0 - kotlin.math.abs(bpm - 120.0) / 240.0
+            if (normalized * prior > bestScore) { bestScore = normalized * prior; bestLag = lag }
+        }
+        var bpm = (6000.0 / bestLag).toInt()
+        while (bpm < 70) bpm *= 2; while (bpm > 180) bpm /= 2
+        val names = listOf("Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si")
+        val root = chroma.indices.maxByOrNull { chroma[it] } ?: 0
+        val minor = chroma[(root + 3) % 12] > chroma[(root + 4) % 12]
+        val key = names[root] + if (minor) " menor" else " mayor"
+        prefs.edit().putString(bpmKey(track), "$bpm|$key").apply()
+        return bpm to key
+    }
+    private fun showDjBpm() {
+        val cur = PlayerController.current
+        val sh = sheet().title("🎧 DJ BPM y tono", "Estimado local, sin internet · mezcla por cercanía de BPM")
+        if (cur != null && !cur.isRadio && !cur.isVideo && !cur.isCloud) {
+            val cached = cachedBpm(cur)
+            sh.item("🎵", "Analizar canción actual", cached?.let { "${it.first} BPM · ${it.second}" } ?: cur.title) {
+                toast("Analizando BPM local…")
+                Thread {
+                    val r = runCatching { analyzeBpm(cur) }
+                    runOnUiThread { r.onSuccess { toast("${cur.title}: ${it.first} BPM · ${it.second} 🎧"); showDjBpm() }
+                        .onFailure { toast("No pude estimar BPM: ${it.message}") } }
+                }.start()
+            }
+        }
+        sh.item("🔀", "Crear mezcla DJ", "Analiza hasta 24 favoritas/recientes y ordena por BPM cercano") {
+            val pool = (store.tracks(PlaylistStore.FAVORITES) + store.recents() + library.shuffled())
+                .filter { !it.isRadio && !it.isVideo && !it.isCloud }.distinctBy { it.uri }.take(24)
+            if (pool.size < 2) { toast("Necesitas canciones locales"); return@item }
+            toast("DJ analizando ${pool.size} canciones locales…")
+            Thread {
+                val analyzed = pool.mapNotNull { t -> runCatching { t to analyzeBpm(t) }.getOrNull() }
+                runOnUiThread {
+                    if (analyzed.size < 2) { toast("No pude analizar suficientes canciones"); return@runOnUiThread }
+                    val seed = analyzed.firstOrNull { it.first.uri == cur?.uri } ?: analyzed.first()
+                    val ordered = analyzed.sortedBy { kotlin.math.abs(it.second.first - seed.second.first) }
+                    prefs.edit().putInt("crossfade_sec", 8).apply(); applyPlaybackSettings()
+                    toast("Mezcla DJ: desde ${seed.second.first} BPM · crossfade 8 s 🎧")
+                    playAndOpen(ordered.map { it.first }, 0)
+                }
+            }.start()
+        }
+        sh.item("ℹ", "Cómo leerlo", "BPM y tono son estimados; puede marcar mitad/doble en géneros con pulso ambiguo") {}
+        sh.show()
+    }
+
+    private fun showRadioRecord() {
+        val cur = PlayerController.current
+        val sh = sheet().title("⏺ Grabar radio", "Solo graba si la estación/ley te lo permite; queda en tu teléfono")
+        if (grabandoRadio) {
+            sh.item("⏹", "Detener grabación", grabacionRadioArchivo?.name ?: "") { grabandoRadio = false; toast("Deteniendo grabación…") }
+        } else if (cur?.isRadio == true) {
+            sh.item("⏺", "Grabar ${cur.title}", "Confirmas que tienes permiso para grabar esta emisión") {
+                dlg().setTitle("⏺ Grabar radio")
+                    .setMessage("Se descargará el stream de ${cur.title} a tu teléfono hasta que detengas. Úsalo solo si la estación y la ley lo permiten; no se comparte ni se sube.")
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Grabar") { _, _ -> startRadioRecord(cur) }.show()
+            }
+        } else sh.item("ℹ", "Reproduce una radio primero", "Luego vuelve aquí para grabarla con permiso") {}
+        val dir = java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "RadioGrabaciones")
+        val files = dir.listFiles()?.filter { it.isFile && it.length() > 0 }?.sortedByDescending { it.lastModified() }.orEmpty()
+        if (files.isNotEmpty()) sh.section("Grabaciones (${files.size})")
+        files.take(20).forEach { f ->
+            sh.item("🎙", f.name, "${f.length() / 1024} KB · toca para reproducir") {
+                playAndOpen(listOf(Track(id = f.absolutePath, title = f.nameWithoutExtension, artist = "Grabación de radio",
+                    uri = Uri.fromFile(f).toString(), folder = "RadioGrabaciones", fileName = f.name)), 0)
+            }
+        }
+        sh.show()
+    }
+    private fun startRadioRecord(track: Track) {
+        if (grabandoRadio) return
+        val dir = java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "RadioGrabaciones").apply { mkdirs() }
+        val safe = track.title.replace(Regex("[^A-Za-z0-9 _-]"), "").ifBlank { "radio" }
+        val ext = track.uri.substringAfterLast('.', "mp3").substringBefore('?').lowercase()
+            .takeIf { it in listOf("mp3", "aac", "ogg", "opus", "m4a") } ?: "mp3"
+        val file = java.io.File(dir, "$safe-${System.currentTimeMillis()}.$ext")
+        grabandoRadio = true; grabacionRadioArchivo = file
+        toast("Grabando radio ⏺ toca Grabar radio para detener")
+        Thread {
+            val result = runCatching {
+                val conn = java.net.URL(track.uri).openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 20000; conn.readTimeout = 60000
+                conn.setRequestProperty("User-Agent", "TuMusicFlow/1.13.0")
+                conn.setRequestProperty("Icy-MetaData", "0")
+                if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
+                conn.inputStream.use { input -> file.outputStream().use { out ->
+                    val buf = ByteArray(32 * 1024)
+                    while (grabandoRadio) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n) }
+                } }
+                conn.disconnect(); file.length()
+            }
+            grabandoRadio = false
+            runOnUiThread {
+                result.onSuccess { toast("Grabación guardada: ${file.name} (${it / 1024} KB) 🎙"); loadLibrary() }
+                    .onFailure { toast("Grabación falló: ${it.message}"); if (file.length() == 0L) file.delete() }
+            }
+        }.start()
+    }
+
+    private fun podcastFeeds(): MutableList<Pair<String, String>> =
+        (prefs.getString("podcast_rss", "") ?: "").split("\n").mapNotNull {
+            val p = it.split("|", limit = 2); if (p.size == 2 && p[1].startsWith("http")) p[0] to p[1] else null
+        }.toMutableList()
+    private fun savePodcastFeeds(feeds: List<Pair<String, String>>) =
+        prefs.edit().putString("podcast_rss", feeds.joinToString("\n") { "${it.first}|${it.second}" }).apply()
+    private fun showPodcastRss() {
+        val feeds = podcastFeeds()
+        val sh = sheet().title("🎙 Podcast RSS", "Suscripciones por enlace RSS; episodios en streaming o descarga")
+            .item("➕", "Agregar podcast RSS", "Pega el enlace del feed") {
+                val input = EditText(this).apply { hint = "https://…/feed.xml"; isSingleLine = true }
+                dlg().setTitle("🎙 Agregar RSS").setView(input).setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Guardar") { _, _ ->
+                        val url = input.text.toString().trim()
+                        if (!url.startsWith("http")) toast("Ese enlace RSS no parece válido")
+                        else { feeds += "Podcast RSS" to url; savePodcastFeeds(feeds.distinctBy { it.second }); showPodcastRss() }
+                    }.show()
+            }
+        if (feeds.isEmpty()) sh.item("ℹ", "Sin suscripciones", "Agrega un feed RSS para ver episodios") {}
+        feeds.forEach { (name, url) ->
+            sh.item("🎙", name, url) { loadPodcastFeed(name, url) }
+        }
+        if (feeds.isNotEmpty()) sh.item("🗑", "Quitar una suscripción", null, danger = true) {
+            showChoiceSheet("Quitar suscripción", null, feeds.map { it.first }, -1) { i ->
+                feeds.removeAt(i); savePodcastFeeds(feeds); showPodcastRss()
+            }
+        }
+        sh.show()
+    }
+    private fun loadPodcastFeed(name: String, url: String) {
+        toast("Cargando episodios RSS…")
+        Thread {
+            val result = runCatching {
+                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 20000; conn.readTimeout = 60000
+                conn.setRequestProperty("User-Agent", "TuMusicFlow/1.13.0")
+                if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
+                val parser = android.util.Xml.newPullParser()
+                conn.inputStream.use { input ->
+                    parser.setInput(input, null)
+                    var feedTitle = name; var inItem = false; var tag = ""
+                    var title = ""; var audio = ""; var duration = ""
+                    val episodes = mutableListOf<Track>()
+                    var event = parser.eventType
+                    while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT && episodes.size < 100) {
+                        when (event) {
+                            org.xmlpull.v1.XmlPullParser.START_TAG -> {
+                                tag = parser.name.lowercase()
+                                if (tag == "item" || tag == "entry") { inItem = true; title = ""; audio = ""; duration = "" }
+                                if (inItem && (tag == "enclosure" || tag == "link")) {
+                                    val href = parser.getAttributeValue(null, "url") ?: parser.getAttributeValue(null, "href") ?: ""
+                                    val type = parser.getAttributeValue(null, "type") ?: ""
+                                    if (href.startsWith("http") && (type.startsWith("audio") || CloudApi.isAudio(href))) audio = href
+                                }
+                            }
+                            org.xmlpull.v1.XmlPullParser.TEXT -> {
+                                val text = parser.text?.trim().orEmpty()
+                                if (text.isNotBlank()) when {
+                                    tag == "title" && !inItem && feedTitle == name -> feedTitle = text
+                                    tag == "title" && inItem && title.isBlank() -> title = text
+                                    tag.contains("duration") && inItem -> duration = text
+                                }
+                            }
+                            org.xmlpull.v1.XmlPullParser.END_TAG -> {
+                                if ((parser.name.lowercase() == "item" || parser.name.lowercase() == "entry") && inItem) {
+                                    if (audio.startsWith("http")) {
+                                        val durMs = duration.split(":").mapNotNull { it.toLongOrNull() }
+                                            .fold(0L) { acc, v -> acc * 60 + v } * 1000
+                                        episodes += Track(id = audio, title = title.ifBlank { "Episodio" }, artist = feedTitle,
+                                            album = "Podcast RSS", durationMs = durMs, uri = audio, isRadio = true,
+                                            folder = "Podcast RSS", fileName = audio.substringAfterLast('/').substringBefore('?'))
+                                    }
+                                    inItem = false
+                                }
+                                tag = ""
+                            }
+                        }
+                        event = parser.next()
+                    }
+                    feedTitle to episodes
+                }
+            }
+            runOnUiThread {
+                result.onSuccess { (feedTitle, episodes) ->
+                    if (episodes.isEmpty()) { toast("Ese RSS no traía episodios de audio"); return@onSuccess }
+                    val feeds = podcastFeeds().map { if (it.second == url) feedTitle to url else it }
+                    savePodcastFeeds(feeds)
+                    val sh = sheet().title("🎙 $feedTitle", "${episodes.size} episodios · toca para reproducir")
+                    episodes.forEach { ep ->
+                        sh.item("▶", ep.title, if (ep.durationMs > 0) formatTime(ep.durationMs) else "Streaming") {
+                            playAndOpen(episodes, episodes.indexOf(ep))
+                        }
+                    }
+                    sh.section("Offline")
+                    sh.item("⬇", "Descargar episodio actual", "Si estás escuchando uno de este podcast") {
+                        val cur = PlayerController.current
+                        if (cur != null && episodes.any { it.uri == cur.uri }) downloadStreamOffline(cur)
+                        else toast("Reproduce un episodio primero")
+                    }
+                    sh.show()
+                }.onFailure { toast("RSS falló: ${it.message}") }
+            }
+        }.start()
+    }
+    private fun downloadStreamOffline(track: Track) {
+        toast("Descargando episodio…")
+        Thread {
+            val result = runCatching {
+                val dir = java.io.File(filesDir, "podcast-offline").apply { mkdirs() }
+                val safe = track.title.replace(Regex("[^A-Za-z0-9 _-]"), "").take(60).ifBlank { "episodio" }
+                val ext = track.uri.substringAfterLast('.', "mp3").substringBefore('?').lowercase()
+                    .takeIf { it in listOf("mp3", "m4a", "aac", "ogg", "opus") } ?: "mp3"
+                val dest = java.io.File(dir, "$safe-${Integer.toHexString(track.uri.hashCode())}.$ext")
+                CloudApi.downloadTrack(this, track.copy(cloudProvider = ""), dest)
+                dest
+            }
+            runOnUiThread { result.onSuccess { toast("Episodio offline: ${it.name} ⬇") }
+                .onFailure { toast("Descarga falló: ${it.message}") } }
+        }.start()
+    }
+
+    private fun cloudOfflineDir() = java.io.File(filesDir, "nube-offline").apply { mkdirs() }
+    private fun showCloudOffline() {
+        val files = cloudOfflineDir().listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }
+            ?.sortedByDescending { it.lastModified() }.orEmpty()
+        val sh = sheet().title("⬇ Nube offline", "Descargadas en este teléfono; suenan sin internet")
+        val cur = PlayerController.current
+        if (cur?.isCloud == true) sh.item("⬇", "Descargar canción actual de nube", cur.title) { downloadCloudTrack(cur) }
+        if (cloudTracks.isNotEmpty()) sh.item("⬇", "Descargar lista de nube visible", "${cloudTracks.size} canciones de $cloudLabel") {
+            dlg().setTitle("⬇ Descargar nube offline")
+                .setMessage("Se descargarán ${cloudTracks.size} canciones a este teléfono. Puede tardar y ocupar espacio. ¿Seguir?")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Descargar") { _, _ -> cloudTracks.forEach { downloadCloudTrack(it, quiet = true) }; toast("Descargando nube en segundo plano ⬇") }
+                .show()
+        }
+        if (files.isEmpty()) sh.item("ℹ", "Sin descargas offline", "Abre una nube, reproduce una canción y vuelve aquí") {}
+        files.forEach { f ->
+            sh.item("🎵", f.nameWithoutExtension, "${f.length() / 1024} KB · toca para reproducir") {
+                playAndOpen(listOf(Track(id = f.absolutePath, title = f.nameWithoutExtension, artist = "Nube offline",
+                    uri = Uri.fromFile(f).toString(), folder = "Nube offline", fileName = f.name)), 0)
+            }
+        }
+        if (files.isNotEmpty()) sh.item("🗑", "Borrar descargas offline", null, danger = true) {
+            files.forEach { it.delete() }; toast("Descargas offline borradas"); showCloudOffline()
+        }
+        sh.show()
+    }
+    private fun downloadCloudTrack(track: Track, quiet: Boolean = false) {
+        if (!quiet) toast("Descargando ${track.title}…")
+        Thread {
+            val result = runCatching {
+                val safe = (track.artist + " - " + track.title).replace(Regex("[^A-Za-z0-9 _-]"), "").take(70).ifBlank { "cancion" }
+                val ext = track.fileName.substringAfterLast('.', "mp3").lowercase()
+                    .takeIf { it.length in 2..5 } ?: "mp3"
+                val dest = java.io.File(cloudOfflineDir(), "$safe-${Integer.toHexString(track.uri.hashCode())}.$ext")
+                if (!dest.exists() || dest.length() == 0L) CloudApi.downloadTrack(this, track, dest)
+                dest
+            }
+            runOnUiThread { if (!quiet) result.onSuccess { toast("Offline lista: ${it.name} ⬇") }
+                .onFailure { toast("Descarga nube falló: ${it.message}") } }
+        }.start()
+    }
+    private fun syncPlaylistsCloud(prov: CloudProvider, upload: Boolean) {
+        if (upload) {
+            dlg().setTitle("☁ Subir listas a ${prov.label}")
+                .setMessage("Se subirá tu-music-flow-sync.json con listas, favoritos, descripciones y ajustes. No sube canciones ni contraseñas. Si ya había copia, se reemplaza.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Subir") { _, _ ->
+                    toast("Subiendo listas…")
+                    Thread {
+                        val r = runCatching { CloudApi.uploadSync(this, prov, store.exportJson()) }
+                        runOnUiThread { r.onSuccess { toast("Listas sincronizadas en $it ☁") }
+                            .onFailure { toast("Sync falló: ${it.message}") } }
+                    }.start()
+                }.show()
+        } else {
+            dlg().setTitle("☁ Bajar listas de ${prov.label}")
+                .setMessage("La copia de la nube reemplazará listas/favoritos/ajustes de este teléfono. Haz copia JSON antes si quieres conservarlos.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Bajar y aplicar") { _, _ ->
+                    toast("Bajando listas…")
+                    Thread {
+                        val r = runCatching { CloudApi.downloadSync(this, prov) }
+                        runOnUiThread {
+                            r.onSuccess { text ->
+                                if (store.importJson(text)) {
+                                    prefs.edit().putBoolean("relink_pendiente", true).apply()
+                                    toast("Listas bajadas de ${prov.label} ☁"); applyTheme(); refresh(); loadLibrary()
+                                } else toast("La copia de ${prov.label} no es válida")
+                            }.onFailure { toast("Sync falló: ${it.message}") }
+                        }
+                    }.start()
+                }.show()
+        }
+    }
+
+    private fun startVoiceControl() {
+        val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "es-MX")
+            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Di: reproduce, pausa, siguiente, anterior, radio, buscar…")
+        }
+        runCatching { vozLauncher.launch(intent) }
+            .onFailure { toast("Tu teléfono no tiene reconocimiento de voz disponible 🎙") }
+    }
+    private fun ejecutarComandoVoz(texto: String) {
+        toast("🎙 $texto")
+        when {
+            texto.contains("pausa") || texto.contains("detén") || texto.contains("deten") ->
+                if (PlayerController.isPlaying) PlayerController.toggle()
+            texto.contains("siguiente") -> PlayerController.next()
+            texto.contains("anterior") -> PlayerController.previous()
+            texto.contains("radio") -> go(Tab.RADIO)
+            texto.contains("aleatorio") || texto.contains("mezcla") -> showSmartMixes()
+            texto.contains("favorit") -> goCategory(Category.FAVORITOS)
+            texto.startsWith("busca") || texto.startsWith("buscar") -> {
+                go(Tab.BUSCAR); searchBox.setText(texto.removePrefix("buscar").removePrefix("busca").trim()); refresh()
+            }
+            texto.startsWith("reproduce") || texto.startsWith("pon ") || texto.startsWith("toca") -> {
+                val query = texto.removePrefix("reproduce").removePrefix("pon ").removePrefix("toca").trim()
+                val found = library.firstOrNull {
+                    it.title.lowercase().contains(query) || it.artist.lowercase().contains(query)
+                }
+                if (found != null) playAndOpen(library, library.indexOf(found))
+                else if (query.isBlank() && !PlayerController.isPlaying) PlayerController.toggle()
+                else toast("No encontré “$query” en tu biblioteca")
+            }
+            texto.contains("reproduce") || texto.contains("play") || texto.contains("sigue") ->
+                if (!PlayerController.isPlaying) PlayerController.toggle()
+            else -> toast("Comando no reconocido: reproduce, pausa, siguiente, anterior, radio, busca…")
+        }
+        updatePlayerUi()
+    }
+
+    private fun temaKeys() = listOf("tema", "paleta_nombre", "paleta_bg", "paleta_surface", "paleta_text",
+        "paleta_soft", "paleta_accent", "icon_pack", "icon_shape", "icon_size", "label_mode", "text_scale",
+        "font_name", "bold_titles", "estilo_menu", "estilo_biblioteca", "reproductor_fondo", "reproductor_acento",
+        "botones_forma", "vis_modo", "portada_overlay", "portada_overlay_intensidad", "reproductor_animacion",
+        "lyrics_size", "lyrics_color", "lyrics_align", "lyrics_bg", "lyrics_spacing", "lyrics_marker", "lyrics_bold")
+    private fun temaJson(): String {
+        val obj = org.json.JSONObject().put("app", "Tu Music Flow").put("tipo", "tema").put("version", 1)
+        val values = org.json.JSONObject()
+        temaKeys().forEach { key ->
+            when (val v = prefs.all[key]) {
+                is Boolean -> values.put(key, org.json.JSONObject().put("t", "b").put("v", v))
+                is Int -> values.put(key, org.json.JSONObject().put("t", "i").put("v", v))
+                is Float -> values.put(key, org.json.JSONObject().put("t", "f").put("v", v.toDouble()))
+                is String -> values.put(key, org.json.JSONObject().put("t", "s").put("v", v))
+            }
+        }
+        return obj.put("valores", values).toString(2)
+    }
+    private fun aplicarTemaJson(raw: String): Boolean = runCatching {
+        val obj = org.json.JSONObject(raw)
+        require(obj.optString("app") == "Tu Music Flow" && obj.optString("tipo") == "tema")
+        val values = obj.getJSONObject("valores"); val editor = prefs.edit()
+        temaKeys().forEach { key ->
+            val e = values.optJSONObject(key) ?: return@forEach
+            when (e.optString("t")) {
+                "b" -> editor.putBoolean(key, e.optBoolean("v"))
+                "i" -> editor.putInt(key, e.optInt("v"))
+                "f" -> editor.putFloat(key, e.optDouble("v").toFloat())
+                "s" -> editor.putString(key, e.optString("v"))
+            }
+        }
+        editor.apply(); true
+    }.getOrDefault(false)
+    private fun showThemeTransfer() {
+        sheet().title("🎨 Temas importar/exportar", "Paleta, iconos, menú, reproductor y letras en un JSON")
+            .item("⬆", "Exportar mi tema", "Archivo JSON para guardar o compartir") {
+                exportTema.launch("tu-music-flow-tema.json")
+            }
+            .item("⬇", "Importar tema", "Aplica un tema JSON de Tu Music Flow") {
+                importTema.launch(arrayOf("application/json", "*/*"))
+            }
+            .item("🎨", "Paletas guardadas", "Guardar/aplicar paleta actual") { showPaletteManager() }
+            .show()
+    }
+
+    private fun showV113Menu() {
+        sheet().title("✨ Novedades v1.13.0", "Todo sin Spotify · letras solo offline")
+            .item("🎛", "EQ paramétrico", "5 bandas frecuencia/Q/ganancia/tipo") { showParametricEq() }
+            .item("🎤", "Karaoke por palabra", "Enhanced .lrc local <mm:ss.xx>palabra, sin internet") {
+                PlayerController.current?.let { showLyrics(it) } ?: toast("Reproduce una canción con .lrc local")
+            }
+            .item("🎧", "DJ BPM y tono", "Analiza local y mezcla por BPM") { showDjBpm() }
+            .item("⏺", "Grabar radio", "Solo con permiso de la estación") { showRadioRecord() }
+            .item("🎙", "Podcast RSS", "Suscripciones y episodios") { showPodcastRss() }
+            .item("☁", "Nubes: sync y offline", "Listas en nube y descargas") { showClouds() }
+            .item("⬇", "Nube offline", "Descargadas para sin internet") { showCloudOffline() }
+            .item("🎙", "Control por voz", "Reproduce, pausa, siguiente, busca…") { startVoiceControl() }
+            .item("🎨", "Temas importar/exportar", "JSON de apariencia") { showThemeTransfer() }
+            .item("📊", "Estadísticas por años", "Tiempo por mes/año desde v1.13") { showStats() }
+            .show()
+    }
+
     private fun toast(msg: String) = Toast.makeText(this, com.zakponeck.tumusicflow.ui.Idioma.t(msg), Toast.LENGTH_SHORT).show()
 
     private class RowHolder(view: View) {

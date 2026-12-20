@@ -6,6 +6,7 @@ import android.util.Base64
 import com.zakponeck.tumusicflow.data.Track
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
@@ -110,10 +111,10 @@ object CloudApi {
             CloudProvider.DROPBOX -> "https://www.dropbox.com/oauth2/authorize?client_id=${enc(clientId)}" +
                 "&response_type=code&redirect_uri=${enc(redirect)}&code_challenge=${challenge(verifier)}" +
                 "&code_challenge_method=S256&token_access_type=offline" +
-                "&scope=${enc("files.metadata.read files.content.read")}&state=${enc(state)}"
+                "&scope=${enc("files.metadata.read files.content.read files.content.write")}&state=${enc(state)}"
             CloudProvider.ONEDRIVE -> "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=${enc(clientId)}" +
                 "&response_type=code&redirect_uri=${enc(redirect)}&response_mode=query" +
-                "&scope=${enc("offline_access https://graph.microsoft.com/Files.Read")}" +
+                "&scope=${enc("offline_access https://graph.microsoft.com/Files.ReadWrite")}" +
                 "&code_challenge=${challenge(verifier)}&code_challenge_method=S256&state=${enc(state)}"
             CloudProvider.BOX -> "https://account.box.com/api/oauth2/authorize?response_type=code" +
                 "&client_id=${enc(clientId)}&redirect_uri=${enc(redirect)}&state=${enc(state)}"
@@ -132,7 +133,7 @@ object CloudApi {
         )
         val url = when (p) {
             CloudProvider.DROPBOX -> { form["code_verifier"] = verifier; "https://api.dropboxapi.com/oauth2/token" }
-            CloudProvider.ONEDRIVE -> { form["code_verifier"] = verifier; form["scope"] = "offline_access https://graph.microsoft.com/Files.Read"; "https://login.microsoftonline.com/common/oauth2/v2.0/token" }
+            CloudProvider.ONEDRIVE -> { form["code_verifier"] = verifier; form["scope"] = "offline_access https://graph.microsoft.com/Files.ReadWrite"; "https://login.microsoftonline.com/common/oauth2/v2.0/token" }
             CloudProvider.BOX -> {
                 CloudStore.secret(ctx, "box_secret")?.takeIf { it.isNotBlank() }?.let { form["client_secret"] = it }
                 "https://api.box.com/oauth2/token"
@@ -156,7 +157,7 @@ object CloudApi {
         val form = mutableMapOf("grant_type" to "refresh_token", "refresh_token" to refresh, "client_id" to clientId)
         val url = when (p) {
             CloudProvider.DROPBOX -> "https://api.dropboxapi.com/oauth2/token"
-            CloudProvider.ONEDRIVE -> { form["scope"] = "offline_access https://graph.microsoft.com/Files.Read"; "https://login.microsoftonline.com/common/oauth2/v2.0/token" }
+            CloudProvider.ONEDRIVE -> { form["scope"] = "offline_access https://graph.microsoft.com/Files.ReadWrite"; "https://login.microsoftonline.com/common/oauth2/v2.0/token" }
             CloudProvider.BOX -> {
                 CloudStore.secret(ctx, "box_secret")?.takeIf { it.isNotBlank() }?.let { form["client_secret"] = it }
                 "https://api.box.com/oauth2/token"
@@ -433,5 +434,176 @@ object CloudApi {
         track.uri.contains("graph.microsoft.com/") -> CloudProvider.ONEDRIVE
         track.uri.contains("api.box.com/") -> CloudProvider.BOX
         else -> null
+    }
+
+    // ---------- v1.13: offline + sincronizar listas ----------
+    /** Descarga una pista de nube a archivo local (offline). Solo proveedor dueño recibe token. */
+    fun downloadTrack(ctx: Context, track: Track, dest: File, onProgress: (Long, Long) -> Unit = { _, _ -> }): File {
+        val resolved = resolvePlayable(ctx, track)
+        val conn = URL(resolved.uri).openConnection() as HttpURLConnection
+        conn.connectTimeout = 20000; conn.readTimeout = 120000
+        conn.setRequestProperty("User-Agent", UA)
+        CloudStore.headerForUri(ctx, resolved.uri)?.let { conn.setRequestProperty(it.first, it.second) }
+        val code = conn.responseCode
+        if (code !in 200..299) { conn.disconnect(); throw IllegalStateException("Descarga HTTP $code") }
+        val total = conn.contentLengthLong
+        dest.parentFile?.mkdirs()
+        val tmp = File(dest.parentFile, dest.name + ".part")
+        var done = 0L
+        conn.inputStream.use { input -> tmp.outputStream().use { out ->
+            val buf = ByteArray(64 * 1024)
+            while (true) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n); done += n; onProgress(done, total) }
+        } }
+        conn.disconnect()
+        if (done == 0L) { tmp.delete(); throw IllegalStateException("La nube devolvió un archivo vacío") }
+        if (dest.exists()) dest.delete()
+        if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = true); tmp.delete() }
+        return dest
+    }
+
+    private fun rawRequest(url: String, method: String, token: String? = null,
+                           body: ByteArray? = null, contentType: String = "application/json",
+                           basic: Pair<String,String>? = null, headers: Map<String,String> = emptyMap()): Resp {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.requestMethod = method; conn.connectTimeout = 20000; conn.readTimeout = 90000
+        conn.setRequestProperty("User-Agent", UA)
+        if (!token.isNullOrBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
+        if (basic != null) conn.setRequestProperty("Authorization", "Basic " +
+            Base64.encodeToString("${basic.first}:${basic.second}".toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        headers.forEach { (k,v) -> conn.setRequestProperty(k,v) }
+        if (body != null) { conn.doOutput = true; conn.setRequestProperty("Content-Type", contentType); conn.outputStream.use { it.write(body) } }
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        conn.disconnect(); return Resp(code, text)
+    }
+
+    private const val SYNC_NAME = "tu-music-flow-sync.json"
+
+    /** Sube la copia JSON de listas a la nube elegida. Requiere permiso escritura OAuth. */
+    fun uploadSync(ctx: Context, p: CloudProvider, jsonText: String): String {
+        val bytes = jsonText.toByteArray(Charsets.UTF_8)
+        return when (p) {
+            CloudProvider.WEBDAV -> {
+                val base = CloudStore.plain(ctx,"webdav_base")?.trimEnd('/') ?: error("Conecta WebDAV primero")
+                val user = CloudStore.plain(ctx,"webdav_user").orEmpty(); val pass = CloudStore.secret(ctx,"webdav_pass").orEmpty()
+                val r = rawRequest("$base/$SYNC_NAME", "PUT", body = bytes, basic = user to pass)
+                if (r.code !in 200..299) error("WebDAV HTTP ${r.code}"); "WebDAV/$SYNC_NAME"
+            }
+            CloudProvider.DROPBOX -> {
+                val token = tokenOrThrow(ctx,p)
+                val arg = JSONObject().put("path","/$SYNC_NAME").put("mode","overwrite").put("mute",true).toString()
+                val r = rawRequest("https://content.dropboxapi.com/2/files/upload","POST",token,bytes,
+                    "application/octet-stream", headers = mapOf("Dropbox-API-Arg" to arg))
+                if (r.code !in 200..299) error("Dropbox HTTP ${r.code}: reconecta para dar permiso de escritura"); "Dropbox/$SYNC_NAME"
+            }
+            CloudProvider.ONEDRIVE -> {
+                val token = tokenOrThrow(ctx,p)
+                val r = rawRequest("https://graph.microsoft.com/v1.0/me/drive/root:/$SYNC_NAME:/content","PUT",token,bytes)
+                if (r.code !in 200..299) error("OneDrive HTTP ${r.code}: reconecta para dar permiso de escritura"); "OneDrive/$SYNC_NAME"
+            }
+            CloudProvider.DRIVE -> {
+                val token = tokenOrThrow(ctx,p)
+                val q = enc("name = '$SYNC_NAME' and trashed = false")
+                val found = json(request("https://www.googleapis.com/drive/v3/files?q=$q&fields=files(id)&spaces=drive", token=token),"Drive")
+                val id = found.optJSONArray("files")?.optJSONObject(0)?.optString("id").orEmpty()
+                if (id.isNotBlank()) {
+                    val r = rawRequest("https://www.googleapis.com/upload/drive/v3/files/${enc(id)}?uploadType=media","PATCH",token,bytes)
+                    if (r.code !in 200..299) error("Drive HTTP ${r.code}")
+                } else {
+                    val boundary = "tmf" + System.currentTimeMillis()
+                    val meta = JSONObject().put("name",SYNC_NAME).put("mimeType","application/json").toString()
+                    val body = ("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n" +
+                        "--$boundary\r\nContent-Type: application/json\r\n\r\n").toByteArray() + bytes +
+                        "\r\n--$boundary--".toByteArray()
+                    val r = rawRequest("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart","POST",token,body,
+                        "multipart/related; boundary=$boundary")
+                    if (r.code !in 200..299) error("Drive HTTP ${r.code}: reconecta para dar permiso drive.file")
+                }
+                "Drive/$SYNC_NAME"
+            }
+            CloudProvider.BOX -> {
+                val token = tokenOrThrow(ctx,p)
+                val boundary = "tmf" + System.currentTimeMillis()
+                val attrs = JSONObject().put("name",SYNC_NAME).put("parent",JSONObject().put("id","0")).toString()
+                val body = ("--$boundary\r\nContent-Disposition: form-data; name=\"attributes\"\r\n\r\n$attrs\r\n" +
+                    "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$SYNC_NAME\"\r\nContent-Type: application/json\r\n\r\n").toByteArray() +
+                    bytes + "\r\n--$boundary--".toByteArray()
+                var r = rawRequest("https://upload.box.com/api/2.0/files/content","POST",token,body,"multipart/form-data; boundary=$boundary")
+                if (r.code == 409) {
+                    val id = runCatching { JSONObject(r.body).optJSONObject("context_info")?.optJSONArray("conflicts")
+                        ?.optJSONObject(0)?.optString("id") }.getOrNull().orEmpty()
+                    if (id.isBlank()) error("Box: ya existe y no dio id para actualizar")
+                    val b2 = "tmf" + System.currentTimeMillis()
+                    val body2 = ("--$b2\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$SYNC_NAME\"\r\nContent-Type: application/json\r\n\r\n").toByteArray() +
+                        bytes + "\r\n--$b2--".toByteArray()
+                    r = rawRequest("https://upload.box.com/api/2.0/files/${enc(id)}/content","POST",token,body2,"multipart/form-data; boundary=$b2")
+                }
+                if (r.code !in 200..299) error("Box HTTP ${r.code}: revisa permiso Read and write"); "Box/$SYNC_NAME"
+            }
+            CloudProvider.PCLOUD -> {
+                val token = tokenOrThrow(ctx,p)
+                val host = CloudStore.plain(ctx,"pcloud_host")?.takeIf { it.isNotBlank() } ?: "api.pcloud.com"
+                val boundary = "tmf" + System.currentTimeMillis()
+                val body = ("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$SYNC_NAME\"\r\nContent-Type: application/json\r\n\r\n").toByteArray() +
+                    bytes + "\r\n--$boundary--".toByteArray()
+                val r = rawRequest("https://$host/uploadfile?folderid=0&filename=$SYNC_NAME&auth=${enc(token)}","POST",body=body,
+                    contentType="multipart/form-data; boundary=$boundary")
+                if (r.code !in 200..299 || JSONObject(r.body).optInt("result",-1)!=0) error("pCloud no aceptó la subida")
+                "pCloud/$SYNC_NAME"
+            }
+        }
+    }
+
+    /** Baja la copia JSON de listas desde la nube elegida. */
+    fun downloadSync(ctx: Context, p: CloudProvider): String {
+        return when (p) {
+            CloudProvider.WEBDAV -> {
+                val base = CloudStore.plain(ctx,"webdav_base")?.trimEnd('/') ?: error("Conecta WebDAV primero")
+                val r = rawRequest("$base/$SYNC_NAME","GET",basic=CloudStore.plain(ctx,"webdav_user").orEmpty() to CloudStore.secret(ctx,"webdav_pass").orEmpty())
+                if (r.code !in 200..299) error("WebDAV HTTP ${r.code}: ¿ya subiste una copia?"); r.body
+            }
+            CloudProvider.DROPBOX -> {
+                val token = tokenOrThrow(ctx,p)
+                val arg = JSONObject().put("path","/$SYNC_NAME").toString()
+                val r = rawRequest("https://content.dropboxapi.com/2/files/download","POST",token,ByteArray(0),
+                    headers=mapOf("Dropbox-API-Arg" to arg))
+                if (r.code !in 200..299) error("Dropbox HTTP ${r.code}: ¿ya subiste una copia?"); r.body
+            }
+            CloudProvider.ONEDRIVE -> {
+                val r = rawRequest("https://graph.microsoft.com/v1.0/me/drive/root:/$SYNC_NAME:/content","GET",tokenOrThrow(ctx,p))
+                if (r.code !in 200..299) error("OneDrive HTTP ${r.code}: ¿ya subiste una copia?"); r.body
+            }
+            CloudProvider.DRIVE -> {
+                val token = tokenOrThrow(ctx,p); val q = enc("name = '$SYNC_NAME' and trashed = false")
+                val found = json(request("https://www.googleapis.com/drive/v3/files?q=$q&fields=files(id)&spaces=drive",token=token),"Drive")
+                val id = found.optJSONArray("files")?.optJSONObject(0)?.optString("id").orEmpty()
+                if (id.isBlank()) error("Drive: no hay copia $SYNC_NAME todavía")
+                val r = rawRequest("https://www.googleapis.com/drive/v3/files/${enc(id)}?alt=media","GET",token)
+                if (r.code !in 200..299) error("Drive HTTP ${r.code}"); r.body
+            }
+            CloudProvider.BOX -> {
+                val token = tokenOrThrow(ctx,p)
+                val obj = json(request("https://api.box.com/2.0/search?query=${enc(SYNC_NAME)}&type=file&fields=id,name",token=token),"Box")
+                val entries = obj.optJSONArray("entries") ?: JSONArray(); var id = ""
+                for (i in 0 until entries.length()) if (entries.getJSONObject(i).optString("name")==SYNC_NAME) id=entries.getJSONObject(i).optString("id")
+                if (id.isBlank()) error("Box: no hay copia $SYNC_NAME todavía")
+                val r = rawRequest("https://api.box.com/2.0/files/${enc(id)}/content","GET",token)
+                if (r.code !in 200..299) error("Box HTTP ${r.code}"); r.body
+            }
+            CloudProvider.PCLOUD -> {
+                val token = tokenOrThrow(ctx,p)
+                val host = CloudStore.plain(ctx,"pcloud_host")?.takeIf { it.isNotBlank() } ?: "api.pcloud.com"
+                val list = json(request("https://$host/listfolder?folderid=0&auth=${enc(token)}"),"pCloud")
+                val contents = list.optJSONObject("metadata")?.optJSONArray("contents") ?: JSONArray(); var fileId = 0L
+                for (i in 0 until contents.length()) { val e=contents.getJSONObject(i); if (e.optString("name")==SYNC_NAME) fileId=e.optLong("fileid") }
+                if (fileId==0L) error("pCloud: no hay copia $SYNC_NAME todavía")
+                val linkObj = json(request("https://$host/getfilelink?fileid=$fileId&auth=${enc(token)}"),"pCloud")
+                val h = linkObj.optJSONArray("hosts")?.optString(0).orEmpty(); val path = linkObj.optString("path")
+                if (h.isBlank() || path.isBlank()) error("pCloud no dio enlace")
+                val r = rawRequest("https://$h$path","GET")
+                if (r.code !in 200..299) error("pCloud HTTP ${r.code}"); r.body
+            }
+        }
     }
 }

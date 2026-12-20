@@ -6,11 +6,14 @@ import android.os.Build
 import android.provider.MediaStore
 
 /** Letra local sincronizada (.lrc) o texto plano importado por el usuario. */
-data class LyricLine(val timeMs: Long, val text: String)
+data class LyricWord(val timeMs: Long, val text: String)
+data class LyricLine(val timeMs: Long, val text: String, val words: List<LyricWord> = emptyList())
 
 object Lyrics {
     private val stamp = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
     private val offsetTag = Regex("""(?i)\[offset:\s*([+-]?\d+)]""")
+    // Enhanced LRC karaoke: <mm:ss.xx>palabra, solo archivo local importado.
+    private val wordStamp = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>""")
 
     fun parse(raw: String): List<LyricLine> {
         val clean = raw.removePrefix("\uFEFF")
@@ -19,8 +22,21 @@ object Lyrics {
         clean.lineSequence().forEach { line ->
             val matches = stamp.findAll(line).toList()
             if (matches.isEmpty()) return@forEach
-            val text = line.replace(stamp, "").trim()
+            val rawText = line.replace(stamp, "").trim()
+            val text = rawText.replace(wordStamp, "").replace(Regex("\\s+"), " ").trim()
             if (text.isBlank()) return@forEach
+            val words = mutableListOf<LyricWord>()
+            val wm = wordStamp.findAll(rawText).toList()
+            wm.forEachIndexed { wi, w ->
+                val start = w.range.last + 1
+                val end = wm.getOrNull(wi + 1)?.range?.first ?: rawText.length
+                val word = rawText.substring(start, end).trim()
+                if (word.isNotBlank()) {
+                    val fracRaw = w.groupValues[3]
+                    val frac = when (fracRaw.length) { 0 -> 0L; 1 -> fracRaw.toLong()*100L; 2 -> fracRaw.toLong()*10L; else -> fracRaw.take(3).toLong() }
+                    words += LyricWord(((w.groupValues[1].toLong()*60L + w.groupValues[2].toLong())*1000L + frac + offset).coerceAtLeast(0L), word)
+                }
+            }
             matches.forEach { m ->
                 val min = m.groupValues[1].toLongOrNull() ?: 0L
                 val sec = m.groupValues[2].toLongOrNull() ?: 0L
@@ -31,7 +47,7 @@ object Lyrics {
                     2 -> fracRaw.toLong() * 10L
                     else -> fracRaw.take(3).toLong()
                 }
-                out += LyricLine(((min * 60L + sec) * 1000L + frac + offset).coerceAtLeast(0L), text)
+                out += LyricLine(((min * 60L + sec) * 1000L + frac + offset).coerceAtLeast(0L), text, words)
             }
         }
         if (out.isNotEmpty()) return out.sortedBy { it.timeMs }

@@ -331,6 +331,8 @@ fun recents(): List<Track> {
             .put("recents", prefs.getString(RECENTS_KEY, "[]"))
             .put("counts", prefs.getString(COUNTS_KEY, "{}"))
             .put("descriptions", prefs.getString(DESCRIPTIONS_KEY, "{}"))
+            .put("listenByMonth", prefs.getString("listen_by_month_json", "{}"))
+            .put("playsByYear", prefs.getString("plays_by_year_json", "{}"))
             .put("settings", settings.toString()).toString()
     }
 
@@ -357,6 +359,8 @@ fun recents(): List<Track> {
         descriptions.keys().forEach { require(descriptions.opt(it) is String) }
         val settingsRaw = o.optString("settings", "")
         val settings = if (settingsRaw.isBlank()) null else JSONObject(settingsRaw)
+        prefs.edit().putString("listen_by_month_json", o.optString("listenByMonth", "{}"))
+            .putString("plays_by_year_json", o.optString("playsByYear", "{}"))
         prefs.edit().putString(KEY, playlistsRaw)
             .putString(RECENTS_KEY, recentsRaw)
             .putString(COUNTS_KEY, countsRaw)
@@ -388,7 +392,7 @@ fun recents(): List<Track> {
         val obj = JSONObject()
         counts.entries.sortedByDescending { it.value }.take(500).forEach { obj.put(it.key, it.value) }
         prefs.edit().putString(COUNTS_KEY, obj.toString()).apply()
-        cachedCounts = null
+        cachedCounts = null; notePlayYear()
     }
 
     /** Tiempo real escuchado desde v1.1.0, solo en el teléfono. */
@@ -397,6 +401,10 @@ fun recents(): List<Track> {
         val total = prefs.getLong("listen_ms_total", 0L) + ms
         prefs.edit().putLong("listen_ms_total", total)
             .putLong("listen_last_ms", System.currentTimeMillis()).apply()
+        val ym = java.time.YearMonth.now().toString()
+        val yearObj = runCatching { JSONObject(prefs.getString("listen_by_month_json", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        yearObj.put(ym, yearObj.optLong(ym) + ms)
+        prefs.edit().putString("listen_by_month_json", yearObj.toString()).apply()
         markListenDay()
     }
 
@@ -433,5 +441,26 @@ fun recents(): List<Track> {
         }
         cachedCounts = out
         return out
+    }
+
+    /** Minutos escuchados por mes "2026-12" -> ms. Empieza en v1.13.0. */
+    fun listenByMonth(): Map<String, Long> {
+        val obj = runCatching { JSONObject(prefs.getString("listen_by_month_json", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val out = sortedMapOf<String, Long>()
+        obj.keys().forEach { out[it] = obj.optLong(it) }
+        return out
+    }
+    /** Reproducciones por año "2026" -> conteo. Empieza en v1.13.0. */
+    fun playsByYear(): Map<String, Int> {
+        val obj = runCatching { JSONObject(prefs.getString("plays_by_year_json", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val out = sortedMapOf<String, Int>()
+        obj.keys().forEach { out[it] = obj.optInt(it) }
+        return out
+    }
+    fun notePlayYear() {
+        val y = java.time.LocalDate.now().year.toString()
+        val obj = runCatching { JSONObject(prefs.getString("plays_by_year_json", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        obj.put(y, obj.optInt(y) + 1)
+        prefs.edit().putString("plays_by_year_json", obj.toString()).apply()
     }
 }
