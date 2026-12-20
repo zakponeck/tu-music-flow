@@ -107,3 +107,14 @@ androidComponents {
         enable = false
     }
 }
+
+gradle.buildFinished {
+    var f: Throwable? = failure
+    var nivel = 0
+    while (f != null && nivel < 6) {
+        val msg = (f.message ?: f.javaClass.name).replace("\n", "%0A").take(1500)
+        println("::error::BUILDFAIL[$nivel] $msg")
+        f = f.cause
+        nivel++
+    }
+}
