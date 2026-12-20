@@ -204,6 +204,7 @@ class MainActivity : AppCompatActivity() {
     private var seeking = false
     private val ticker = object : Runnable {
         override fun run() {
+            if (PlayerController.isPlaying) ultimoSonandoMs = System.currentTimeMillis()
             if (PlayerController.isPlaying && PlayerController.current?.isVideo != true) {
                 escuchaPendienteMs += 500L
                 val ahora = System.currentTimeMillis()
@@ -584,6 +585,7 @@ class MainActivity : AppCompatActivity() {
             prefs.getInt("eq_reverb", 0), prefs.getInt("eq_reverb_cantidad", 50)
         )
         PlayerController.sleepFadeSec = prefs.getInt("sleep_fade_sec", 10)
+        runCatching { (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).registerAudioDeviceCallback(audioReanuda, handler) }
         PlayerController.onSleepEnd = { runOnUiThread { toast("Temporizador de sueño: reproducción pausada 🌙") } }
         PlayerController.onError = { track -> runOnUiThread {
             toast(getString(if (track?.isRadio == true) R.string.error_radio else R.string.error_local))
@@ -606,6 +608,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume(); handler.post(ticker); updatePlayerUi()
+        if (prefs.getBoolean("agitar", false)) registrarAgitar()
         // Refresca biblioteca si lleva más de 5 min (canciones nuevas/borradas).
         if (lastLibraryLoadMs > 0 && System.currentTimeMillis() - lastLibraryLoadMs > 300_000 &&
             (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_AUDIO) ==
@@ -614,6 +617,7 @@ class MainActivity : AppCompatActivity() {
                 PackageManager.PERMISSION_GRANTED)) loadLibrary()
     }
     override fun onPause() {
+        sensores?.unregisterListener(agitarListener)
         if (::store.isInitialized && escuchaPendienteMs > 0L) {
             store.addListenMs(escuchaPendienteMs); escuchaPendienteMs = 0L
         }
@@ -641,6 +645,7 @@ class MainActivity : AppCompatActivity() {
         PlayerController.onError = null
         PlayerController.sleepFadeSec = prefs.getInt("sleep_fade_sec", 10)
         PlayerController.onSleepEnd = null
+        runCatching { (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).unregisterAudioDeviceCallback(audioReanuda) }
         showSystemBars()
         super.onDestroy()
     }
@@ -779,7 +784,7 @@ class MainActivity : AppCompatActivity() {
         if (PlayerController.current == null) { toast("Elige una canción y luego toca el reproductor para abrirlo en grande 🎵"); return }
         if (panelGrande.visibility == View.VISIBLE) { updatePlayerUi(); return }
         panelGrande.visibility = View.VISIBLE; fitFullPlayer(); updatePlayerUi(); applyPlayerStyle()
-        applyImmersive()
+        applyImmersive(); aplicarPantallaEncendida(true)
         panelGrande.alpha = 0f; panelGrande.translationY = 90f; panelGrande.scaleX = 0.97f; panelGrande.scaleY = 0.97f
         panelGrande.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
             .setDuration(300).setInterpolator(DecelerateInterpolator()).start()
@@ -862,6 +867,7 @@ class MainActivity : AppCompatActivity() {
     }
     /** Atrás por niveles: reproductor grande → grupo → categorías → lista. */
     private fun closeFullPlayer() {
+        aplicarPantallaEncendida(false)
         showSystemBars()
         if (pantallaCompleta) toggleFullscreen()
         brilloOriginal?.let { window.attributes = window.attributes.apply { screenBrightness = it } }
@@ -1208,9 +1214,13 @@ class MainActivity : AppCompatActivity() {
                 relinked = runCatching { store.relink(loaded + loadedVideos) }.getOrDefault(0)
                 prefs.edit().putBoolean("relink_pendiente", false).apply()
             }
+            carpetasConocidas = loaded.map { it.folder }.filter { it.isNotBlank() }.distinct().sorted()
+            val ocultas = prefs.getStringSet("carpetas_ocultas", emptySet()) ?: emptySet()
+            val minMs = prefs.getInt("duracion_min_s", 0) * 1000L
+            val filtradas = loaded.filter { it.folder !in ocultas && (minMs == 0L || it.durationMs == 0L || it.durationMs >= minMs) }
             runOnUiThread {
                 if (relinked > 0) toast("Se re-vincularon $relinked canciones de la copia con tus archivos 🔗")
-                library = loaded; videos = loadedVideos; libraryVersion++; categorySummaryCache.clear(); sortedCacheKey = null; resumenCacheKey = null
+                library = filtradas; videos = loadedVideos; libraryVersion++; categorySummaryCache.clear(); sortedCacheKey = null; resumenCacheKey = null
                 lastLibraryLoadMs = System.currentTimeMillis()
                 restoreLastQueue()
                 refresh()
@@ -1749,6 +1759,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
         sh.item("➕", "Agregar a una lista…") { askAddToPlaylist(track) }
+        if (!track.isRadio && !track.isVideo) {
+            val nota = calificaciones().optInt(track.uri, 0)
+            sh.item("★", "Calificar", if (nota == 0) "Sin calificar" else "★".repeat(nota)) { showRateSheet(track) }
+            sh.item("🏷", "Etiquetas…", etiquetasDe(track).joinToString(", ").ifBlank { "Gym, Coche, Dormir…" }) { showTagSheet(track) }
+            if (track.folder.isNotBlank()) sh.item("🙈", "Ocultar la carpeta «${track.folder}»", "Deja de salir en tu biblioteca") {
+                val set = (prefs.getStringSet("carpetas_ocultas", emptySet()) ?: emptySet()).toMutableSet(); set += track.folder
+                prefs.edit().putStringSet("carpetas_ocultas", set).apply(); loadLibrary(); toast("Carpeta oculta. Se quita en Ajustes → Carpetas ocultas")
+            }
+        }
         if (PlayerController.queue.isNotEmpty() && !track.isVideo) {
             sh.item("⏭", "Reproducir siguiente") {
                 toast(if (PlayerController.addNext(track)) "Quedó como siguiente ⏭" else "Primero reproduce algo")
@@ -2643,7 +2662,10 @@ class MainActivity : AppCompatActivity() {
                 prefs.getInt("paleta_text", base.text), prefs.getInt("paleta_soft", base.soft),
                 prefs.getInt("paleta_accent", base.accent))
         }
-        return when (prefs.getString("tema", "oscuro")) {
+        val temaEfectivo = prefs.getString("tema", "oscuro").let { t ->
+            if (t == "sistema") (if ((resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES) "oscuro" else "claro") else t
+        }
+        return when (temaEfectivo) {
         "claro" -> Palette(Color.parseColor("#F4F6FB"), Color.WHITE, Color.parseColor("#172033"), Color.parseColor("#5B6B82"), Color.parseColor("#1565C0"))
         "morado" -> Palette(Color.parseColor("#1B102E"), Color.parseColor("#2C1B4D"), Color.WHITE, Color.parseColor("#C9B8E8"), Color.parseColor("#BA68C8"))
         "verde" -> Palette(Color.parseColor("#0C1F18"), Color.parseColor("#173529"), Color.WHITE, Color.parseColor("#A9CBBB"), Color.parseColor("#2ECC71"))
@@ -2799,6 +2821,7 @@ class MainActivity : AppCompatActivity() {
             .item("🎤", "Letra de la canción actual", "Solo .lrc offline, manual") {
                 PlayerController.current?.let { showLyrics(it) } ?: toast("Elige una canción primero")
             }
+            .item("⭐", "Calificaciones y etiquetas", "Tus estrellas y etiquetas propias (Gym, Coche…)") { showRatingsTags() }
             .item("📊", "Estadísticas de escucha") { showStats() }
             .item("🎙", "Podcast y audiolibros", "Marcadores y velocidad") { showPodcasts() }
             .item("🚗", "Modo coche", "Botones grandes") { showCarMode() }
@@ -3553,7 +3576,7 @@ class MainActivity : AppCompatActivity() {
         sheet().title("Personalización", "Tema, inicio y mantenimiento")
             .section("Apariencia")
             .item("🎨", "Tema", null, trailing = tema.replaceFirstChar { it.uppercase() }) {
-                val temas = listOf("oscuro", "amoled", "claro", "claro_rosa", "morado", "verde",
+                val temas = listOf("sistema", "oscuro", "amoled", "claro", "claro_rosa", "morado", "verde",
                     "naranja", "rosa", "rojo", "azul", "turquesa", "dorado", "gris", "personalizado")
                 showChoiceSheet("Tema", null, temas.map { it.replaceFirstChar { c -> c.uppercase() } }, temas.indexOf(tema)) { i ->
                     prefs.edit().putString("tema", temas[i]).apply(); applyTheme(); refresh()
@@ -3565,6 +3588,25 @@ class MainActivity : AppCompatActivity() {
             .item("🧩", "Packs de iconos", "Clásico, neón, minimal o retro", trailing = prefs.getString("icon_pack", "clasico") ?: "clasico") { showIconTextCustomize() }
             .item("🔠", "Iconos y textos", "Forma, tamaño, etiquetas, fuente y negrita") { showIconTextCustomize() }
             .item("🎤", "Estilo de letras", "Tamaño, color, alineación y fondo") { showLyricsCustomize() }
+            .item("🙈", "Carpetas ocultas", "Ignora notas de voz, WhatsApp, tonos…",
+                trailing = (prefs.getStringSet("carpetas_ocultas", emptySet())?.size ?: 0).let { if (it == 0) "Ninguna" else "$it" }) { showHiddenFolders() }
+            .item("⏱", "Ignorar audios cortos", "No mostrar audios de menos de cierta duración",
+                trailing = prefs.getInt("duracion_min_s", 0).let { if (it == 0) "No" else "$it s" }) {
+                val opts = listOf(0, 15, 30, 60, 120)
+                showChoiceSheet("Ignorar audios cortos", "Útil contra notas de voz y tonos", opts.map { if (it == 0) "No ignorar" else "Menos de $it segundos" },
+                    opts.indexOf(prefs.getInt("duracion_min_s", 0)).coerceAtLeast(0)) { i ->
+                    prefs.edit().putInt("duracion_min_s", opts[i]).apply(); loadLibrary(); showSettings()
+                }
+            }
+            .toggle("📳", "Agitar para siguiente", "Sacude el teléfono con la app abierta", checked = prefs.getBoolean("agitar", false)) { on ->
+                prefs.edit().putBoolean("agitar", on).apply(); if (on) registrarAgitar() else sensores?.unregisterListener(agitarListener)
+            }
+            .toggle("💡", "Pantalla encendida en el reproductor grande", "Ideal para leer letras", checked = prefs.getBoolean("pantalla_encendida", false)) { on ->
+                prefs.edit().putBoolean("pantalla_encendida", on).apply(); aplicarPantallaEncendida(panelGrande.visibility == View.VISIBLE)
+            }
+            .toggle("🎧", "Reanudar al reconectar audífonos", "Si se desconectaron hace menos de 2 minutos mientras sonaba", checked = prefs.getBoolean("reanudar_audifonos", false)) { on ->
+                prefs.edit().putBoolean("reanudar_audifonos", on).apply()
+            }
             .toggle("🖼", "Portadas en la lista", null, checked = prefs.getBoolean("portadas", true)) { on ->
                 prefs.edit().putBoolean("portadas", on).apply(); refresh()
             }
@@ -4312,6 +4354,146 @@ class MainActivity : AppCompatActivity() {
                 window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
             .show()
+    }
+
+    // ---------- v1.12.0: calificaciones, etiquetas, carpetas ocultas, sensores ----------
+    private var carpetasConocidas: List<String> = emptyList()
+    private var ultimoSonandoMs = 0L
+    private var desconectadoMs = 0L
+    private var sensores: android.hardware.SensorManager? = null
+    private var agitarUltimo = 0L
+    private var agitarPrimero = 0L
+
+    private fun aplicarPantallaEncendida(abierto: Boolean) {
+        if (abierto && prefs.getBoolean("pantalla_encendida", false))
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private val agitarListener = object : android.hardware.SensorEventListener {
+        override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+        override fun onSensorChanged(e: android.hardware.SensorEvent) {
+            val g = kotlin.math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]) / 9.81f
+            if (g < 2.7f) return
+            val ahora = System.currentTimeMillis()
+            if (ahora - agitarUltimo < 1500) return
+            if (ahora - agitarPrimero in 80..800) {
+                agitarUltimo = ahora; agitarPrimero = 0
+                if (PlayerController.current != null) { PlayerController.next(); toast("📳 Siguiente") }
+            } else agitarPrimero = ahora
+        }
+    }
+
+    private fun registrarAgitar() {
+        val sm = sensores ?: (getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager).also { sensores = it }
+        sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)?.let {
+            sm.unregisterListener(agitarListener)
+            sm.registerListener(agitarListener, it, android.hardware.SensorManager.SENSOR_DELAY_UI)
+        }
+    }
+
+    private val audioReanuda = object : android.media.AudioDeviceCallback() {
+        private fun esAudifono(d: android.media.AudioDeviceInfo) = d.isSink && d.type in setOf(
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 26, android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET, android.media.AudioDeviceInfo.TYPE_USB_HEADSET)
+        override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) {
+            if (removed.any { esAudifono(it) } && System.currentTimeMillis() - ultimoSonandoMs < 3000) desconectadoMs = System.currentTimeMillis()
+        }
+        override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>) {
+            if (!prefs.getBoolean("reanudar_audifonos", false) || desconectadoMs == 0L) return
+            if (added.none { esAudifono(it) }) return
+            val dentro = System.currentTimeMillis() - desconectadoMs < 120_000
+            desconectadoMs = 0L
+            if (dentro && PlayerController.current != null && !PlayerController.isPlaying) PlayerController.toggle()
+        }
+    }
+
+    private fun showHiddenFolders() {
+        if (carpetasConocidas.isEmpty()) { toast("Tu biblioteca todavía está cargando"); return }
+        val ocultas = (prefs.getStringSet("carpetas_ocultas", emptySet()) ?: emptySet()).toMutableSet()
+        val sh = sheet().title("🙈 Carpetas ocultas", "Las canciones de estas carpetas no salen en la biblioteca")
+        carpetasConocidas.forEach { c ->
+            sh.toggle("📁", c, null, checked = c in ocultas) { on ->
+                if (on) ocultas += c else ocultas -= c
+                prefs.edit().putStringSet("carpetas_ocultas", ocultas.toSet()).apply()
+            }
+        }
+        sh.show()
+        // Al cerrar se recarga la biblioteca con el nuevo filtro.
+        handler.postDelayed({ loadLibrary() }, 400)
+    }
+
+    private fun calificaciones(): org.json.JSONObject =
+        runCatching { org.json.JSONObject(prefs.getString("calificaciones", "{}") ?: "{}") }.getOrDefault(org.json.JSONObject())
+
+    private fun calificar(t: Track, n: Int) {
+        val o = calificaciones(); if (n == 0) o.remove(t.uri) else o.put(t.uri, n)
+        prefs.edit().putString("calificaciones", o.toString()).apply()
+    }
+
+    private fun etiquetasProp(): org.json.JSONObject =
+        runCatching { org.json.JSONObject(prefs.getString("etiquetas_propias", "{}") ?: "{}") }.getOrDefault(org.json.JSONObject())
+
+    private fun etiquetasDe(t: Track): List<String> {
+        val o = etiquetasProp(); val out = mutableListOf<String>()
+        o.keys().forEach { k -> val a = o.optJSONArray(k) ?: return@forEach
+            for (i in 0 until a.length()) if (a.optString(i) == t.uri) { out += k; break } }
+        return out
+    }
+
+    private fun alternarEtiqueta(t: Track, tag: String) {
+        val o = etiquetasProp(); val a = o.optJSONArray(tag) ?: org.json.JSONArray()
+        val n = org.json.JSONArray(); var estaba = false
+        for (i in 0 until a.length()) if (a.optString(i) == t.uri) estaba = true else n.put(a.get(i))
+        if (!estaba) n.put(t.uri)
+        o.put(tag, n); prefs.edit().putString("etiquetas_propias", o.toString()).apply()
+    }
+
+    private fun showRateSheet(t: Track) {
+        val actual = calificaciones().optInt(t.uri, 0)
+        showChoiceSheet("Calificar «${t.title}»", null,
+            listOf("Sin calificar") + (1..5).map { "★".repeat(it) + "☆".repeat(5 - it) }, actual) { i ->
+            calificar(t, i); toast(if (i == 0) "Calificación quitada" else "Calificada con $i ★")
+        }
+    }
+
+    private fun showTagSheet(t: Track) {
+        val tags = etiquetasProp().keys().asSequence().toList().sorted()
+        val propias = etiquetasDe(t).toSet()
+        val sh = sheet().title("🏷 Etiquetas", t.title)
+        tags.forEach { tag -> sh.toggle("🏷", tag, null, checked = tag in propias) { alternarEtiqueta(t, tag) } }
+        sh.item("➕", "Nueva etiqueta…", "Por ejemplo: Gym, Coche, Dormir") {
+            val campo = android.widget.EditText(this).apply { hint = "Nombre"; setSingleLine(); setPadding(dp(20), dp(12), dp(20), dp(12)) }
+            dlg().setTitle("Nueva etiqueta").setView(campo).setNegativeButton("Cancelar", null)
+                .setPositiveButton("Crear y poner") { _, _ ->
+                    val n = campo.text.toString().trim().take(30)
+                    if (n.isNotBlank()) { alternarEtiqueta(t, n); toast("Etiqueta «$n» puesta") }
+                }.show()
+        }
+        sh.show()
+    }
+
+    private fun showRatingsTags() {
+        val cal = calificaciones()
+        val byUri = library.associateBy { it.uri }
+        fun conNota(min: Int) = cal.keys().asSequence().filter { cal.optInt(it) >= min }.mapNotNull { byUri[it] }.toList()
+        val sh = sheet().title("⭐ Calificaciones y etiquetas", "Mantén presionada una canción → Calificar o Etiquetas")
+            .section("Por estrellas")
+        listOf(5 to "Cinco estrellas", 4 to "Cuatro estrellas o más", 3 to "Tres estrellas o más").forEach { (n, nombre) ->
+            val l = conNota(n)
+            sh.item("★", nombre, "${l.size} canciones") { if (l.isEmpty()) toast("Todavía no hay canciones así") else playAndOpen(l.shuffled(), 0) }
+        }
+        val o = etiquetasProp()
+        val tags = o.keys().asSequence().toList().sorted()
+        if (tags.isNotEmpty()) sh.section("Mis etiquetas")
+        tags.forEach { tag ->
+            val a = o.optJSONArray(tag) ?: return@forEach
+            val l = (0 until a.length()).mapNotNull { byUri[a.optString(it)] }
+            sh.item("🏷", tag, "${l.size} canciones · toca para reproducir") {
+                if (l.isEmpty()) toast("Esa etiqueta no tiene canciones") else playAndOpen(l.shuffled(), 0)
+            }
+        }
+        sh.show()
     }
 
     private fun showDuplicates() {
