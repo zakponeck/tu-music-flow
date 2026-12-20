@@ -48,9 +48,17 @@ class AutoMediaService : MediaBrowserServiceCompat() {
         }
         sessionToken = session.sessionToken
         updateState()
+        ticker.postDelayed(tickRunnable, 1000)
+    }
+
+    private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tickRunnable = object : Runnable {
+        // Mantiene al día título, posición y botón play/pausa que muestra Android Auto.
+        override fun run() { runCatching { updateState() }; ticker.postDelayed(this, 1000) }
     }
 
     override fun onDestroy() {
+        ticker.removeCallbacks(tickRunnable)
         runCatching { executor.shutdownNow() }
         runCatching { session.isActive = false; session.release() }
         super.onDestroy()

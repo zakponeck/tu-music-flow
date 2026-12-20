@@ -35,6 +35,7 @@ import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.ListView
 import android.widget.HorizontalScrollView
 import android.widget.SeekBar
@@ -3666,70 +3667,123 @@ class MainActivity : AppCompatActivity() {
         sh.show()
     }
 
+    /** Modo coche: pantalla completa negra, botones enormes que se adaptan a cualquier pantalla y se actualiza solo. */
     private fun showCarMode() {
         val p = palette()
-        val col = android.widget.LinearLayout(this).apply {
+        val dlgCar = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val raiz = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(20)); setBackgroundColor(Color.BLACK)
+            setBackgroundColor(Color.BLACK); setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        val salir = Button(this).apply {
+            text = "✕  Salir del modo coche"; textSize = 16f; setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(p.surface) }
+            layoutParams = android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
+        }
+        val portada = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, 0)
         }
         val titulo = TextView(this).apply {
-            textSize = 30f; setTextColor(Color.WHITE); gravity = android.view.Gravity.CENTER
-            setTypeface(null, Typeface.BOLD); maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            textSize = 28f; setTextColor(Color.WHITE); gravity = android.view.Gravity.CENTER
+            setTypeface(null, Typeface.BOLD); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
         }
         val artista = TextView(this).apply {
-            textSize = 18f; setTextColor(p.soft); gravity = android.view.Gravity.CENTER; maxLines = 1
+            textSize = 17f; setTextColor(p.soft); gravity = android.view.Gravity.CENTER; maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        fun bigBtn(texto: String, onClick: () -> Unit) = Button(this).apply {
-            text = texto; textSize = 34f; minHeight = dp(110)
-            layoutParams = android.widget.LinearLayout.LayoutParams(0, dp(110), 1f)
-                .apply { setMargins(dp(6), dp(6), dp(6), dp(6)) }
-            background = GradientDrawable().apply {
-                cornerRadius = dp(24).toFloat(); setColor(p.surface)
-            }
-            setTextColor(Color.WHITE)
-            setOnClickListener { onClick() }
+        val tiempo = TextView(this).apply { textSize = 14f; setTextColor(p.soft); gravity = android.view.Gravity.CENTER }
+        val barra = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000; progressTintList = ColorStateList.valueOf(p.accent)
+            layoutParams = android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8))
+                .apply { topMargin = dp(8) }
         }
         lateinit var btnPlayCar: Button
+        fun fmt(ms: Int): String { val t = ms / 1000; return "%d:%02d".format(t / 60, t % 60) }
+        var uriMostrada: String? = "?"
         fun refreshCar() {
-            titulo.text = PlayerController.current?.title ?: "Elige una canción"
-            artista.text = PlayerController.current?.subtitle.orEmpty()
+            val t = PlayerController.current
+            titulo.text = t?.title ?: "Elige una canción"
+            artista.text = t?.subtitle.orEmpty()
             btnPlayCar.text = if (PlayerController.isPlaying) "⏸" else "▶"
+            val dur = PlayerController.durationMs; val pos = PlayerController.positionMs
+            barra.progress = if (dur > 0) (pos * 1000L / dur).toInt() else 0
+            tiempo.text = if (t?.isRadio == true) "📻 En vivo" else if (dur > 0) "${fmt(pos)} / ${fmt(dur)}" else ""
+            if (t?.uri != uriMostrada) { uriMostrada = t?.uri; ArtworkLoader.load(this, t, portada, 600) }
         }
-        val fila = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
-        fila.addView(bigBtn("⏮") { PlayerController.previous(); handler.postDelayed({ refreshCar() }, 350) })
-        btnPlayCar = bigBtn("▶") {
-            if (PlayerController.current == null && library.isNotEmpty()) {
-                playAndOpen(library, Random.nextInt(library.size))
-            } else PlayerController.toggle()
-            handler.postDelayed({ refreshCar() }, 350)
+        fun bigBtn(texto: String, pesoSp: Float = 38f, onClick: () -> Unit) = Button(this).apply {
+            text = texto; textSize = pesoSp; setTextColor(Color.WHITE); isAllCaps = false; includeFontPadding = false
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                .apply { setMargins(dp(5), dp(5), dp(5), dp(5)) }
+            background = GradientDrawable().apply { cornerRadius = dp(26).toFloat(); setColor(p.surface) }
+            setOnClickListener { onClick(); handler.postDelayed({ refreshCar() }, 300) }
         }
-        fila.addView(btnPlayCar)
-        fila.addView(bigBtn("⏭") { PlayerController.next(); handler.postDelayed({ refreshCar() }, 350) })
-        val fila2 = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
-        fila2.addView(bigBtn("🔀") {
+        fun fila(peso: Float) = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, peso)
+        }
+        val fila1 = fila(2f)
+        fila1.addView(bigBtn("⏮") { PlayerController.previous() })
+        btnPlayCar = bigBtn("▶", 46f) {
+            if (PlayerController.current == null && library.isNotEmpty()) playAndOpen(library, Random.nextInt(library.size))
+            else PlayerController.toggle()
+        }
+        btnPlayCar.background = GradientDrawable().apply { cornerRadius = dp(26).toFloat(); setColor(p.accent) }
+        btnPlayCar.layoutParams = (btnPlayCar.layoutParams as android.widget.LinearLayout.LayoutParams).apply { weight = 1.6f }
+        fila1.addView(btnPlayCar)
+        fila1.addView(bigBtn("⏭") { PlayerController.next() })
+        val fila2 = fila(1f)
+        fila2.addView(bigBtn("⏪ 15", 20f) { PlayerController.seekBy(-15000) })
+        fila2.addView(bigBtn("🔀", 26f) {
             PlayerController.shuffle = !PlayerController.shuffle
             toast(if (PlayerController.shuffle) "Aleatorio activado" else "Aleatorio apagado")
         })
-        fila2.addView(bigBtn("⭐") {
+        fila2.addView(bigBtn("⭐", 26f) {
             PlayerController.current?.let { t ->
-                if (store.isFavorite(t)) store.removeFrom(PlaylistStore.FAVORITES, t.uri)
-                else store.addFavorite(t)
+                if (store.isFavorite(t)) store.removeFrom(PlaylistStore.FAVORITES, t.uri) else store.addFavorite(t)
                 toast("Favorito actualizado ⭐")
             }
         })
-        fila2.addView(bigBtn("📻") { go(Tab.RADIO) })
-        col.addView(titulo); col.addView(artista); col.addView(fila); col.addView(fila2)
+        fila2.addView(bigBtn("15 ⏩", 20f) { PlayerController.seekBy(15000) })
+        val fila3 = fila(1f)
+        fila3.addView(bigBtn("📻 Radio", 20f) { dlgCar.dismiss(); go(Tab.RADIO) })
+        fila3.addView(bigBtn("🎲 Sorpresa", 20f) {
+            if (library.isNotEmpty()) playAndOpen(library, Random.nextInt(library.size))
+        })
+        val zonaArte = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER
+            layoutParams = android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 3f)
+        }
+        // La portada ocupa el alto disponible (cuadrada); se ajusta al medir.
+        zonaArte.addView(portada)
+        zonaArte.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            val lado = minOf(b - t, (r - l)) - dp(4)
+            val lpP = portada.layoutParams
+            if (lado > 0 && (lpP.width != lado || lpP.height != lado)) {
+                lpP.width = lado; lpP.height = lado; portada.layoutParams = lpP
+            }
+        }
+        val zonaTexto = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(8) }
+            addView(titulo); addView(artista); addView(barra); addView(tiempo)
+        }
+        raiz.addView(salir); raiz.addView(zonaArte); raiz.addView(zonaTexto)
+        raiz.addView(fila1); raiz.addView(fila2); raiz.addView(fila3)
+        dlgCar.setContentView(raiz)
+        dlgCar.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val tick = object : Runnable {
+            override fun run() {
+                if (!dlgCar.isShowing) return
+                refreshCar(); handler.postDelayed(this, 500)
+            }
+        }
+        salir.setOnClickListener { dlgCar.dismiss() }
+        dlgCar.setOnDismissListener { handler.removeCallbacks(tick) }
         refreshCar()
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        dlg().setTitle("🚗 Modo coche").setView(col)
-            .setPositiveButton("Salir") { _, _ ->
-                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            }
-            .setOnDismissListener {
-                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            }
-            .show()
+        dlgCar.show()
+        handler.postDelayed(tick, 500)
     }
 
     private fun showDuplicates() {
