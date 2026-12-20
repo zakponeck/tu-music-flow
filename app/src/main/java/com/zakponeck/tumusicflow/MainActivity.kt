@@ -466,15 +466,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun attachBaseContext(newBase: Context) {
         val p = newBase.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
-        if (p.getBoolean("letra_grande", false)) {
-            val config = android.content.res.Configuration(newBase.resources.configuration)
-            config.fontScale = 1.18f
-            super.attachBaseContext(newBase.createConfigurationContext(config))
-        } else super.attachBaseContext(newBase)
+        val config = android.content.res.Configuration(newBase.resources.configuration)
+        if (p.getBoolean("letra_grande", false)) config.fontScale = 1.18f
+        val idioma = p.getString("idioma", "es") ?: "es"
+        config.setLocale(java.util.Locale(idioma))
+        super.attachBaseContext(newBase.createConfigurationContext(config))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        com.zakponeck.tumusicflow.ui.Idioma.en = getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE).getString("idioma", "es") == "en"
+        com.zakponeck.tumusicflow.ui.Idioma.codigo =
+            getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE).getString("idioma", "es") ?: "es"
+        com.zakponeck.tumusicflow.ui.Idioma.en = com.zakponeck.tumusicflow.ui.Idioma.codigo == "en"
         // Si algo tumba la app, guardar el error para mostrarlo al volver (diagnóstico real).
         val previo = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { hilo, error ->
@@ -3694,7 +3696,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.28.0")
+        dlg().setTitle("Tu Music Flow v1.29.0")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\n👑 Creador: Brandon Alberto Mendoza Morales (zakponeck)\n✉ vargvikernes05@gmail.com\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo público: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
@@ -4244,11 +4246,16 @@ class MainActivity : AppCompatActivity() {
                     prefs.edit().putString("menu_principal", ids[i]).apply(); showSettings()
                 }
             }
-            .item("🌐", "Idioma / Language", "Español · English", trailing = if (com.zakponeck.tumusicflow.ui.Idioma.en) "English" else "Español") {
-                showChoiceSheet("Idioma / Language", "Los menús y avisos principales cambian; algunas pantallas siguen en español.",
-                    listOf("Español", "English"), if (com.zakponeck.tumusicflow.ui.Idioma.en) 1 else 0) { i ->
-                    prefs.edit().putString("idioma", if (i == 1) "en" else "es").apply()
-                    com.zakponeck.tumusicflow.ui.Idioma.en = i == 1
+            .item("🌐", "Idioma / Language", "Español · English · Português · Polski · Français",
+                trailing = mapOf("es" to "Español", "en" to "English", "pt" to "Português",
+                    "pl" to "Polski", "fr" to "Français")[com.zakponeck.tumusicflow.ui.Idioma.codigo] ?: "Español") {
+                val codigos = listOf("es", "en", "pt", "pl", "fr")
+                showChoiceSheet("Idioma / Language", "Menús principales en 5 idiomas; textos largos pueden seguir en español.",
+                    listOf("Español", "English", "Português", "Polski", "Français"),
+                    codigos.indexOf(com.zakponeck.tumusicflow.ui.Idioma.codigo).coerceAtLeast(0)) { i ->
+                    prefs.edit().putString("idioma", codigos[i]).apply()
+                    com.zakponeck.tumusicflow.ui.Idioma.codigo = codigos[i]
+                    com.zakponeck.tumusicflow.ui.Idioma.en = codigos[i] == "en"
                     recreate()
                 }
             }

@@ -3,16 +3,49 @@ package com.zakponeck.tumusicflow.ui
 /** Traducción español → inglés de menús y avisos. Lo que no está en el diccionario queda en español. */
 object Idioma {
     @Volatile var en = false
+    @Volatile var codigo = "es"
 
     private val prefijo = Regex("^([^\\p{L}\\p{N}]*)(.*)$", RegexOption.DOT_MATCHES_ALL)
 
     fun t(s: String): String {
-        if (!en || s.isEmpty()) return s
-        MAPA[s]?.let { return it }
+        if (s.isEmpty() || codigo == "es") return s
+        val mapa = when (codigo) { "pt" -> MAPA_PT; "pl" -> MAPA_PL; "fr" -> MAPA_FR; else -> MAPA }
+        mapa[s]?.let { return it }
         val m = prefijo.find(s) ?: return s
         val (pre, resto) = m.destructured
-        return MAPA[resto]?.let { pre + it } ?: s
+        return mapa[resto]?.let { pre + it } ?: MAPA[resto]?.let { pre + it } ?: s
     }
+
+    private val MAPA_PT: Map<String, String> = mapOf(
+        "Inicio" to "Início", "Música" to "Música", "Biblioteca" to "Biblioteca", "Buscar" to "Buscar",
+        "Ajustes" to "Ajustes", "Categorías" to "Categorias", "Listas" to "Listas", "Videos" to "Vídeos",
+        "Nubes" to "Nuvem", "Favoritos" to "Favoritos", "Géneros" to "Gêneros", "Artistas" to "Artistas",
+        "Álbumes" to "Álbuns", "Carpetas" to "Pastas", "Nueva lista" to "Nova lista",
+        "Ecualizador y efectos" to "Equalizador e efeitos", "Reproducción" to "Reprodução",
+        "Compartir" to "Compartilhar", "Cancelar" to "Cancelar", "Borrar" to "Excluir",
+        "Agregar a Favoritos" to "Adicionar aos Favoritos", "Quitar de Favoritos" to "Remover dos Favoritos",
+        "Elige una canción primero" to "Escolha uma música primeiro", "Tema" to "Tema",
+        "Personalizar inicio" to "Personalizar início", "Copia de seguridad" to "Backup")
+    private val MAPA_PL: Map<String, String> = mapOf(
+        "Inicio" to "Start", "Música" to "Muzyka", "Biblioteca" to "Biblioteka", "Buscar" to "Szukaj",
+        "Ajustes" to "Ustawienia", "Categorías" to "Kategorie", "Listas" to "Playlisty", "Videos" to "Wideo",
+        "Nubes" to "Chmura", "Favoritos" to "Ulubione", "Géneros" to "Gatunki", "Artistas" to "Artyści",
+        "Álbumes" to "Albumy", "Carpetas" to "Foldery", "Nueva lista" to "Nowa playlista",
+        "Ecualizador y efectos" to "Korektor i efekty", "Reproducción" to "Odtwarzanie",
+        "Compartir" to "Udostępnij", "Cancelar" to "Anuluj", "Borrar" to "Usuń",
+        "Agregar a Favoritos" to "Dodaj do ulubionych", "Quitar de Favoritos" to "Usuń z ulubionych",
+        "Elige una canción primero" to "Najpierw wybierz utwór", "Tema" to "Motyw",
+        "Personalizar inicio" to "Dostosuj start", "Copia de seguridad" to "Kopia zapasowa")
+    private val MAPA_FR: Map<String, String> = mapOf(
+        "Inicio" to "Accueil", "Música" to "Musique", "Biblioteca" to "Bibliothèque", "Buscar" to "Rechercher",
+        "Ajustes" to "Réglages", "Categorías" to "Catégories", "Listas" to "Listes", "Videos" to "Vidéos",
+        "Nubes" to "Cloud", "Favoritos" to "Favoris", "Géneros" to "Genres", "Artistas" to "Artistes",
+        "Álbumes" to "Albums", "Carpetas" to "Dossiers", "Nueva lista" to "Nouvelle liste",
+        "Ecualizador y efectos" to "Égaliseur et effets", "Reproducción" to "Lecture",
+        "Compartir" to "Partager", "Cancelar" to "Annuler", "Borrar" to "Supprimer",
+        "Agregar a Favoritos" to "Ajouter aux favoris", "Quitar de Favoritos" to "Retirer des favoris",
+        "Elige una canción primero" to "Choisissez d'abord une chanson", "Tema" to "Thème",
+        "Personalizar inicio" to "Personnaliser l'accueil", "Copia de seguridad" to "Sauvegarde")
 
     private val MAPA: Map<String, String> = mapOf(
         // navegación

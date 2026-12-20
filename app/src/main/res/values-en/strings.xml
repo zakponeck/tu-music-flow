@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tab_biblioteca">Library</string>
+    <string name="tab_listas">Playlists</string>
+    <string name="buscar">Search song, artist or station…</string>
+    <string name="nueva_lista">＋ Playlist</string>
+    <string name="importar_m3u">Import M3U</string>
+    <string name="favoritos">⭐ Favorites</string>
+    <string name="sin_canciones">No music found on this phone.\nCheck audio permission or copy songs to Music.</string>
+    <string name="sin_listas">No playlists yet. Create one with ＋ Playlist\nand long-press a song to add it to Favorites.</string>
+    <string name="reproduciendo_nada">Pick a song or station 🎵</string>
+    <string name="permiso_denegado">Without audio permission I cannot read local music. Radio still works.</string>
+    <string name="agregada_favoritos">Added to Favorites ⭐</string>
+    <string name="nombre_lista">Playlist name</string>
+    <string name="crear">Create</string>
+    <string name="cancelar">Cancel</string>
+    <string name="lista_creada">Playlist created</string>
+    <string name="error_reproducir">Could not play.</string>
+    <string name="error_local">Could not play this local file. It may be damaged or unsupported; it is not your connection.</string>
+    <string name="error_radio">Could not connect to this radio station. Check your connection or try another.</string>
+    <string name="radio_en_vivo">Live radio</string>
+    <string name="notif_canal">Playback</string>
+    <string name="widget_descripcion">Current song and Tu Music Flow controls</string>
+    <string name="atajo_aleatorio">Shuffle</string>
+    <string name="atajo_aleatorio_largo">Play everything shuffled</string>
+    <string name="atajo_favoritos">Favorites</string>
+    <string name="atajo_favoritos_largo">Play my favorites</string>
+    <string name="atajo_album">Last album</string>
+    <string name="atajo_album_largo">Continue with last album</string>
+    <string name="tile_nombre">Music</string>
+</resources>

@@ -11,8 +11,8 @@ android {
         applicationId = "com.zakponeck.tumusicflow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 50
-        versionName = "1.28.0"
+        versionCode = 51
+        versionName = "1.29.0"
     }
 
     // Firma consistente: en Actions llega por secretos (TMF_KEYSTORE_*); sin eso, debug efímero local.
@@ -64,6 +64,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1") // PlayerView video (Apache-2.0)
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1") // streams HLS (Apache-2.0)
     implementation("androidx.media3:media3-exoplayer-rtsp:1.5.1") // canales IPTV RTSP del usuario (Apache-2.0)
+    implementation("androidx.media3:media3-exoplayer-dash:1.5.1") // IPTV DASH .mpd (Apache-2.0)
     implementation("androidx.media3:media3-extractor:1.5.1") // MKV/WebM/AVI/MP4/MOV y subtítulos SRT/VTT (Apache-2.0)
     // Chromecast Cast SDK (gratis, receptor por defecto) + botón Cast
     implementation("com.google.android.gms:play-services-cast-framework:21.5.0")

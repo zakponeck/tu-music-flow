@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tab_biblioteca">Biblioteka</string>
+    <string name="tab_listas">Playlisty</string>
+    <string name="buscar">Szukaj utworu, artysty lub stacji…</string>
+    <string name="nueva_lista">＋ Playlista</string>
+    <string name="importar_m3u">Importuj M3U</string>
+    <string name="favoritos">⭐ Ulubione</string>
+    <string name="sin_canciones">Nie znaleziono muzyki.\nSprawdź uprawnienie audio.</string>
+    <string name="sin_listas">Brak playlist. Utwórz ＋ Playlista.</string>
+    <string name="reproduciendo_nada">Wybierz utwór lub stację 🎵</string>
+    <string name="permiso_denegado">Bez uprawnienia audio nie czytam muzyki. Radio działa.</string>
+    <string name="agregada_favoritos">Dodano do ulubionych ⭐</string>
+    <string name="nombre_lista">Nazwa playlisty</string>
+    <string name="crear">Utwórz</string>
+    <string name="cancelar">Anuluj</string>
+    <string name="lista_creada">Playlista utworzona</string>
+    <string name="error_reproducir">Nie można odtworzyć.</string>
+    <string name="error_local">Plik uszkodzony lub nieobsługiwany; to nie połączenie.</string>
+    <string name="error_radio">Nie połączono ze stacją. Sprawdź połączenie.</string>
+    <string name="radio_en_vivo">Radio na żywo</string>
+    <string name="notif_canal">Odtwarzanie</string>
+    <string name="widget_descripcion">Bieżący utwór i sterowanie</string>
+    <string name="atajo_aleatorio">Losowo</string>
+    <string name="atajo_aleatorio_largo">Odtwarzaj wszystko losowo</string>
+    <string name="atajo_favoritos">Ulubione</string>
+    <string name="atajo_favoritos_largo">Odtwarzaj ulubione</string>
+    <string name="atajo_album">Ostatni album</string>
+    <string name="atajo_album_largo">Kontynuuj ostatni album</string>
+    <string name="tile_nombre">Muzyka</string>
+</resources>

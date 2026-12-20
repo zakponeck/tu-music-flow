@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tab_biblioteca">Biblioteca</string>
+    <string name="tab_listas">Listas</string>
+    <string name="buscar">Buscar música, artista ou estação…</string>
+    <string name="nueva_lista">＋ Lista</string>
+    <string name="importar_m3u">Importar M3U</string>
+    <string name="favoritos">⭐ Favoritos</string>
+    <string name="sin_canciones">Nenhuma música encontrada.\nVerifique a permissão de áudio.</string>
+    <string name="sin_listas">Ainda sem listas. Crie uma com ＋ Lista.</string>
+    <string name="reproduciendo_nada">Escolha uma música ou estação 🎵</string>
+    <string name="permiso_denegado">Sem permissão de áudio não leio sua música local. O rádio funciona.</string>
+    <string name="agregada_favoritos">Adicionada aos Favoritos ⭐</string>
+    <string name="nombre_lista">Nome da lista</string>
+    <string name="crear">Criar</string>
+    <string name="cancelar">Cancelar</string>
+    <string name="lista_creada">Lista criada</string>
+    <string name="error_reproducir">Não foi possível reproduzir.</string>
+    <string name="error_local">Arquivo local danificado ou não suportado; não é sua conexão.</string>
+    <string name="error_radio">Não conectou à estação. Verifique sua conexão.</string>
+    <string name="radio_en_vivo">Rádio ao vivo</string>
+    <string name="notif_canal">Reprodução</string>
+    <string name="widget_descripcion">Música atual e controles</string>
+    <string name="atajo_aleatorio">Aleatório</string>
+    <string name="atajo_aleatorio_largo">Tocar tudo aleatório</string>
+    <string name="atajo_favoritos">Favoritos</string>
+    <string name="atajo_favoritos_largo">Tocar meus favoritos</string>
+    <string name="atajo_album">Último álbum</string>
+    <string name="atajo_album_largo">Continuar último álbum</string>
+    <string name="tile_nombre">Música</string>
+</resources>
