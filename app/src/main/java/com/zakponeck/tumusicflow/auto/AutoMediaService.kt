@@ -14,7 +14,7 @@ import com.zakponeck.tumusicflow.data.Track
 import com.zakponeck.tumusicflow.player.PlayerController
 import java.util.concurrent.Executors
 
-/** Android Auto básico: explorar canciones/radios y controlar la reproducción. Sin Spotify. */
+/** Android Auto: canciones, álbumes, artistas, géneros, carpetas y radio. Sin Spotify. */
 class AutoMediaService : MediaBrowserServiceCompat() {
     private lateinit var session: MediaSessionCompat
     private val executor = Executors.newSingleThreadExecutor()
@@ -34,13 +34,26 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                     if (mediaId != null) playMediaId(mediaId)
                 }
                 override fun onPlayFromSearch(query: String?, extras: Bundle?) {
-                    val q = query.orEmpty().trim().lowercase()
+                    val q = sinAcentos(query.orEmpty().trim())
                     executor.execute {
                         loadAll()
-                        val found = (songs + radios).firstOrNull {
-                            q.isBlank() || it.title.lowercase().contains(q) || it.artist.lowercase().contains(q)
+                        val found = (songs + radios).filter {
+                            q.isBlank() || sinAcentos(it.title).contains(q) ||
+                                sinAcentos(it.artist).contains(q) || sinAcentos(it.album).contains(q)
                         }
-                        if (found != null) playTrack(found)
+                        if (found.isNotEmpty()) {
+                            android.os.Handler(mainLooper).post {
+                                PlayerController.playQueue(this@AutoMediaService, found.take(200), 0)
+                                updateState()
+                            }
+                        }
+                    }
+                }
+                override fun onStop() { if (PlayerController.isPlaying) PlayerController.toggle(); updateState() }
+                override fun onSkipToQueueItem(id: Long) {
+                    val pos = id.toInt()
+                    if (pos in PlayerController.queue.indices) {
+                        PlayerController.playAt(pos); updateState()
                     }
                 }
             })
@@ -63,17 +76,52 @@ class AutoMediaService : MediaBrowserServiceCompat() {
         result.detach()
         executor.execute {
             val items = mutableListOf<MediaBrowserCompat.MediaItem>()
-            when (parentId) {
-                ROOT -> {
+            when {
+                parentId == ROOT -> {
                     items += browsable(SONGS, "Canciones", "Tu música local")
+                    items += browsable(ALBUMS, "Álbumes", "Por álbum")
+                    items += browsable(ARTISTS, "Artistas", "Por artista")
+                    items += browsable(GENRES, "Géneros", "Por género")
+                    items += browsable(FOLDERS, "Carpetas", "Por carpeta")
                     items += browsable(RADIOS, "Radio", "Estaciones incluidas")
                 }
-                SONGS -> { loadAll(); songs.take(500).forEach { items += playable("song:" + it.uri, it) } }
-                RADIOS -> { loadAll(); radios.forEach { items += playable("radio:" + it.uri, it) } }
+                parentId == SONGS -> { loadAll(); songs.take(500).forEach { items += playable("song:" + it.uri, it) } }
+                parentId == RADIOS -> { loadAll(); radios.forEach { items += playable("radio:" + it.uri, it) } }
+                parentId in listOf(ALBUMS, ARTISTS, GENRES, FOLDERS) -> {
+                    loadAll()
+                    groupValues(parentId).take(300).forEach { (value, count, cover) ->
+                        items += browsable("group:$parentId:$value", value, "$count canciones", cover)
+                    }
+                }
+                parentId.startsWith("group:") -> {
+                    loadAll()
+                    val rest = parentId.removePrefix("group:")
+                    val kind = rest.substringBefore(':')
+                    val value = rest.substringAfter(':', "")
+                    songs.filter { groupKey(kind, it) == value }
+                        .sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber }, { it.title.lowercase() }))
+                        .take(500).forEach { items += playable("song:" + it.uri, it) }
+                }
             }
             result.sendResult(items)
         }
     }
+
+    private fun sinAcentos(text: String): String =
+        java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+
+    private fun groupKey(kind: String, t: Track): String = when (kind) {
+        ALBUMS -> t.album.ifBlank { "Álbum desconocido" }
+        ARTISTS -> t.artist.ifBlank { "Artista desconocido" }
+        GENRES -> t.genre.ifBlank { "Sin género" }
+        else -> t.folder.ifBlank { "Sin carpeta" }
+    }
+
+    private fun groupValues(kind: String): List<Triple<String, Int, Track?>> =
+        songs.groupBy { groupKey(kind, it) }
+            .map { (value, list) -> Triple(value, list.size, list.firstOrNull { it.albumId > 0 }) }
+            .sortedBy { it.first.lowercase() }
 
     private fun loadAll() {
         if (songs.isEmpty()) songs = runCatching { MusicRepository.loadLocalMusic(this) }.getOrDefault(emptyList())
@@ -100,6 +148,14 @@ class AutoMediaService : MediaBrowserServiceCompat() {
     }
 
     private fun updateState() {
+        runCatching {
+            session.setQueueTitle("Cola de Tu Music Flow")
+            session.setQueue(PlayerController.queue.take(100).mapIndexed { i, t ->
+                MediaSessionCompat.QueueItem(
+                    MediaDescriptionCompat.Builder().setMediaId(i.toString())
+                        .setTitle(t.title).setSubtitle(t.artist).build(), i.toLong())
+            })
+        }
         val track = PlayerController.current
         if (track != null) {
             session.setMetadata(
@@ -109,6 +165,10 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                     .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, track.artist)
                     .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, track.album)
                     .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, track.durationMs)
+                    .apply {
+                        if (track.albumId > 0) putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI,
+                            "content://media/external/audio/albumart/${track.albumId}")
+                    }
                     .build()
             )
         }
@@ -118,7 +178,8 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                     PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
                         PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
                         PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or PlaybackStateCompat.ACTION_SEEK_TO or
-                        PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH
+                        PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH or
+                        PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM or PlaybackStateCompat.ACTION_STOP
                 )
                 .setState(
                     if (PlayerController.isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
@@ -129,9 +190,11 @@ class AutoMediaService : MediaBrowserServiceCompat() {
         )
     }
 
-    private fun browsable(id: String, title: String, subtitle: String): MediaBrowserCompat.MediaItem {
-        val desc = MediaDescriptionCompat.Builder().setMediaId(id).setTitle(title).setSubtitle(subtitle).build()
-        return MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_BROWSABLE)
+    private fun browsable(id: String, title: String, subtitle: String, cover: Track? = null): MediaBrowserCompat.MediaItem {
+        val builder = MediaDescriptionCompat.Builder().setMediaId(id).setTitle(title).setSubtitle(subtitle)
+        if (cover != null && cover.albumId > 0)
+            builder.setIconUri(Uri.parse("content://media/external/audio/albumart/${cover.albumId}"))
+        return MediaBrowserCompat.MediaItem(builder.build(), MediaBrowserCompat.MediaItem.FLAG_BROWSABLE)
     }
 
     private fun playable(id: String, track: Track): MediaBrowserCompat.MediaItem {
@@ -139,6 +202,10 @@ class AutoMediaService : MediaBrowserServiceCompat() {
             .setMediaId(id).setTitle(track.title)
             .setSubtitle(track.subtitle)
             .setMediaUri(Uri.parse(track.uri))
+            .apply {
+                if (track.albumId > 0)
+                    setIconUri(Uri.parse("content://media/external/audio/albumart/${track.albumId}"))
+            }
             .build()
         return MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE)
     }
@@ -147,5 +214,9 @@ class AutoMediaService : MediaBrowserServiceCompat() {
         private const val ROOT = "root"
         private const val SONGS = "songs"
         private const val RADIOS = "radios"
+        private const val ALBUMS = "albums"
+        private const val ARTISTS = "artists"
+        private const val GENRES = "genres"
+        private const val FOLDERS = "folders"
     }
 }

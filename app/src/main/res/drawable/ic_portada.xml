@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder de caratula con el logo nuevo (onda + play) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="72dp" android:height="72dp"
     android:viewportWidth="72" android:viewportHeight="72">
     <path android:fillColor="#141B30" android:pathData="M0,0h72v72h-72z"/>
-    <path android:pathData="M24,30 L24,42" android:strokeWidth="5" android:strokeColor="#4FC3F7" android:strokeLineCap="round"/>
-    <path android:pathData="M36,22 L36,50" android:strokeWidth="5" android:strokeColor="#FFFFFF" android:strokeLineCap="round"/>
-    <path android:pathData="M48,28 L48,44" android:strokeWidth="5" android:strokeColor="#4FC3F7" android:strokeLineCap="round"/>
+    <path android:pathData="M14,30 L14,42" android:strokeWidth="4.5" android:strokeColor="#38BDF8" android:strokeLineCap="round"/>
+    <path android:pathData="M22,25 L22,47" android:strokeWidth="4.5" android:strokeColor="#22D3EE" android:strokeLineCap="round"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M30,24 L30,48 Q30,51 32.5,49.5 L47,38 Q49,36 47,34 L32.5,22.5 Q30,21 30,24 Z"/>
+    <path android:pathData="M53,27 L53,45" android:strokeWidth="4.5" android:strokeColor="#A78BFA" android:strokeLineCap="round"/>
+    <path android:pathData="M61,32 L61,40" android:strokeWidth="4.5" android:strokeColor="#F472B6" android:strokeLineCap="round"/>
 </vector>

@@ -37,6 +37,42 @@ class PlaybackService : Service() {
     private val artExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     @Volatile private var cachedArtKey: String? = null
     @Volatile private var cachedArt: Bitmap? = null
+    // Gestos con pantalla apagada + Wear OS (vía MediaSession).
+    private var sensorManager: android.hardware.SensorManager? = null
+    private var proximityNear = false
+    private var lastWaveMs = 0L
+    private var mediaButtonClicks = 0
+    private var mediaButtonFirstMs = 0L
+    private val gestureHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val proximityListener = object : android.hardware.SensorEventListener {
+        override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+        override fun onSensorChanged(e: android.hardware.SensorEvent) {
+            val max = e.sensor.maximumRange
+            val near = e.values.firstOrNull()?.let { it < max } ?: return
+            // Ola: tapar y destapar el sensor de proximidad con la pantalla apagada.
+            if (proximityNear && !near) {
+                val now = System.currentTimeMillis()
+                val prefs = getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
+                if (prefs.getBoolean("gestos_pantalla_apagada", false) && PlayerController.current != null) {
+                    if (now - lastWaveMs in 250..900) { lastWaveMs = 0L; PlayerController.toggle() }
+                    else { lastWaveMs = now; gestureHandler.postDelayed({
+                        if (lastWaveMs == now) { lastWaveMs = 0L; PlayerController.next() }
+                    }, 950) }
+                }
+            }
+            proximityNear = near
+        }
+    }
+    private fun updateProximityGesture() {
+        val prefs = getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
+        val want = prefs.getBoolean("gestos_pantalla_apagada", false)
+        val sm = sensorManager ?: (getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager)
+            .also { sensorManager = it }
+        val sensor = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY)
+        if (sm == null || sensor == null) return
+        sm.unregisterListener(proximityListener)
+        if (want) sm.registerListener(proximityListener, sensor, android.hardware.SensorManager.SENSOR_DELAY_NORMAL)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -50,12 +86,62 @@ class PlaybackService : Service() {
                 override fun onSkipToPrevious() = PlayerController.previous()
                 override fun onSeekTo(pos: Long) = PlayerController.seekTo(pos.toInt())
                 override fun onStop() { if (PlayerController.isPlaying) PlayerController.toggle() }
+                override fun onSkipToQueueItem(id: Long) {
+                    // Wear OS / Android Auto pueden saltar a un elemento de la cola.
+                    val pos = id.toInt()
+                    if (pos in PlayerController.queue.indices) PlayerController.playAt(pos)
+                }
+                override fun onCustomAction(action: String?, extras: android.os.Bundle?) {
+                    when (action) {
+                        ACTION_WEAR_NEXT -> PlayerController.next()
+                        ACTION_WEAR_PREVIOUS -> PlayerController.previous()
+                        ACTION_WEAR_TOGGLE -> PlayerController.toggle()
+                    }
+                }
+                override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
+                    val prefs = getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
+                    if (!prefs.getBoolean("gestos_pantalla_apagada", false))
+                        return super.onMediaButtonEvent(mediaButtonEvent)
+                    val event = if (Build.VERSION.SDK_INT >= 33)
+                        mediaButtonEvent?.getParcelableExtra(Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java)
+                    else @Suppress("DEPRECATION") mediaButtonEvent?.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                    if (event == null || event.action != android.view.KeyEvent.ACTION_DOWN) return true
+                    when (event.keyCode) {
+                        android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> PlayerController.next()
+                        android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> PlayerController.previous()
+                        android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> if (!PlayerController.isPlaying) PlayerController.toggle()
+                        android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> if (PlayerController.isPlaying) PlayerController.toggle()
+                        android.view.KeyEvent.KEYCODE_HEADSETHOOK,
+                        android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                            // 1 toque play/pausa, 2 siguiente, 3 anterior (audífonos, pantalla apagada).
+                            val now = System.currentTimeMillis()
+                            if (now - mediaButtonFirstMs > 650) { mediaButtonClicks = 0; mediaButtonFirstMs = now }
+                            mediaButtonClicks++
+                            val clicks = mediaButtonClicks
+                            gestureHandler.postDelayed({
+                                if (mediaButtonClicks == clicks) {
+                                    mediaButtonClicks = 0
+                                    when (clicks) {
+                                        1 -> PlayerController.toggle()
+                                        2 -> PlayerController.next()
+                                        else -> PlayerController.previous()
+                                    }
+                                }
+                            }, 680)
+                        }
+                        else -> return super.onMediaButtonEvent(mediaButtonEvent)
+                    }
+                    return true
+                }
             })
+            // Cola visible para Wear OS / Android Auto.
+            runCatching { setQueueTitle("Cola de Tu Music Flow") }
             isActive = true
         }
     }
 
     override fun onDestroy() {
+        runCatching { sensorManager?.unregisterListener(proximityListener) }
         runCatching { artExecutor.shutdownNow() }
         runCatching { mediaSession?.isActive = false; mediaSession?.release() }
         mediaSession = null
@@ -100,6 +186,7 @@ class PlaybackService : Service() {
                 }
             }
         }
+        updateProximityGesture()
         updateMediaSession(title, artist, album, duration, position, playing, art)
         val notification = buildNotification(title, subtitle, playing, position, duration, art)
         // Android 12+ puede negar pasar a primer plano desde segundo plano: no tumbar la app.
@@ -129,6 +216,15 @@ class PlaybackService : Service() {
         duration: Long, position: Long, playing: Boolean, art: Bitmap?
     ) {
         val session = mediaSession ?: return
+        runCatching {
+            val queueItems = PlayerController.queue.take(100).mapIndexed { i, t ->
+                android.support.v4.media.session.MediaSessionCompat.QueueItem(
+                    android.support.v4.media.MediaDescriptionCompat.Builder()
+                        .setMediaId(i.toString()).setTitle(t.title)
+                        .setSubtitle(t.artist).setDescription(t.album).build(), i.toLong())
+            }
+            session.setQueue(queueItems)
+        }
         session.setMetadata(
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
@@ -145,8 +241,12 @@ class PlaybackService : Service() {
                         PlaybackStateCompat.ACTION_PLAY_PAUSE or
                         PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
                         PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                        PlaybackStateCompat.ACTION_SEEK_TO or PlaybackStateCompat.ACTION_STOP
+                        PlaybackStateCompat.ACTION_SEEK_TO or PlaybackStateCompat.ACTION_STOP or
+                        PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM
                 )
+                .addCustomAction(ACTION_WEAR_TOGGLE, "Reproducir o pausar", android.R.drawable.ic_media_play)
+                .addCustomAction(ACTION_WEAR_NEXT, "Siguiente", android.R.drawable.ic_media_next)
+                .addCustomAction(ACTION_WEAR_PREVIOUS, "Anterior", android.R.drawable.ic_media_previous)
                 .setState(
                     if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
                     position, if (playing) PlayerController.speed else 0f, SystemClock.elapsedRealtime()
@@ -242,6 +342,9 @@ class PlaybackService : Service() {
         const val ACTION_TOGGLE = "com.zakponeck.tumusicflow.TOGGLE"
         const val ACTION_NEXT = "com.zakponeck.tumusicflow.NEXT"
         const val ACTION_PREVIOUS = "com.zakponeck.tumusicflow.PREVIOUS"
+        const val ACTION_WEAR_TOGGLE = "com.zakponeck.tumusicflow.WEAR_TOGGLE"
+        const val ACTION_WEAR_NEXT = "com.zakponeck.tumusicflow.WEAR_NEXT"
+        const val ACTION_WEAR_PREVIOUS = "com.zakponeck.tumusicflow.WEAR_PREVIOUS"
 
         @Volatile private var lastRefreshKey: String? = null
         @Volatile private var lastRefreshMs: Long = 0L

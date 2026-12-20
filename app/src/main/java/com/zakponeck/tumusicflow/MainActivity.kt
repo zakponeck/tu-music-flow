@@ -137,6 +137,8 @@ class MainActivity : AppCompatActivity() {
     private var mostPlayedCacheKey: String? = null
     private var mostPlayedCache: List<Track> = emptyList()
     private var libraryVersion = 0
+    private var searchNormVersion = -1
+    private var searchNormCache: Map<String, String> = emptyMap()
     private var sortedCacheKey: String? = null
     private var sortedCache: List<Track> = emptyList()
     private val categorySummaryCache = mutableMapOf<Category, List<Triple<String, Int, Track?>>>()
@@ -273,6 +275,19 @@ class MainActivity : AppCompatActivity() {
     private val importPlaylists = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isNotEmpty()) importPlaylistFiles(uris.take(20))
+    }
+
+    // Carpeta offline elegida por el usuario (SAF): permiso persistente de lectura/escritura.
+    private val pickOfflineFolder = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        runCatching {
+            contentResolver.takePersistableUriPermission(uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        prefs.edit().putString("carpeta_offline_uri", uri.toString()).apply()
+        toast("Carpeta offline guardada 📁")
+        showOfflineFolder()
     }
 
     private val importLyrics = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -562,7 +577,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnSiguiente).setOnClickListener { PlayerController.next() }
         seek.isEnabled = false
         searchBox.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) { refresh() }
+            private val pending = Runnable { refresh() }
+            override fun afterTextChanged(s: Editable?) {
+                // Debounce: no refiltrar miles de canciones en cada tecla.
+                handler.removeCallbacks(pending); handler.postDelayed(pending, 180)
+            }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
@@ -2892,7 +2911,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 if (archivosSinListas > 0) lineas += "• $archivosSinListas archivo(s) sin listas válidas"
-                if (lineas.isEmpty()) lineas += "No se encontró ninguna lista válida (M3U, PLS o XSPF)."
+                if (lineas.isEmpty()) lineas += "No se encontró ninguna lista válida (M3U, PLS, XSPF, iTunes, Rekordbox o Musicolet)."
                 if (snapshotLibrary.isEmpty()) lineas += "\nOjo: tu biblioteca aún no cargaba; las rutas locales no se pudieron emparejar."
                 dlg().setTitle("📥 Importar listas")
                     .setMessage(lineas.joinToString("\n"))
@@ -3113,14 +3132,19 @@ class MainActivity : AppCompatActivity() {
             MenuEntry("📻", "Canción de la radio", "Metadatos ICY") { showRadioSong() },
             MenuEntry("📥", "Importar M3U", "Agrega estaciones") { importM3u.launch(arrayOf("*/*")) },
             MenuEntry("☁", "Nubes", "Drive, Dropbox, OneDrive…") { showClouds() },
+            MenuEntry("🖥", "Servidores de música", "Subsonic, Jellyfin o Plex tuyos") { showMediaServers() },
+            MenuEntry("📁", "Carpeta offline", "Descarga nube/servidor a tu carpeta") { showOfflineFolder() },
             MenuEntry("📺", "Enviar a Chromecast") { showCast() },
             MenuEntry("📺", "Enviar por DLNA", "Televisor o receptor en tu Wi-Fi") { showDlna() },
             MenuEntry("🎙", "Podcast y audiolibros") { showPodcasts() })),
         Triple("🧰", "Herramientas", listOf(
             MenuEntry("➕", "Nueva lista") { askNewPlaylist() },
-            MenuEntry("📥", "Importar listas", "M3U, PLS o XSPF de otro reproductor") { importPlaylists.launch(arrayOf("*/*")) },
+            MenuEntry("📥", "Importar listas", "M3U, PLS, XSPF, iTunes, Rekordbox o Musicolet") { importPlaylists.launch(arrayOf("*/*")) },
             MenuEntry("⏰", "Alarma musical") { showAlarm() },
             MenuEntry("🧹", "Duplicados") { showDuplicates() },
+            MenuEntry("🎤", "Editor karaoke", "Sincroniza tu .lrc línea y palabra") { showKaraokeEditor() },
+            MenuEntry("⌚", "Wear OS y gestos", "Reloj, audífonos y pantalla apagada") { showWearGestures() },
+            MenuEntry("🎧", "USB DAC bit-perfect", "Android 14+, mejor esfuerzo") { showUsbDac() },
             MenuEntry("ℹ", "Datos de la canción actual") { PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero") })),
         Triple("⚙", "Ajustes y apariencia", listOf(
             MenuEntry("⚙", "Personalización", "Tema, inicio, caché") { showSettings() },
@@ -3159,6 +3183,8 @@ class MainActivity : AppCompatActivity() {
             .item("📻", "Radio") { go(Tab.RADIO) }
             .item("🎬", "Videos") { go(Tab.VIDEOS) }
             .item("☁", "Nubes", "Drive, Dropbox, OneDrive, Box, pCloud, WebDAV") { showClouds() }
+            .item("🖥", "Servidores de música", "Subsonic/Navidrome, Jellyfin, Plex") { showMediaServers() }
+            .item("📁", "Carpeta offline", "Tu carpeta para descargas sin internet") { showOfflineFolder() }
             .item("⏭", "Cola siguiente", "${PlayerController.queue.size} canciones") { go(Tab.COLA) }
             .section("Explorar")
             .item("🎸", "Géneros") { goCategory(Category.GENEROS) }
@@ -3188,10 +3214,13 @@ class MainActivity : AppCompatActivity() {
             .item("🚗", "Modo coche", "Botones grandes") { showCarMode() }
             .item("📺", "Enviar a Chromecast", "Música, video o radio") { showCast() }
             .item("📺", "Enviar por DLNA", "Televisor o receptor en tu Wi-Fi") { showDlna() }
-            .item("📥", "Importar listas", "M3U, PLS o XSPF de otro reproductor") { importPlaylists.launch(arrayOf("*/*")) }
+            .item("📥", "Importar listas", "M3U, PLS, XSPF, iTunes, Rekordbox o Musicolet") { importPlaylists.launch(arrayOf("*/*")) }
             .item("🎨", "Personalizar reproductor", "Visualizador, fondo, botones, animaciones") { showPlayerCustomize() }
             .item("🔁", "Repetir un tramo (A–B)", "Para practicar o aprender una parte") { showAB() }
             .item("🧹", "Duplicados", "Canciones repetidas en tu biblioteca") { showDuplicates() }
+            .item("🎤", "Editor karaoke", "Sincroniza .lrc local, sin internet") { showKaraokeEditor() }
+            .item("⌚", "Wear OS y gestos", "Reloj y pantalla apagada") { showWearGestures() }
+            .item("🎧", "USB DAC bit-perfect", "Android 14+, según teléfono/DAC") { showUsbDac() }
             .item("ℹ", "Datos de la canción actual") {
                 PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
             }
@@ -3384,8 +3413,17 @@ class MainActivity : AppCompatActivity() {
     private fun searchRows(): List<Row> {
         val q = sinAcentos(searchBox.text?.toString()?.trim().orEmpty())
         if (q.isEmpty()) return store.recents().take(10).map { trackRow(it) }
-        fun match(t: Track) = listOf(t.title, t.artist, t.album, t.genre, t.composer, t.folder, t.formatLabel)
-            .any { sinAcentos(it).contains(q) }
+        // Texto normalizado cacheado por biblioteca: buscar no re-normaliza todo.
+        if (searchNormVersion != libraryVersion) {
+            searchNormVersion = libraryVersion
+            searchNormCache = library.associate { t ->
+                t.uri to sinAcentos(listOf(t.title, t.artist, t.album, t.genre, t.composer, t.folder, t.formatLabel)
+                    .joinToString(" "))
+            }
+        }
+        fun match(t: Track) = (searchNormCache[t.uri]
+            ?: sinAcentos(listOf(t.title, t.artist, t.album, t.genre, t.composer, t.folder, t.formatLabel)
+                .joinToString(" "))).contains(q)
         return when (searchFilter) {
             "Pistas" -> library.filter(::match).map { trackRow(it) }
             "Álbumes" -> categorySummaries(Category.ALBUMES).filter { sinAcentos(it.first).contains(q) }
@@ -3499,13 +3537,19 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("Modo coche", "Reproducción", "botones grandes conducir") { showCarMode() },
             SettingEntry("Chromecast", "Reproducción", "enviar television cast") { showCast() },
             SettingEntry("DLNA", "Reproducción", "enviar television dlna upnp receptor wifi") { showDlna() },
-            SettingEntry("Importar listas", "Datos", "importar listas m3u pls xspf musicolet otro reproductor") { importPlaylists.launch(arrayOf("*/*")) },
+            SettingEntry("Importar listas", "Datos", "importar listas m3u pls xspf itunes rekordbox musicolet otro reproductor") { importPlaylists.launch(arrayOf("*/*")) },
             SettingEntry("Balance izquierda/derecha", "Sonido", "balance lr izquierda derecha estereo audifonos") { showEqualizer() },
             SettingEntry("Perfil de audífonos", "Sonido", "sony jbl bose beats sennheiser airpods galaxy buds xiaomi realme in-ear diadema") { showHeadphoneProfiles() },
             SettingEntry("Reverberación ajustable", "Sonido", "reverb ambiente cantidad sala cuarto plate") { showEqualizer() },
             SettingEntry("Letra sobre la portada", "Reproductor", "letras lrc pantalla karaoke sincronizada") { showLyricsCustomize() },
             SettingEntry("Animación superpuesta en portada", "Reproductor", "particulas anillos ondas estrellas brillo") { showPlayerCustomize() },
             SettingEntry("Nubes", "Datos", "google drive dropbox onedrive box pcloud webdav nextcloud oauth") { showClouds() },
+            SettingEntry("Servidores Subsonic Jellyfin Plex", "Datos", "subsonic navidrome jellyfin plex servidor musica") { showMediaServers() },
+            SettingEntry("Carpeta offline", "Datos", "carpeta offline descargar nube servidor sin internet") { showOfflineFolder() },
+            SettingEntry("Editor karaoke", "Reproductor", "karaoke editor lrc sincronizar letra palabra") { showKaraokeEditor() },
+            SettingEntry("Wear OS y gestos pantalla apagada", "Reproducción", "wear reloj gestos pantalla apagada audifonos proximidad") { showWearGestures() },
+            SettingEntry("USB DAC bit-perfect", "Sonido", "usb dac bit perfect audiophile muestreo") { showUsbDac() },
+            SettingEntry("DJ BPM real", "Sonido", "bpm tono dj tap tempo analizar") { showDjBpm() },
             SettingEntry("Acerca de", "App", "version permisos licencia") { showAbout() }
         )
         val p = palette()
@@ -5709,7 +5753,49 @@ class MainActivity : AppCompatActivity() {
             if (grupos.isEmpty()) "No encontré canciones repetidas"
             else "${grupos.size} grupos · podrías recuperar ${mb(totalRecuperable)}")
         if (grupos.isNotEmpty()) {
-            sh.item("ℹ", "Cómo leerlo",
+            if (cur != null && !cur.isRadio && !cur.isVideo && !cur.isCloud) {
+            sh.item("👆", "Tap tempo", "Toca al ritmo y guarda el BPM de esta canción") { showTapTempo(cur) }
+            sh.item("✏", "Corregir BPM a mano", cachedBpm(cur)?.let { "Ahora: ${it.first} BPM" } ?: "Sin BPM guardado") {
+                val input = EditText(this).apply {
+                    hint = "BPM (40-240)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                    cachedBpm(cur)?.let { setText(it.first.toString()) }
+                }
+                dlg().setTitle("✏ BPM de ${cur.title}").setView(input)
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Guardar") { _, _ ->
+                        val bpm = input.text.toString().toIntOrNull()
+                        if (bpm == null || bpm !in 40..240) toast("Escribe un BPM entre 40 y 240")
+                        else {
+                            val key = cachedBpm(cur)?.second.orEmpty()
+                            prefs.edit().putString(bpmKey(cur), "$bpm|$key|100").apply()
+                            toast("BPM guardado: $bpm 🎧"); showDjBpm()
+                        }
+                    }.show()
+            }
+        }
+        sh.item("📚", "Analizar biblioteca por lote", "Hasta 100 locales sin BPM, en segundo plano") {
+            val pool = library.filter { !it.isRadio && !it.isVideo && cachedBpm(it) == null }.take(100)
+            if (pool.isEmpty()) { toast("Tu biblioteca ya tiene BPM o no hay locales"); return@item }
+            toast("Analizando BPM de ${pool.size} canciones…")
+            Thread {
+                var ok = 0
+                pool.forEach { t -> if (runCatching { analyzeBpm(t) }.isSuccess) ok++ }
+                runOnUiThread { if (!isFinishing && !isDestroyed) toast("BPM listo en $ok/${pool.size} canciones 🎧") }
+            }.start()
+        }
+        sh.item("🎚", "Reproducir por rango BPM", "Solo canciones ya analizadas") {
+            val ranges = listOf(60 to 90, 90 to 110, 110 to 130, 130 to 160, 160 to 200)
+            showChoiceSheet("🎚 Rango BPM", "Canciones locales con BPM guardado",
+                ranges.map { "${it.first}-${it.second} BPM" }, -1) { i ->
+                val (lo, hi) = ranges[i]
+                val found = library.filter { t ->
+                    val bpm = cachedBpm(t)?.first; bpm != null && bpm in lo..hi
+                }.sortedBy { cachedBpm(it)?.first ?: 0 }
+                if (found.isEmpty()) toast("Sin canciones analizadas en $lo-$hi BPM; analiza por lote primero")
+                else { toast("${found.size} canciones $lo-$hi BPM 🎧"); playAndOpen(found, 0) }
+            }
+        }
+        sh.item("ℹ", "Cómo leerlo",
                 "Exacto = mismo tamaño y duración. Parecido = mismo título/artista y duración cercana " +
                     "(feat./remaster no cuentan). Nada se borra solo: tú eliges copia por copia.") {}
         }
@@ -5959,6 +6045,9 @@ class MainActivity : AppCompatActivity() {
             }
             sh.item(prov.icon, prov.label, estado) { cloudProviderMenu(prov) }
         }
+        sh.section("Tu servidor")
+        sh.item("🖥", "Subsonic, Jellyfin o Plex", "Tu biblioteca en tu servidor, sin streaming") { showMediaServers() }
+        sh.item("📁", "Carpeta offline", "Descargas en la carpeta que elijas") { showOfflineFolder() }
         sh.section("No disponible con OAuth")
         sh.item("🔐", "MEGA", "Sin OAuth oficial para terceros: pediría correo y contraseña") {
             dlg().setTitle("MEGA")
@@ -6554,24 +6643,38 @@ class MainActivity : AppCompatActivity() {
             }
         } finally { extractor.release() }
         if (energies.size < 300) error("Canción muy corta para estimar BPM")
+        // Onset suavizado (ventana 3) y sin media: menos falsos picos por ruido.
+        val rawOnset = DoubleArray(energies.size)
+        for (i in 1 until energies.size) rawOnset[i] = maxOf(0.0, energies[i] - energies[i - 1])
         val onset = DoubleArray(energies.size)
-        for (i in 1 until energies.size) onset[i] = maxOf(0.0, energies[i] - energies[i - 1])
-        var bestLag = 50; var bestScore = -1.0
-        for (lag in 30..100) { // 200..60 BPM, ventana 10 ms
+        for (i in onset.indices) {
+            var sum = 0.0; var n = 0
+            for (j in maxOf(0, i - 1)..minOf(onset.lastIndex, i + 1)) { sum += rawOnset[j]; n++ }
+            onset[i] = sum / n
+        }
+        val mean = onset.average()
+        for (i in onset.indices) onset[i] = maxOf(0.0, onset[i] - mean * 0.5)
+        fun autocorr(lag: Int): Double {
             var score = 0.0; var norm = 0.0
             for (i in lag until onset.size) { score += onset[i] * onset[i - lag]; norm += onset[i] * onset[i] }
-            val normalized = if (norm > 0) score / norm else 0.0
+            return if (norm > 0) score / norm else 0.0
+        }
+        var bestLag = 50; var bestScore = -1.0
+        for (lag in 25..110) { // 240..55 BPM, ventana 10 ms
+            // Armónico: el doble de lag (mitad de BPM) refuerza el pulso real.
+            val normalized = autocorr(lag) + 0.45 * autocorr(lag * 2)
             val bpm = 6000.0 / lag
-            val prior = 1.0 - kotlin.math.abs(bpm - 120.0) / 240.0
+            val prior = 1.0 - kotlin.math.abs(bpm - 120.0) / 300.0
             if (normalized * prior > bestScore) { bestScore = normalized * prior; bestLag = lag }
         }
+        val confianza = (bestScore * 100).toInt().coerceIn(0, 99)
         var bpm = (6000.0 / bestLag).toInt()
         while (bpm < 70) bpm *= 2; while (bpm > 180) bpm /= 2
         val names = listOf("Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si")
         val root = chroma.indices.maxByOrNull { chroma[it] } ?: 0
         val minor = chroma[(root + 3) % 12] > chroma[(root + 4) % 12]
         val key = names[root] + if (minor) " menor" else " mayor"
-        prefs.edit().putString(bpmKey(track), "$bpm|$key").apply()
+        prefs.edit().putString(bpmKey(track), "$bpm|$key|$confianza").apply()
         return bpm to key
     }
     private fun showDjBpm() {
@@ -6607,6 +6710,38 @@ class MainActivity : AppCompatActivity() {
         }
         sh.item("ℹ", "Cómo leerlo", "BPM y tono son estimados; puede marcar mitad/doble en géneros con pulso ambiguo") {}
         sh.show()
+    }
+
+    private fun showTapTempo(track: Track) {
+        val taps = mutableListOf<Long>()
+        val info = TextView(this).apply { text = "Toca el botón al ritmo de la canción (mínimo 4 toques)"; textSize = 16f }
+        val tapBtn = Button(this).apply { text = "👆 TAP" ; textSize = 22f }
+        tapBtn.setOnClickListener {
+            val now = System.currentTimeMillis()
+            if (taps.isNotEmpty() && now - taps.last() > 2500) taps.clear()
+            taps += now
+            if (taps.size >= 2) {
+                val intervals = taps.zipWithNext { a, b -> b - a }
+                val bpm = (60000.0 / intervals.average()).toInt()
+                info.text = "${taps.size} toques · $bpm BPM"
+            } else info.text = "1 toque… sigue al ritmo"
+        }
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0)
+            addView(info); addView(tapBtn)
+        }
+        dlg().setTitle("👆 Tap tempo · ${track.title}").setView(col)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar BPM") { _, _ ->
+                if (taps.size < 4) toast("Toca al menos 4 veces al ritmo")
+                else {
+                    val intervals = taps.zipWithNext { a, b -> b - a }
+                    val bpm = (60000.0 / intervals.average()).toInt().coerceIn(40, 240)
+                    val key = cachedBpm(track)?.second.orEmpty()
+                    prefs.edit().putString(bpmKey(track), "$bpm|$key|100").apply()
+                    toast("BPM guardado: $bpm 🎧"); showDjBpm()
+                }
+            }.show()
     }
 
     private fun showRadioRecord() {
@@ -6957,8 +7092,377 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    // ---------- v1.22: servidores, carpeta offline, karaoke editor, Wear/gestos, USB DAC ----------
+    private fun showMediaServers() {
+        val sh = sheet().title("🖥 Servidores de música",
+            "Tu biblioteca en tu servidor · sin Spotify ni streaming de terceros")
+        com.zakponeck.tumusicflow.cloud.MediaServers.Kind.values().forEach { kind ->
+            val configured = com.zakponeck.tumusicflow.cloud.MediaServers.isConfigured(this, kind)
+            sh.item(kind.icon, kind.label,
+                if (configured) com.zakponeck.tumusicflow.cloud.MediaServers.server(this, kind)
+                else "Sin configurar: toca para conectar") { mediaServerMenu(kind) }
+        }
+        sh.item("ℹ", "Cómo funciona",
+            "Subsonic/Navidrome, Jellyfin o Plex en tu casa o VPS; credenciales cifradas en el teléfono") {
+            dlg().setTitle("🖥 Servidores de música")
+                .setMessage("Escribe la dirección de TU servidor (ej. http://192.168.1.10:4533 Navidrome, :8096 Jellyfin, :32400 Plex).\n\n• Subsonic/Navidrome: usuario y contraseña de tu servidor.\n• Jellyfin: usuario y contraseña; la app guarda solo el token.\n• Plex: tu X-Plex-Token (sin contraseña).\n\nTodo queda cifrado con Android Keystore, fuera de copia/sync. En red local puede ser http; fuera de casa usa https/VPN. Se listan hasta 500 canciones; busca para acotar.")
+                .setPositiveButton("Entendido", null).show()
+        }
+        sh.show()
+    }
+
+    private fun mediaServerMenu(kind: com.zakponeck.tumusicflow.cloud.MediaServers.Kind) {
+        val configured = com.zakponeck.tumusicflow.cloud.MediaServers.isConfigured(this, kind)
+        val sh = sheet().title("${kind.icon} ${kind.label}",
+            if (configured) com.zakponeck.tumusicflow.cloud.MediaServers.server(this, kind) else "Sin configurar")
+        if (configured) {
+            sh.item("🎵", "Ver mi música", "Hasta 500 canciones de tu servidor") { loadMediaServer(kind, "") }
+            sh.item("🔍", "Buscar en el servidor", "Título o artista") {
+                val input = EditText(this).apply { hint = "Buscar…"; isSingleLine = true }
+                dlg().setTitle("🔍 ${kind.label}").setView(input)
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Buscar") { _, _ -> loadMediaServer(kind, input.text.toString().trim()) }
+                    .show()
+            }
+            sh.item("📁", "Carpeta offline", "Descarga lo visible a tu carpeta") { showOfflineFolder() }
+            sh.item("🔌", "Desconectar", "Borra servidor y credenciales de este teléfono", danger = true) {
+                com.zakponeck.tumusicflow.cloud.MediaServers.disconnect(this, kind)
+                toast("${kind.label} desconectado"); showMediaServers()
+            }
+        }
+        sh.item("⚙", if (configured) "Cambiar servidor" else "Conectar servidor",
+            when (kind) {
+                com.zakponeck.tumusicflow.cloud.MediaServers.Kind.PLEX -> "Dirección + X-Plex-Token"
+                else -> "Dirección, usuario y contraseña de tu servidor"
+            }) { askMediaServer(kind) }
+        sh.show()
+    }
+
+    private fun askMediaServer(kind: com.zakponeck.tumusicflow.cloud.MediaServers.Kind) {
+        val url = EditText(this).apply {
+            setText(com.zakponeck.tumusicflow.cloud.MediaServers.server(this@MainActivity, kind))
+            hint = when (kind) {
+                com.zakponeck.tumusicflow.cloud.MediaServers.Kind.SUBSONIC -> "http://192.168.1.10:4533"
+                com.zakponeck.tumusicflow.cloud.MediaServers.Kind.JELLYFIN -> "http://192.168.1.10:8096"
+                com.zakponeck.tumusicflow.cloud.MediaServers.Kind.PLEX -> "http://192.168.1.10:32400"
+            }; isSingleLine = true
+        }
+        val user = EditText(this).apply {
+            setText(com.zakponeck.tumusicflow.cloud.MediaServers.user(this@MainActivity, kind))
+            hint = "Usuario de tu servidor"; isSingleLine = true
+            visibility = if (kind == com.zakponeck.tumusicflow.cloud.MediaServers.Kind.PLEX) View.GONE else View.VISIBLE
+        }
+        val secret = EditText(this).apply {
+            hint = if (kind == com.zakponeck.tumusicflow.cloud.MediaServers.Kind.PLEX)
+                "X-Plex-Token" else "Contraseña (queda cifrada; vacío = conservar)"
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0)
+            addView(url); addView(user); addView(secret)
+        }
+        dlg().setTitle("${kind.icon} ${kind.label}")
+            .setMessage("Solo se conecta al servidor que escribas. Credenciales cifradas en este teléfono, nunca en copia/sync ni en el repo.")
+            .setView(col).setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar y conectar") { _, _ ->
+                if (url.text.toString().isBlank()) { toast("Escribe la dirección del servidor"); return@setPositiveButton }
+                com.zakponeck.tumusicflow.cloud.MediaServers.save(
+                    this, kind, url.text.toString(), user.text.toString(), secret.text.toString())
+                loadMediaServer(kind, "")
+            }.show()
+    }
+
+    private fun loadMediaServer(kind: com.zakponeck.tumusicflow.cloud.MediaServers.Kind, query: String) {
+        toast("Conectando con ${kind.label}…")
+        Thread {
+            val result = runCatching { com.zakponeck.tumusicflow.cloud.MediaServers.list(this, kind, query) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { tracks ->
+                    cloudTracks = tracks; cloudLabel = kind.label; cloudProviderActual = null
+                    tab = Tab.NUBES; openPlaylist = null; refresh()
+                    toast("${kind.label}: ${tracks.size} canciones 🎵")
+                }.onFailure { toast(it.message ?: "No pude conectar con ${kind.label}") }
+            }
+        }.start()
+    }
+
+    // ---------- Carpeta offline elegida por el usuario ----------
+    private fun offlineFolderUri(): Uri? =
+        prefs.getString("carpeta_offline_uri", null)?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+
+    private fun offlineFolderChildren(tree: Uri): List<Triple<String, String, Long>> {
+        val docId = android.provider.DocumentsContract.getTreeDocumentId(tree)
+        val children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+        val out = mutableListOf<Triple<String, String, Long>>()
+        runCatching {
+            contentResolver.query(children, arrayOf(
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE
+            ), null, null, null)?.use { c ->
+                while (c.moveToNext() && out.size < 1000) {
+                    out += Triple(c.getString(0).orEmpty(), c.getString(1).orEmpty(),
+                        if (c.isNull(2)) 0L else c.getLong(2))
+                }
+            }
+        }
+        return out
+    }
+
+    private fun showOfflineFolder() {
+        val tree = offlineFolderUri()
+        val sh = sheet().title("📁 Carpeta offline",
+            if (tree == null) "Elige una carpeta: ahí caen tus descargas sin internet"
+            else "Descargas de nube/servidor en tu carpeta · sincroniza solo lo que falte")
+        sh.item("📂", if (tree == null) "Elegir carpeta" else "Cambiar carpeta",
+            "Android te deja elegirla; la app solo escribe ahí") { pickOfflineFolder.launch(null) }
+        if (tree != null) {
+            if (cloudTracks.isNotEmpty()) {
+                sh.item("⬇", "Sincronizar lista visible", "${cloudTracks.size} de $cloudLabel · salta las ya descargadas") {
+                    syncVisibleToOfflineFolder(tree)
+                }
+            } else {
+                sh.item("ℹ", "Primero abre una nube o servidor", "Luego vuelve aquí para sincronizar su lista visible") { showClouds() }
+            }
+            val children = offlineFolderChildren(tree)
+                .filter { it.second.substringAfterLast('.', "").lowercase() in
+                    listOf("mp3", "m4a", "aac", "flac", "ogg", "opus", "wav") }
+            if (children.isNotEmpty()) sh.section("En tu carpeta (${children.size})")
+            children.take(100).forEach { (docId, name, size) ->
+                sh.item("🎵", name.substringBeforeLast('.'), "${size / 1024} KB · toca para reproducir") {
+                    val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+                    playAndOpen(listOf(Track(id = docUri.toString(),
+                        title = name.substringBeforeLast('.').ifBlank { name },
+                        artist = "Carpeta offline", uri = docUri.toString(),
+                        folder = "Carpeta offline", fileName = name)), 0)
+                }
+            }
+            sh.item("🗑", "Olvidar carpeta", "No borra archivos, solo el permiso guardado", danger = true) {
+                runCatching {
+                    contentResolver.releasePersistableUriPermission(tree,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                }
+                prefs.edit().remove("carpeta_offline_uri").apply()
+                toast("Carpeta olvidada"); showOfflineFolder()
+            }
+        }
+        sh.show()
+    }
+
+    private fun syncVisibleToOfflineFolder(tree: Uri) {
+        val tracks = cloudTracks.take(200)
+        if (tracks.isEmpty()) { toast("No hay lista visible para sincronizar"); return }
+        dlg().setTitle("📁 Sincronizar carpeta offline")
+            .setMessage("Se descargarán las que falten de ${tracks.size} canciones de $cloudLabel a tu carpeta. Puede tardar y ocupar espacio. ¿Seguir?")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Sincronizar") { _, _ ->
+                toast("Sincronizando carpeta offline…")
+                Thread {
+                    var ok = 0; var saltadas = 0; var fallos = 0
+                    val existing = offlineFolderChildren(tree).map { it.second.lowercase() }.toMutableSet()
+                    val parentDoc = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                        tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
+                    for (track in tracks) {
+                        val safe = (track.artist + " - " + track.title)
+                            .replace(Regex("[^A-Za-z0-9 _-]"), "").take(70).ifBlank { "cancion" }
+                        val ext = track.fileName.substringAfterLast('.', "mp3").lowercase()
+                            .takeIf { it.length in 2..5 } ?: "mp3"
+                        val name = "$safe-${Integer.toHexString(track.uri.hashCode())}.$ext"
+                        if (name.lowercase() in existing) { saltadas++; continue }
+                        val tmp = java.io.File(cacheDir, "offline-sync-$name")
+                        val done = runCatching {
+                            CloudApi.downloadTrack(this, track, tmp)
+                            val doc = android.provider.DocumentsContract.createDocument(
+                                contentResolver, parentDoc, "audio/*", name) ?: error("sin documento")
+                            contentResolver.openOutputStream(doc)?.use { out ->
+                                tmp.inputStream().use { it.copyTo(out) }
+                            } ?: error("sin salida")
+                            existing += name.lowercase(); true
+                        }.getOrDefault(false)
+                        tmp.delete()
+                        if (done) ok++ else fallos++
+                    }
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed)
+                            toast("Carpeta offline: $ok nuevas, $saltadas ya estaban, $fallos fallos 📁")
+                    }
+                }.start()
+            }.show()
+    }
+
+    // ---------- Editor karaoke .lrc local ----------
+    private fun showKaraokeEditor() {
+        val track = PlayerController.current
+        if (track == null || track.isRadio || track.isVideo) {
+            toast("Reproduce una canción local primero 🎤"); return
+        }
+        val saved = prefs.getString(lyricsKey(track), null).orEmpty()
+        val sh = sheet().title("🎤 Editor karaoke", "${track.title} · solo .lrc local, sin internet")
+        if (saved.isNotBlank()) {
+            sh.item("✏", "Editar y sincronizar letra", "Marca cada línea mientras suena") {
+                openKaraokeEditor(track, saved)
+            }
+            sh.item("▶", "Ver letra", "Como se ve ahora") { showLyrics(track) }
+        } else {
+            sh.item("📥", "Importar .lrc primero", "Luego lo sincronizas aquí") {
+                pendienteLetra = track; importLyrics.launch(arrayOf("*/*"))
+            }
+            sh.item("✍", "Pegar letra sin tiempos", "Una línea por renglón y la sincronizas") {
+                val input = EditText(this).apply { hint = "Pega la letra…"; minLines = 8 }
+                dlg().setTitle("✍ Pegar letra").setView(input)
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Sincronizar") { _, _ ->
+                        val text = input.text.toString().trim()
+                        if (text.isBlank()) toast("Pega una letra primero")
+                        else openKaraokeEditor(track, text)
+                    }.show()
+            }
+        }
+        sh.show()
+    }
+
+    private fun openKaraokeEditor(track: Track, raw: String) {
+        data class Line(var timeMs: Long, var text: String)
+        val parsed = Lyrics.parse(raw)
+        val lines = (if (parsed.isNotEmpty()) parsed.map { Line(it.timeMs, it.text) }
+            else raw.lineSequence().map { it.trim() }.filter { it.isNotBlank() }
+                .map { Line(0L, it) }.toList()).toMutableList()
+        if (lines.isEmpty()) { toast("Esa letra no traía líneas"); return }
+        var idx = 0
+        val p = palette()
+        val info = TextView(this).apply { setTextColor(p.soft); textSize = 14f }
+        val edit = EditText(this).apply { setTextColor(p.text); minLines = 2 }
+        fun stamp(ms: Long): String {
+            val totalSec = ms / 1000; val cent = (ms % 1000) / 10
+            return "[%02d:%02d.%02d]".format(totalSec / 60, totalSec % 60, cent)
+        }
+        fun wordStamp(ms: Long): String {
+            val totalSec = ms / 1000; val cent = (ms % 1000) / 10
+            return "<%02d:%02d.%02d>".format(totalSec / 60, totalSec % 60, cent)
+        }
+        fun render() {
+            val line = lines[idx]
+            info.text = "Línea ${idx + 1}/${lines.size} · tiempo ${stamp(line.timeMs)}" +
+                if (PlayerController.current?.uri == track.uri)
+                    " · canción en ${formatTime(PlayerController.positionMs.toLong())}" else ""
+            if (edit.text.toString() != line.text) edit.setText(line.text)
+        }
+        fun commitText() { lines[idx].text = edit.text.toString().trim().ifBlank { lines[idx].text } }
+        val row1 = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        val row2 = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        fun btn(parent: android.widget.LinearLayout, label: String, action: () -> Unit) {
+            parent.addView(Button(this).apply {
+                text = label; setOnClickListener { action() }
+                layoutParams = android.widget.LinearLayout.LayoutParams(0,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+        }
+        btn(row1, "‹ Anterior") { commitText(); idx = (idx - 1).coerceAtLeast(0); render() }
+        btn(row1, "⏱ Marcar ahora") {
+            commitText()
+            if (PlayerController.current?.uri != track.uri) toast("Reproduce esta canción para marcar")
+            else {
+                lines[idx].timeMs = PlayerController.positionMs.toLong()
+                if (idx < lines.lastIndex) idx++
+                render()
+            }
+        }
+        btn(row1, "Siguiente ›") { commitText(); idx = (idx + 1).coerceAtMost(lines.lastIndex); render() }
+        btn(row2, "-0.5 s") { lines[idx].timeMs = (lines[idx].timeMs - 500).coerceAtLeast(0); render() }
+        btn(row2, "+0.5 s") { lines[idx].timeMs += 500; render() }
+        btn(row2, "▶ Ir a la línea") {
+            if (PlayerController.current?.uri == track.uri)
+                PlayerController.seekTo(lines[idx].timeMs.toInt())
+        }
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0)
+            addView(info); addView(edit); addView(row1); addView(row2)
+        }
+        render()
+        dlg().setTitle("🎤 ${track.title}")
+            .setMessage("Reproduce la canción y toca «Marcar ahora» al empezar cada línea. Al guardar se generan tiempos por palabra repartidos hasta la línea siguiente.")
+            .setView(col).setNegativeButton("Cancelar", null)
+            .setNeutralButton("Guardar sin palabras") { _, _ ->
+                commitText()
+                val out = lines.sortedBy { it.timeMs }
+                    .joinToString("\n") { "${stamp(it.timeMs)}${it.text}" }
+                prefs.edit().putString(lyricsKey(track), out.take(200_000)).apply()
+                if (overlayUri == track.uri) { overlayUri = null; overlayLines = emptyList(); overlayLastText = "" }
+                toast("Letra sincronizada guardada offline 🎤")
+            }
+            .setPositiveButton("Guardar karaoke") { _, _ ->
+                commitText()
+                val sorted = lines.sortedBy { it.timeMs }
+                val out = buildString {
+                    sorted.forEachIndexed { i, line ->
+                        append(stamp(line.timeMs))
+                        val words = line.text.split(Regex("\\s+")).filter { it.isNotBlank() }
+                        val end = sorted.getOrNull(i + 1)?.timeMs ?: (line.timeMs + 4000)
+                        val span = (end - line.timeMs).coerceAtLeast(500)
+                        words.forEachIndexed { wi, word ->
+                            append(wordStamp(line.timeMs + span * wi / maxOf(1, words.size)))
+                            append(word).append(' ')
+                        }
+                        append('\n')
+                    }
+                }
+                prefs.edit().putString(lyricsKey(track), out.take(200_000)).apply()
+                if (overlayUri == track.uri) { overlayUri = null; overlayLines = emptyList(); overlayLastText = "" }
+                toast("Karaoke por palabra guardado offline 🎤")
+            }.show()
+    }
+
+    // ---------- Wear OS + gestos pantalla apagada ----------
+    private fun showWearGestures() {
+        val sh = sheet().title("⌚ Wear OS y gestos",
+            "El reloj controla lo que suena en el teléfono; no es app de reloj independiente")
+        sh.item("⌚", "Control desde Wear OS",
+            "Con la canción sonando, abre los controles multimedia del reloj") {
+            dlg().setTitle("⌚ Wear OS")
+                .setMessage("Tu Music Flow publica su MediaSession con cola, portada y controles: Wear OS los muestra en los controles multimedia del reloj para play/pausa, siguiente/anterior y saltar en la cola.\n\nHonesto: no hay app de reloj independiente ni música offline en el reloj; el teléfono sigue reproduciendo.")
+                .setPositiveButton("Entendido", null).show()
+        }
+        sh.toggle("👋", "Gestos con pantalla apagada",
+            "Ola sobre el sensor: 1 = siguiente, 2 = play/pausa · audífonos 1/2/3 toques",
+            checked = prefs.getBoolean("gestos_pantalla_apagada", false)) { on ->
+            prefs.edit().putBoolean("gestos_pantalla_apagada", on).apply()
+            toast(if (on) "Gestos activados 👋" else "Gestos apagados")
+            PlaybackService.refresh(this)
+        }
+        sh.item("ℹ", "Límites honestos",
+            "Android no deja tocar la pantalla apagada; por eso sensor y botones") {
+            dlg().setTitle("👋 Gestos pantalla apagada")
+                .setMessage("Con la pantalla apagada Android no entrega toques a la app. Lo que sí funciona:\n\n• Ola de la mano sobre el sensor de proximidad (arriba del teléfono): una ola = siguiente, dos olas seguidas = play/pausa.\n• Botón de audífonos: 1 toque play/pausa, 2 siguiente, 3 anterior.\n• Reloj Wear OS y notificación de bloqueo.\n\nEl sensor solo se escucha mientras suena música y con el ajuste activado; puede gastar un poco más de batería.")
+                .setPositiveButton("Entendido", null).show()
+        }
+        sh.show()
+    }
+
+    // ---------- USB DAC bit-perfect ----------
+    private fun showUsbDac() {
+        val info = PlayerController.usbDacInfo(this)
+        val on = prefs.getBoolean("usb_bitperfect", false)
+        val sh = sheet().title("🎧 USB DAC bit-perfect",
+            info ?: "Sin DAC USB conectado · Android 14+ · mejor esfuerzo")
+        sh.toggle("🎧", "Bit-perfect USB", "Pide al sistema no mezclar ni remuestrear",
+            checked = on) { enabled ->
+            prefs.edit().putBoolean("usb_bitperfect", enabled).apply()
+            toast(PlayerController.applyUsbBitPerfect(this, enabled))
+        }
+        sh.item("ℹ", "Qué necesitas y límites",
+            "DAC USB, Android 14+, EQ/crossfade apagados, volumen en el DAC") {
+            dlg().setTitle("🎧 USB DAC bit-perfect")
+                .setMessage("Android 14+ permite pedir el mezclador BIT_PERFECT para un DAC USB, pero solo surte efecto si tu teléfono y DAC lo anuncian y el formato de salida coincide. Muchos teléfonos no lo soportan: ahí seguirá la mezcla normal, sin daño.\n\nPara acercarte: apaga EQ, balance, crossfade y normalización, y controla el volumen en el DAC. No es el modo exclusivo USB de apps tipo UAPP.")
+                .setPositiveButton("Entendido", null).show()
+        }
+        sh.show()
+    }
+
     private fun showV113Menu() {
-        sheet().title("✨ Novedades v1.13.0", "Todo sin Spotify · letras solo offline")
+        sheet().title("✨ Novedades", "Todo sin Spotify · letras solo offline")
             .item("🎛", "EQ paramétrico", "5 bandas frecuencia/Q/ganancia/tipo") { showParametricEq() }
             .item("🎤", "Karaoke por palabra", "Enhanced .lrc local <mm:ss.xx>palabra, sin internet") {
                 PlayerController.current?.let { showLyrics(it) } ?: toast("Reproduce una canción con .lrc local")
@@ -6971,6 +7475,10 @@ class MainActivity : AppCompatActivity() {
             .item("🎙", "Control por voz", "Reproduce, pausa, siguiente, busca…") { startVoiceControl() }
             .item("🎨", "Temas importar/exportar", "JSON de apariencia") { showThemeTransfer() }
             .item("📊", "Estadísticas por años", "Tiempo por mes/año desde v1.13") { showStats() }
+            .item("🖥", "Servidores Subsonic/Jellyfin/Plex", "Tu servidor, tu música") { showMediaServers() }
+            .item("🎤", "Editor karaoke", "Sincroniza tu .lrc local") { showKaraokeEditor() }
+            .item("⌚", "Wear OS y gestos", "Reloj y pantalla apagada") { showWearGestures() }
+            .item("🎧", "USB DAC bit-perfect", "Android 14+, mejor esfuerzo") { showUsbDac() }
             .show()
     }
 

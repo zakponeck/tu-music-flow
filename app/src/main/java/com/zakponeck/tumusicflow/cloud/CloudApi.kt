@@ -463,7 +463,7 @@ object CloudApi {
         val conn = URL(resolved.uri).openConnection() as HttpURLConnection
         conn.connectTimeout = 20000; conn.readTimeout = 120000
         conn.setRequestProperty("User-Agent", UA)
-        CloudStore.headerForUri(ctx, resolved.uri)?.let { conn.setRequestProperty(it.first, it.second) }
+        (CloudStore.headerForUri(ctx, resolved.uri) ?: MediaServers.headerForUri(ctx, resolved.uri))?.let { conn.setRequestProperty(it.first, it.second) }
         val code = conn.responseCode
         if (code !in 200..299) { conn.disconnect(); throw IllegalStateException("Descarga HTTP $code") }
         val total = conn.contentLengthLong

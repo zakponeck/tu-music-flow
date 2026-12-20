@@ -28,35 +28,56 @@ object MusicRepository {
             "${MediaStore.Audio.Media.MIME_TYPE} IN ('audio/flac','audio/x-flac'))"
         val sort = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
         val result = mutableListOf<Track>()
-        context.contentResolver.query(collection, projection.toTypedArray(), selection, null, sort)?.use { c ->
-            fun col(name: String) = c.getColumnIndex(name)
-            val idCol = col(MediaStore.Audio.Media._ID)
-            while (c.moveToNext()) {
-                val id = c.getLong(idCol)
-                fun str(name: String): String { val i = col(name); return if (i >= 0) c.getString(i).orEmpty() else "" }
-                fun lng(name: String): Long { val i = col(name); return if (i >= 0 && !c.isNull(i)) c.getLong(i) else 0L }
-                fun int(name: String): Int { val i = col(name); return if (i >= 0 && !c.isNull(i)) c.getInt(i) else 0 }
-                val artist = str(MediaStore.Audio.Media.ARTIST).takeUnless { it == "<unknown>" }.orEmpty()
-                val album = str(MediaStore.Audio.Media.ALBUM).takeUnless { it == "<unknown>" }.orEmpty()
-                result += Track(
-                    id = id.toString(),
-                    title = str(MediaStore.Audio.Media.TITLE).ifBlank { "Sin título" },
-                    artist = artist, album = album,
-                    durationMs = lng(MediaStore.Audio.Media.DURATION),
-                    uri = ContentUris.withAppendedId(collection, id).toString(),
-                    isRadio = false,
-                    albumId = lng(MediaStore.Audio.Media.ALBUM_ID),
-                    mimeType = str(MediaStore.Audio.Media.MIME_TYPE),
-                    sizeBytes = lng(MediaStore.Audio.Media.SIZE),
-                    year = int(MediaStore.Audio.Media.YEAR),
-                    trackNumber = int(MediaStore.Audio.Media.TRACK),
-                    genre = if (Build.VERSION.SDK_INT >= 30) str(MediaStore.Audio.Media.GENRE) else "",
-                    bitrate = if (Build.VERSION.SDK_INT >= 30) lng(MediaStore.Audio.Media.BITRATE) else 0L,
-                    folder = (if (Build.VERSION.SDK_INT >= 29) str(MediaStore.Audio.Media.RELATIVE_PATH) else "")
-                        .trim().trim('/').ifBlank { str(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME) },
-                    composer = str(MediaStore.Audio.Media.COMPOSER).takeUnless { it == "<unknown>" }.orEmpty(),
-                    fileName = str(MediaStore.Audio.Media.DISPLAY_NAME)
-                )
+        // Indices de columna una sola vez: antes getColumnIndex por campo y fila
+        // frenaba bibliotecas grandes (miles de canciones).
+        val seenUris = HashSet<String>()
+        runCatching {
+            context.contentResolver.query(collection, projection.toTypedArray(), selection, null, sort)?.use { c ->
+                fun col(name: String) = c.getColumnIndex(name)
+                val idCol = col(MediaStore.Audio.Media._ID)
+                val titleCol = col(MediaStore.Audio.Media.TITLE)
+                val artistCol = col(MediaStore.Audio.Media.ARTIST)
+                val albumCol = col(MediaStore.Audio.Media.ALBUM)
+                val albumIdCol = col(MediaStore.Audio.Media.ALBUM_ID)
+                val durationCol = col(MediaStore.Audio.Media.DURATION)
+                val mimeCol = col(MediaStore.Audio.Media.MIME_TYPE)
+                val sizeCol = col(MediaStore.Audio.Media.SIZE)
+                val yearCol = col(MediaStore.Audio.Media.YEAR)
+                val trackCol = col(MediaStore.Audio.Media.TRACK)
+                val bucketCol = col(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
+                val composerCol = col(MediaStore.Audio.Media.COMPOSER)
+                val nameCol = col(MediaStore.Audio.Media.DISPLAY_NAME)
+                val pathCol = if (Build.VERSION.SDK_INT >= 29) col(MediaStore.Audio.Media.RELATIVE_PATH) else -1
+                val genreCol = if (Build.VERSION.SDK_INT >= 30) col(MediaStore.Audio.Media.GENRE) else -1
+                val bitrateCol = if (Build.VERSION.SDK_INT >= 30) col(MediaStore.Audio.Media.BITRATE) else -1
+                fun str(i: Int): String = if (i >= 0) c.getString(i).orEmpty() else ""
+                fun lng(i: Int): Long = if (i >= 0 && !c.isNull(i)) c.getLong(i) else 0L
+                fun int(i: Int): Int = if (i >= 0 && !c.isNull(i)) c.getInt(i) else 0
+                while (c.moveToNext()) {
+                    val id = c.getLong(idCol)
+                    val uri = ContentUris.withAppendedId(collection, id).toString()
+                    if (!seenUris.add(uri)) continue
+                    val artist = str(artistCol).takeUnless { it == "<unknown>" }.orEmpty()
+                    val album = str(albumCol).takeUnless { it == "<unknown>" }.orEmpty()
+                    result += Track(
+                        id = id.toString(),
+                        title = str(titleCol).ifBlank { "Sin título" },
+                        artist = artist, album = album,
+                        durationMs = lng(durationCol),
+                        uri = uri,
+                        isRadio = false,
+                        albumId = lng(albumIdCol),
+                        mimeType = str(mimeCol),
+                        sizeBytes = lng(sizeCol),
+                        year = int(yearCol),
+                        trackNumber = int(trackCol),
+                        genre = str(genreCol),
+                        bitrate = lng(bitrateCol),
+                        folder = str(pathCol).trim().trim('/').ifBlank { str(bucketCol) },
+                        composer = str(composerCol).takeUnless { it == "<unknown>" }.orEmpty(),
+                        fileName = str(nameCol)
+                    )
+                }
             }
         }
         return result

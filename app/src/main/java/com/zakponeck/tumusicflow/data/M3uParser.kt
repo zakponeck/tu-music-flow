@@ -74,6 +74,8 @@ object M3uParser {
      */
     fun parsePlaylists(textIn: String, fallbackName: String): List<Imported> {
         val text = textIn.removePrefix("\uFEFF").take(5_000_000)
+        // iTunes Library XML, Rekordbox XML y Musicolet CSV/JSON (su M3U entra abajo).
+        PlaylistImportExtra.parse(text, fallbackName)?.let { if (it.isNotEmpty()) return it }
         if (text.contains("<playlist", true) && text.contains("<trackList", true)) {
             return parseXspf(text, fallbackName)
         }

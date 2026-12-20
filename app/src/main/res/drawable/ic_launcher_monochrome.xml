@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Logo Tu Music Flow: onda sonora simetrica con play al centro (propio) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M24,46 L24,62" android:strokeWidth="6.5"
+        android:strokeColor="#000000" android:strokeLineCap="round" />
+    <path android:pathData="M35,38 L35,70" android:strokeWidth="6.5"
+        android:strokeColor="#000000" android:strokeLineCap="round" />
+    <path android:pathData="M73,38 L73,70" android:strokeWidth="6.5"
+        android:strokeColor="#000000" android:strokeLineCap="round" />
+    <path android:pathData="M84,46 L84,62" android:strokeWidth="6.5"
+        android:strokeColor="#000000" android:strokeLineCap="round" />
+    <path android:fillColor="#000000"
+        android:pathData="M47,41 L47,67 Q47,70.5 50,68.8 L64,56.8 Q66.5,54 64,51.2 L50,39.2 Q47,37.5 47,41 Z" />
+</vector>

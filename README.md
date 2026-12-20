@@ -1,10 +1,14 @@
 # Tu Music Flow 🎵
 
+![Logo de Tu Music Flow](assets/logo.png)
+
 Reproductor de música **offline y ligero para Android**, creado desde cero para Brandon (zakponeck).
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v0.9.4 — corrección urgente: la app ya no se cierra al abrir (recursión infinita de reverberación desde v0.8.0); menús como hojas inferiores y arreglos v0.9.1.**
-> El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) en cada push a `main` o a mano (Actions → Compilar APK debug → Run workflow, también sobre otra rama). Pendiente probar v0.9.x en el realme C75. Ver [docs/VERIFICACION.md](docs/VERIFICACION.md).
+> Estado: **v1.22.0** — logo nuevo, servidores Subsonic/Jellyfin/Plex, carpeta offline,
+> editor karaoke, Wear OS/gestos, USB DAC y pulido de fluidez/Android Auto.
+> El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) en cada push a `main`.
+> Repo público: https://github.com/zakponeck/tu-music-flow
 
 ## Qué hace (base v0.5.1; los cambios posteriores están en el historial al final)
 
@@ -344,3 +348,29 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
   confirmación y la de Android.
 - Sin Spotify. Letras solo offline/manual (.lrc local). Radios incluidas
   intactas (23). Misma firma: instala encima, sin desinstalar ni borrar datos.
+
+## v1.22.0
+- **Logo nuevo**: onda sonora simétrica con play al centro, degradado azul
+  noche/violeta, icono adaptativo + monocromo (Android 13+) y placeholder de
+  carátula a juego (`assets/logo.svg`, `assets/logo.png`).
+- **BPM mejorado**: onset suavizado, armónico de doble lag y confianza;
+  tap tempo, corrección manual, análisis por lote (100) y reproducir por
+  rango de BPM. Sigue siendo estimado local, sin internet.
+- **Servidores de música**: Subsonic/Navidrome, Jellyfin y Plex tuyos
+  (menú Radio/nubes → Servidores). Credenciales cifradas en el teléfono,
+  fuera de copia/sync; hasta 500 canciones por lista, con búsqueda.
+- **Carpeta offline**: eliges una carpeta (SAF) y sincronizas ahí la lista
+  visible de nube/servidor; salta las ya descargadas y suenan sin internet.
+- **Importar listas** también de iTunes/Apple Music (Library XML), Rekordbox
+  (colección XML) y Musicolet (M3U, CSV o JSON), emparejando con tu biblioteca.
+- **Editor karaoke**: sincroniza tu .lrc local línea a línea marcando al
+  ritmo y genera tiempos por palabra. Letras solo offline/manual, como siempre.
+- **Wear OS y gestos**: el reloj controla lo que suena en el teléfono vía
+  MediaSession (con cola); gestos con pantalla apagada por ola sobre el
+  sensor de proximidad y 1/2/3 toques de audífonos. Sin app de reloj propia.
+- **USB DAC bit-perfect** (Android 14+, mejor esfuerzo): pide al sistema el
+  mezclador BIT_PERFECT; solo surte efecto si teléfono y DAC lo anuncian.
+- **Pulido**: biblioteca sin buscar columnas por fila, búsqueda con debounce
+  y texto normalizado cacheado, carátulas con caché según memoria y buckets
+  de tamaño, Android Auto por álbumes/artistas/géneros/carpetas con carátula
+  y cola. Sin Spotify. Radios incluidas intactas (23). Misma firma.

@@ -44,6 +44,59 @@ import kotlin.math.sin
 object PlayerController {
     enum class Repeat { OFF, ALL, ONE }
 
+
+    // ---------- USB DAC bit-perfect (Android 14+, mejor esfuerzo) ----------
+    /** Info del DAC USB conectado o null. No garantiza bit-perfect: depende del teléfono/DAC. */
+    fun usbDacInfo(context: Context): String? {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+        val dev = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
+            it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET ||
+                it.type == android.media.AudioDeviceInfo.TYPE_USB_DEVICE
+        } ?: return null
+        val rates = dev.sampleRates.joinToString(", ").ifBlank { "auto" }
+        var bitPerfect = "sin datos"
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            bitPerfect = runCatching {
+                val supported = am.getSupportedMixerAttributes(dev)
+                if (supported.any { it.mixerBehavior == android.media.AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT })
+                    "bit-perfect soportado" else "bit-perfect NO anunciado por el sistema"
+            }.getOrDefault("bit-perfect sin datos")
+        } else bitPerfect = "bit-perfect exige Android 14+"
+        return "${dev.productName} · muestreos: $rates Hz · $bitPerfect"
+    }
+
+    /**
+     * Pide al sistema el mezclador BIT_PERFECT para el DAC USB (API 34+).
+     * Solo surte efecto si el formato que entrega ExoPlayer coincide con el
+     * atributo preferido y el fabricante lo soporta; si no, Android mezcla
+     * normal. Por eso la UI lo presenta como mejor esfuerzo, no garantía.
+     */
+    fun applyUsbBitPerfect(context: Context, enabled: Boolean): String {
+        if (android.os.Build.VERSION.SDK_INT < 34)
+            return "Bit-perfect USB exige Android 14 o más nuevo en este teléfono"
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return "Sin servicio de audio"
+        val dev = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
+            it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET ||
+                it.type == android.media.AudioDeviceInfo.TYPE_USB_DEVICE
+        } ?: return "Conecta primero tu DAC USB"
+        val attrs = android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        if (!enabled) {
+            runCatching { am.clearPreferredMixerAttributes(attrs, dev) }
+            return "Bit-perfect USB apagado: mezcla normal de Android"
+        }
+        val supported = runCatching { am.getSupportedMixerAttributes(dev) }.getOrDefault(emptyList())
+        val bp = supported.firstOrNull {
+            it.mixerBehavior == android.media.AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT
+        } ?: return "Este teléfono/DAC no anuncia bit-perfect; seguirá la mezcla normal"
+        val ok = runCatching { am.setPreferredMixerAttributes(attrs, dev, bp) }.getOrDefault(false)
+        return if (ok) "Bit-perfect USB pedido al sistema (volumen en el DAC; apaga EQ/crossfade)"
+        else "Android rechazó el modo bit-perfect para este DAC"
+    }
+
     var queue: List<Track> = emptyList(); private set
     var index: Int = -1; private set
     var shuffle: Boolean = false
@@ -508,7 +561,7 @@ object PlayerController {
             .setUserAgent("TuMusicFlow/1.5.0 (Android)")
             .setAllowCrossProtocolRedirects(true)
         val dataSourceFactory = ResolvingDataSource.Factory(DefaultDataSource.Factory(app, httpFactory)) { spec: DataSpec ->
-            val header = CloudStore.headerForUri(app, spec.uri.toString())
+            val header = CloudStore.headerForUri(app, spec.uri.toString()) ?: com.zakponeck.tumusicflow.cloud.MediaServers.headerForUri(app, spec.uri.toString())
             if (header == null) spec else spec.buildUpon()
                 .setHttpRequestHeaders(spec.httpRequestHeaders + header).build()
         }

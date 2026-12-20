@@ -18,13 +18,14 @@ import java.util.concurrent.Executors
  * Caché en memoria + caché negativa para no reintentar fallos al hacer scroll.
  */
 object ArtworkLoader {
-    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+    private val cache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 8).coerceIn(8L * 1024 * 1024, 24L * 1024 * 1024).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private val misses = object : LruCache<String, Boolean>(512) {}
     private val folderCover = mutableMapOf<String, Uri?>()
-    private val pool = Executors.newFixedThreadPool(4)
-    private val waiters = mutableMapOf<String, MutableList<ImageView>>()
+    private val pool = Executors.newFixedThreadPool(3)
+    private val waiters = mutableMapOf<String, MutableList<java.lang.ref.WeakReference<ImageView>>>()
 
     /** Borra solo portadas en memoria; no toca listas ni ajustes. */
     fun clearCache() {
@@ -49,7 +50,9 @@ object ArtworkLoader {
         }
         // Clave por URI de pista: artworkUri puede venir vacío y compartir
         // clave entre canciones mostraba portada ajena o placeholder atorado.
-        val key = track.uri + "@" + sizePx
+        // Bucket de tamano: lista y reproductor comparten decodificacion cercana.
+        val bucket = when { sizePx <= 160 -> 160; sizePx <= 320 -> 320; else -> 640 }
+        val key = track.uri + "@" + bucket
         if (view.tag == key && cache.get(key) != null) return
         view.tag = key
         cache.get(key)?.let { view.setImageBitmap(it); return }
@@ -58,17 +61,18 @@ object ArtworkLoader {
         synchronized(waiters) {
             val existing = waiters[key]
             if (existing != null) {
-                if (view !in existing) existing += view
+                if (existing.none { it.get() === view }) existing += java.lang.ref.WeakReference(view)
                 return
             }
-            waiters[key] = mutableListOf(view)
+            waiters[key] = mutableListOf(java.lang.ref.WeakReference(view))
         }
         val app = context.applicationContext
         pool.execute {
-            val bmp = runCatching { decode(app, track, sizePx) }.getOrNull()
+            val bmp = runCatching { decode(app, track, bucket) }.getOrNull()
             if (bmp != null) cache.put(key, bmp) else misses.put(key, true)
             val views = synchronized(waiters) { waiters.remove(key).orEmpty() }
-            if (bmp != null) views.forEach { v ->
+            if (bmp != null) views.forEach { ref ->
+                val v = ref.get() ?: return@forEach
                 v.post { if (v.tag == key) v.setImageBitmap(bmp) }
             }
         }
@@ -84,7 +88,10 @@ object ArtworkLoader {
             if (sample > 64) break
         }
         return open()?.use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
+                inSampleSize = sample
+                if (sizePx <= 320) inPreferredConfig = Bitmap.Config.RGB_565
+            })
         }
     }
 
