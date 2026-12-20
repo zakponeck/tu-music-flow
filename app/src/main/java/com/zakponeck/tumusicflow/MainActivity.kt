@@ -54,6 +54,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.zakponeck.tumusicflow.data.ArtworkLoader
+import com.zakponeck.tumusicflow.data.CloudRepository
 import com.zakponeck.tumusicflow.data.Lyrics
 import com.zakponeck.tumusicflow.data.M3uParser
 import com.zakponeck.tumusicflow.data.MusicRepository
@@ -206,6 +207,13 @@ class MainActivity : AppCompatActivity() {
     private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result.values.any { it }) loadLibrary()
         else { toast(getString(R.string.permiso_denegado)); refresh() }
+    }
+    // Música en la nube (Google Drive y otros) con el selector de carpetas de Android.
+    private val pickCloudTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        CloudRepository.addTree(this, uri)
+        rescanCloud(true)
     }
     private val importM3u = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
@@ -1099,6 +1107,7 @@ class MainActivity : AppCompatActivity() {
         Thread {
             val loaded = runCatching { MusicRepository.loadLocalMusic(this) }.getOrDefault(emptyList())
             val loadedVideos = runCatching { MusicRepository.loadLocalVideos(this) }.getOrDefault(emptyList())
+            val nube = runCatching { CloudRepository.cached(this) }.getOrDefault(emptyList())
             var relinked = 0
             if (prefs.getBoolean("relink_pendiente", false) && (loaded.isNotEmpty() || loadedVideos.isNotEmpty())) {
                 relinked = runCatching { store.relink(loaded + loadedVideos) }.getOrDefault(0)
@@ -1106,7 +1115,7 @@ class MainActivity : AppCompatActivity() {
             }
             runOnUiThread {
                 if (relinked > 0) toast("Se re-vincularon $relinked canciones de la copia con tus archivos 🔗")
-                library = loaded; videos = loadedVideos
+                library = loaded + nube; videos = loadedVideos
                 lastLibraryLoadMs = System.currentTimeMillis()
                 restoreLastQueue()
                 refresh()
@@ -2474,6 +2483,7 @@ class MainActivity : AppCompatActivity() {
             .item("🚗", "Modo coche", "Botones grandes") { showCarMode() }
             .item("📺", "Enviar a Chromecast", "Música, video o radio") { showCast() }
             .item("🎨", "Personalizar reproductor", "Visualizador, fondo, botones, animaciones") { showPlayerCustomize() }
+            .item("☁", "Google Drive y nube", "Busca y reproduce tu música de Drive") { showCloudMenu() }
             .item("🧹", "Duplicados", "Canciones repetidas en tu biblioteca") { showDuplicates() }
             .item("ℹ", "Datos de la canción actual") {
                 PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
@@ -3730,6 +3740,37 @@ class MainActivity : AppCompatActivity() {
                 window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
             .show()
+    }
+
+    private fun rescanCloud(avisar: Boolean) {
+        if (avisar) toast("Buscando música en la nube… puede tardar")
+        Thread {
+            val n = runCatching { CloudRepository.rescan(this) }.getOrDefault(0)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                toast(if (n > 0) "☁ $n canciones de la nube agregadas" else "No encontré canciones en esa carpeta")
+                loadLibrary()
+            }
+        }.start()
+    }
+
+    private fun showCloudMenu() {
+        val arboles = CloudRepository.trees(this)
+        val sh = sheet().title("☁ Nube y Google Drive", "Tu música de Drive aparece en la biblioteca y en Buscar")
+            .item("➕", "Agregar carpeta de Google Drive", "En el selector elige Drive y la carpeta con tu música") {
+                runCatching { pickCloudTree.launch(null) }.onFailure { toast("No se pudo abrir el selector de carpetas") }
+            }
+        if (arboles.isNotEmpty()) {
+            sh.item("🔄", "Actualizar nube", "${CloudRepository.cached(this).size} canciones guardadas") { rescanCloud(true) }
+            sh.section("Carpetas conectadas")
+            arboles.forEach { t ->
+                val nombre = runCatching { Uri.decode(t).substringAfterLast("tree/").substringBefore("/document") }.getOrDefault(t)
+                sh.item("🗑", "Quitar", nombre.take(60), danger = true) {
+                    CloudRepository.removeTree(this, t); toast("Carpeta quitada"); loadLibrary()
+                }
+            }
+        }
+        sh.show()
     }
 
     private fun showDuplicates() {
