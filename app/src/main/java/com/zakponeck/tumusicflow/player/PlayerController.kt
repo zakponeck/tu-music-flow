@@ -118,10 +118,10 @@ object PlayerController {
     var onSleepEnd: (() -> Unit)? = null
     /** Se acabó toda la cola (con repetir apagado): la app puede seguir con canciones parecidas. */
     var onQueueEnded: (() -> Unit)? = null
-    var skipSilence = false
+    private var skipSilenceOn = false
 
     fun setSkipSilence(on: Boolean) {
-        skipSilence = on
+        skipSilenceOn = on
         runCatching { player?.skipSilenceEnabled = on }
     }
 
@@ -475,7 +475,7 @@ object PlayerController {
             Repeat.ONE -> Player.REPEAT_MODE_ONE
         }
         exo.playbackParameters = PlaybackParameters(speed, pitch)
-        exo.skipSilenceEnabled = skipSilence
+        exo.skipSilenceEnabled = skipSilenceOn
         return exo
     }
 
