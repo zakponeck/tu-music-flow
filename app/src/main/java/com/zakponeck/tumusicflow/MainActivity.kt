@@ -208,6 +208,7 @@ class MainActivity : AppCompatActivity() {
             if (PlayerController.isPlaying && PlayerController.current?.isVideo != true) {
                 escuchaPendienteMs += 500L
                 scrobbleTick()
+                saltarTick()
                 val ahora = System.currentTimeMillis()
                 if (ahora - ultimaEscuchaGuardadaMs >= 30_000L && ::store.isInitialized) {
                     store.addListenMs(escuchaPendienteMs)
@@ -247,7 +248,8 @@ class MainActivity : AppCompatActivity() {
     private val importM3u = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }
-            .getOrNull()?.let { text ->
+            .getOrNull()?.let { text0 ->
+                val text = if (text0.contains("[playlist]", true)) M3uParser.fromPls(text0) else text0
                 val parsed = M3uParser.parse(text)
                 if (parsed.isNotEmpty()) {
                     // Se guarda y se fusiona: no reemplaza las incluidas ni se pierde al cerrar.
@@ -625,6 +627,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onResume() {
+        runCatching { contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver) }
         super.onResume(); handler.post(ticker); updatePlayerUi()
         if (prefs.getBoolean("agitar", false)) registrarAgitar()
         // Refresca biblioteca si lleva más de 5 min (canciones nuevas/borradas).
@@ -635,6 +638,7 @@ class MainActivity : AppCompatActivity() {
                 PackageManager.PERMISSION_GRANTED)) loadLibrary()
     }
     override fun onPause() {
+        runCatching { contentResolver.unregisterContentObserver(mediaObserver) }
         sensores?.unregisterListener(agitarListener)
         if (::store.isInitialized && escuchaPendienteMs > 0L) {
             store.addListenMs(escuchaPendienteMs); escuchaPendienteMs = 0L
@@ -2620,6 +2624,12 @@ class MainActivity : AppCompatActivity() {
                     toast("El volumen bajará durante ${secs[i]} s 🌙")
                 }
             }
+            .item("🎵", "Al terminar esta canción", "Pausa justo al final de la que suena",
+                trailing = if (PlayerController.sleepAtEnd) "Activo" else null) {
+                if (PlayerController.current == null) toast("Primero reproduce algo")
+                else { PlayerController.sleepAtTrackEnd(!PlayerController.sleepAtEnd)
+                    toast(if (PlayerController.sleepAtEnd) "Se pausará al terminar esta canción 🌙" else "Apagado") }
+            }
             .item("➕", "Extender 10 minutos") {
                 val actual = PlayerController.sleepRemainingMs
                 PlayerController.setSleepTimer(((actual / 60000).toInt() + 10).coerceAtLeast(10))
@@ -2855,6 +2865,8 @@ class MainActivity : AppCompatActivity() {
             }
             .item("🧠", "Listas inteligentes", "Más escuchadas, nunca escuchadas, largas, cortas…") { showSmartLists() }
             .item("⭐", "Calificaciones y etiquetas", "Tus estrellas y etiquetas propias (Gym, Coche…)") { showRatingsTags() }
+            .item("⏰", "Alarma musical", "Despierta con tu música") { showAlarm() }
+            .item("🎁", "Tu resumen", "Tus canciones y artistas top, para compartir") { showResumen() }
             .item("📊", "Estadísticas de escucha") { showStats() }
             .item("🎙", "Podcast y audiolibros", "Marcadores y velocidad") { showPodcasts() }
             .item("🚗", "Modo coche", "Botones grandes") { showCarMode() }
@@ -4442,6 +4454,16 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
         }
+        sh.item("⏭", "Saltar intro", "Al empezar un podcast o audiolibro", trailing = prefs.getInt("saltar_inicio_s", 0).let { if (it == 0) "No" else "$it s" }) {
+            val o = listOf(0, 10, 20, 30, 60, 90)
+            showChoiceSheet("Saltar intro", null, o.map { if (it == 0) "No saltar" else "$it segundos" }, o.indexOf(prefs.getInt("saltar_inicio_s", 0))) { i ->
+                prefs.edit().putInt("saltar_inicio_s", o[i]).apply(); toast("Listo") }
+        }
+        sh.item("⏮", "Saltar final", "Pasa al siguiente antes de los créditos", trailing = prefs.getInt("saltar_final_s", 0).let { if (it == 0) "No" else "$it s" }) {
+            val o = listOf(0, 10, 20, 30, 60, 90)
+            showChoiceSheet("Saltar final", null, o.map { if (it == 0) "No saltar" else "$it segundos" }, o.indexOf(prefs.getInt("saltar_final_s", 0))) { i ->
+                prefs.edit().putInt("saltar_final_s", o[i]).apply(); toast("Listo") }
+        }
         sh.section("Tus pistas largas (${largos.size})")
         if (largos.isEmpty()) {
             sh.item("ℹ", "Sin podcast ni audiolibros",
@@ -4563,6 +4585,13 @@ class MainActivity : AppCompatActivity() {
         if (library.isEmpty()) return
         accionPendiente = null
         when (a.substringAfter("ACCION_")) {
+            "ALARMA" -> {
+                runCatching { setShowWhenLocked(true); setTurnScreenOn(true) }
+                prefs.edit().remove("alarma_ms").apply()
+                val favs = store.tracks(PlaylistStore.FAVORITES)
+                val l = (if (favs.size >= 5) favs else library.filter { !it.isVideo && !it.isRadio }).shuffled()
+                if (l.isNotEmpty()) playAndOpen(l, 0)
+            }
             "ALEATORIO" -> playAndOpen(library.filter { !it.isVideo }.shuffled(), 0)
             "FAVORITOS" -> store.tracks(PlaylistStore.FAVORITES).shuffled().let {
                 if (it.isEmpty()) toast("Todavía no tienes favoritos") else playAndOpen(it, 0)
@@ -4761,6 +4790,130 @@ class MainActivity : AppCompatActivity() {
         if (lista.isEmpty()) return
         PlayerController.playQueue(this, lista, 0)
         toast("🧠 Cola inteligente: sigo con canciones parecidas")
+    }
+
+    // ---------- v1.14.0: PiP, saltar intro/final, alarma, resumen, vigilar carpetas ----------
+    private var pipVis = mutableMapOf<View, Int>()
+    private var saltoUri: String? = null
+    private var saltoFinal = false
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= 26 && PlayerController.current?.isVideo == true && PlayerController.isPlaying &&
+            ::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE) {
+            runCatching {
+                enterPictureInPictureMode(android.app.PictureInPictureParams.Builder()
+                    .setAspectRatio(android.util.Rational(16, 9)).build())
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        val marco = findViewById<View>(R.id.marcoVideo) ?: return
+        val inner = (panelGrande as? ViewGroup)?.getChildAt(0) as? ViewGroup ?: return
+        if (isInPictureInPictureMode) {
+            pipVis.clear()
+            for (i in 0 until inner.childCount) {
+                val v = inner.getChildAt(i)
+                if (v !== marco) { pipVis[v] = v.visibility; v.visibility = View.GONE }
+            }
+            marco.layoutParams = marco.layoutParams.apply { height = window.decorView.height.coerceAtLeast(1) }
+            inner.setPadding(0, 0, 0, 0)
+        } else {
+            pipVis.forEach { (v, vis) -> v.visibility = vis }; pipVis.clear()
+            marco.layoutParams = marco.layoutParams.apply { height = dp(240) }
+            inner.setPadding(dp(14), dp(6), dp(14), dp(8))
+        }
+    }
+
+    private fun saltarTick() {
+        val t = PlayerController.current ?: return
+        if (!isPodcastLike(t)) return
+        val ini = prefs.getInt("saltar_inicio_s", 0) * 1000
+        val fin = prefs.getInt("saltar_final_s", 0) * 1000
+        if (t.uri != saltoUri) {
+            saltoUri = t.uri; saltoFinal = false
+            if (ini > 0 && PlayerController.positionMs < ini) PlayerController.seekTo(ini)
+        }
+        val dur = PlayerController.durationMs
+        if (fin > 0 && !saltoFinal && dur > fin * 3 && dur - PlayerController.positionMs in 1 until fin) {
+            saltoFinal = true; PlayerController.next()
+        }
+    }
+
+    private fun showAlarm() {
+        val prog = prefs.getLong("alarma_ms", 0L)
+        val sh = sheet().title("⏰ Alarma musical", "Suena tu música a la hora que elijas")
+        if (prog > System.currentTimeMillis()) {
+            sh.item("🔔", "Programada", java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(prog))) {}
+            sh.item("🛑", "Cancelar alarma", danger = true) { cancelarAlarma(); toast("Alarma cancelada") }
+        }
+        sh.item("➕", "Elegir hora…", "Usa tus favoritos si tienes 5 o más; si no, todo en aleatorio") {
+            val ahora = java.util.Calendar.getInstance()
+            android.app.TimePickerDialog(this, { _, h, m -> programarAlarma(h, m) },
+                ahora.get(java.util.Calendar.HOUR_OF_DAY), ahora.get(java.util.Calendar.MINUTE), true).show()
+        }
+        sh.show()
+    }
+
+    private fun alarmaPendingIntent(): android.app.PendingIntent {
+        val i = Intent(this, MainActivity::class.java).setAction("com.zakponeck.tumusicflow.ACCION_ALARMA")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return android.app.PendingIntent.getActivity(this, 4242, i,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun programarAlarma(h: Int, m: Int) {
+        val c = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, h); set(java.util.Calendar.MINUTE, m); set(java.util.Calendar.SECOND, 0)
+            if (timeInMillis <= System.currentTimeMillis()) add(java.util.Calendar.DAY_OF_YEAR, 1)
+        }
+        val am = getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+        val pi = alarmaPendingIntent()
+        runCatching { am.setAlarmClock(android.app.AlarmManager.AlarmClockInfo(c.timeInMillis, pi), pi) }
+            .onSuccess {
+                prefs.edit().putLong("alarma_ms", c.timeInMillis).apply()
+                toast("⏰ Alarma a las %02d:%02d. No sobrevive a reiniciar el teléfono.".format(h, m))
+            }.onFailure { toast("Android no permitió programar la alarma") }
+    }
+
+    private fun cancelarAlarma() {
+        runCatching { (getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).cancel(alarmaPendingIntent()) }
+        prefs.edit().remove("alarma_ms").apply()
+    }
+
+    private fun showResumen() {
+        val counts = store.playCounts()
+        val byUri = (library + store.recents() + store.tracks(PlaylistStore.FAVORITES)).associateBy { it.uri }
+        val played = counts.entries.mapNotNull { (u, n) -> byUri[u]?.let { it to n } }
+        if (played.isEmpty()) { toast("Escucha un poco de música y vuelve aquí"); return }
+        val canciones = played.sortedByDescending { it.second }.take(5)
+        val artistas = played.filter { it.first.artist.isNotBlank() }.groupBy { it.first.artist }
+            .mapValues { e -> e.value.sumOf { it.second } }.entries.sortedByDescending { it.value }.take(5)
+        val (racha, mejor) = store.listenStreak()
+        val horas = store.listenMsTotal() / 3_600_000.0
+        val texto = buildString {
+            append("🎁 Mi resumen en Tu Music Flow\n\n")
+            append("⏱ %.1f horas escuchadas\n".format(java.util.Locale.US, horas))
+            append("🔥 Racha: $racha días (mejor: $mejor)\n\n🎵 Canciones top\n")
+            canciones.forEachIndexed { i, (t, n) -> append("${i + 1}. ${t.title}${if (t.artist.isNotBlank()) " — ${t.artist}" else ""} ($n)\n") }
+            append("\n🎤 Artistas top\n")
+            artistas.forEachIndexed { i, e -> append("${i + 1}. ${e.key} (${e.value})\n") }
+        }
+        dlg().setTitle("🎁 Tu resumen").setMessage(texto).setNegativeButton("Cerrar", null)
+            .setPositiveButton("Compartir") { _, _ ->
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, texto), "Compartir resumen"))
+            }.show()
+    }
+
+    // Canciones nuevas: recarga la biblioteca sola (con la app abierta).
+    private val recargaRunnable = Runnable { loadLibrary() }
+    private val mediaObserver = object : android.database.ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            handler.removeCallbacks(recargaRunnable); handler.postDelayed(recargaRunnable, 4000)
+        }
     }
 
     private fun showDuplicates() {

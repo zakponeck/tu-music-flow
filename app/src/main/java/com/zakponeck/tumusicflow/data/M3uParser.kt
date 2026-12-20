@@ -6,6 +6,24 @@ package com.zakponeck.tumusicflow.data
  */
 object M3uParser {
 
+    /** Convierte una lista .pls ([playlist] File1=… Title1=…) a texto M3U para reutilizar el mismo importador. */
+    fun fromPls(text: String): String {
+        val files = sortedMapOf<Int, String>(); val titles = mutableMapOf<Int, String>()
+        for (raw in text.lineSequence()) {
+            val l = raw.trim(); val eq = l.indexOf('=')
+            if (eq <= 0) continue
+            val k = l.substring(0, eq).trim().lowercase(); val v = l.substring(eq + 1).trim()
+            when {
+                k.startsWith("file") -> k.removePrefix("file").toIntOrNull()?.let { files[it] = v }
+                k.startsWith("title") -> k.removePrefix("title").toIntOrNull()?.let { titles[it] = v }
+            }
+        }
+        return buildString {
+            append("#EXTM3U\n")
+            files.forEach { (i, f) -> append("#EXTINF:-1,").append(titles[i] ?: f.substringAfterLast('/')).append('\n').append(f).append('\n') }
+        }
+    }
+
     fun parse(text: String): List<Track> {
         val tracks = mutableListOf<Track>()
         var pendingTitle: String? = null
