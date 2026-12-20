@@ -89,7 +89,8 @@ class MainActivity : AppCompatActivity() {
         FAVORITOS("Favoritos", "⭐", false),
         RECIENTES("Recientes", "🕘", false),
         MAS("Más reproducidas", "🔥", false),
-        COMPOSITORES("Compositores", "✍", true)
+        COMPOSITORES("Compositores", "✍", true),
+        NUEVAS("Recién agregadas", "🆕", false)
     }
     private data class Row(val title: String, val subtitle: String, val track: Track? = null, val key: String? = null) {
         // Texto de búsqueda normalizado una sola vez por fila (fluidez al filtrar).
@@ -529,6 +530,7 @@ class MainActivity : AppCompatActivity() {
             closeFullPlayer(); go(Tab.COLA)
         }
         findViewById<Button>(R.id.btnEstadisticasGrande).setOnClickListener { showStats() }
+        findViewById<Button>(R.id.btnRadioCancionGrande).setOnClickListener { showRadioSong() }
         grandeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) grandeTiempoActual.text = formatTime(progress.toLong())
@@ -1273,6 +1275,111 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+
+    /** Idea tipo OuterTune/ViMusic con código propio: radio local de esta canción. */
+    private fun relatedMix(seed: Track): List<Track> {
+        val pool = mixPool().filter { it.uri != seed.uri }
+        fun score(t: Track): Int =
+            (if (t.artist.isNotBlank() && t.artist.equals(seed.artist, true)) 4 else 0) +
+            (if (t.genre.isNotBlank() && t.genre.equals(seed.genre, true)) 3 else 0) +
+            (if (t.album.isNotBlank() && t.album.equals(seed.album, true)) 2 else 0) +
+            (if (seed.year > 0 && kotlin.math.abs(t.year - seed.year) <= 3) 1 else 0)
+        val related = pool.map { it to score(it) }.filter { it.second > 0 }
+            .sortedByDescending { it.second }.map { it.first }
+        return (listOf(seed) + related.shuffled().take(49))
+            .ifEmpty { listOf(seed) }
+    }
+
+    private fun playRelated(seed: Track) {
+        val mix = relatedMix(seed)
+        toast("Radio local de “${seed.title}” · ${mix.size} canciones 📻")
+        playAndOpen(mix, 0)
+    }
+
+    /** Idea tipo Auxio con código propio: saltar por letra en biblioteca ordenada. */
+    private fun showLetterJump() {
+        if (library.isEmpty()) { toast("Tu biblioteca todavía no carga"); return }
+        val letters = ('A'..'Z').map { it.toString() } + listOf("0-9", "#")
+        showChoiceSheet("🔤 Saltar a letra", "En tu biblioteca por título", letters, -1) { i ->
+            val letter = letters[i]
+            val ordered = library.sortedBy { sinAcentos(it.title).lowercase() }
+            val pos = ordered.indexOfFirst { t ->
+                val first = sinAcentos(t.title).trim().firstOrNull()?.uppercaseChar()
+                when (letter) {
+                    "0-9" -> first?.isDigit() == true
+                    "#" -> first != null && !first.isLetterOrDigit()
+                    else -> first?.toString() == letter
+                }
+            }
+            if (pos < 0) toast("No hay canciones con $letter")
+            else {
+                tab = Tab.BIBLIOTECA; openPlaylist = null
+                prefs.edit().putString("orden", "TITULO").apply(); sortedCacheKey = null
+                refresh()
+                listView.post { listView.setSelection(pos) }
+            }
+        }
+    }
+
+    /**
+     * Canción anunciada por la radio (metadatos ICY). Copiar o buscar en web
+     * solo si Brandon toca; no es reconocimiento de audio tipo Shazam.
+     */
+    private fun showRadioSong() {
+        val track = PlayerController.current
+        if (track == null || !track.isRadio) {
+            toast("Pon una estación de radio y aquí verás la canción que anuncia 📻"); return
+        }
+        val song = PlayerController.radioNowPlaying?.takeIf { it.isNotBlank() }
+            ?: track.artist.takeIf { it.isNotBlank() && it != track.title }
+        val sh = sheet().title("📻 Canción de la radio", track.title)
+        if (song.isNullOrBlank()) {
+            sh.item("⏳", "La estación aún no anuncia canción",
+                "Algunas radios no mandan metadatos ICY; espera unos segundos")
+        } else {
+            sh.item("🎵", song, "Anunciada por metadatos ICY")
+                .item("📋", "Copiar nombre") {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("canción radio", song))
+                    toast("Copiado 📋")
+                }
+                .item("🔎", "Buscar en la web") {
+                    val q = android.net.Uri.encode(song)
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://www.google.com/search?q=$q")))
+                    }.onFailure { toast("No se pudo abrir el navegador") }
+                }
+                .item("▶", "Buscar en YouTube") {
+                    val q = android.net.Uri.encode(song)
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://www.youtube.com/results?search_query=$q")))
+                    }.onFailure { toast("No se pudo abrir YouTube") }
+                }
+                .item("↗", "Compartir") {
+                    runCatching {
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "$song — en ${track.title}")
+                        }, "Compartir canción"))
+                    }
+                }
+        }
+        val history = PlayerController.radioHistory
+        if (history.isNotEmpty()) {
+            sh.section("Anunciadas en esta sesión")
+            history.take(10).forEach { (station, title) ->
+                sh.item("🕘", title, station) {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("canción radio", title))
+                    toast("Copiado 📋")
+                }
+            }
+        }
+        sh.show()
+    }
+
     private fun homeSource(): List<Track> {
         val recents = store.recents()
         if (recents.isNotEmpty()) { seccionInicio.text = "🕘 Recientes"; return recents }
@@ -1359,6 +1466,7 @@ class MainActivity : AppCompatActivity() {
         Category.FAVORITOS -> store.tracks(PlaylistStore.FAVORITES)
         Category.RECIENTES -> store.recents()
         Category.MAS -> mostPlayed()
+        Category.NUEVAS -> library.sortedByDescending { it.id.filter { c -> c.isDigit() }.toLongOrNull() ?: 0L }
         else -> sortedTracks(library.filter { groupKey(cat, it) == value })
     }
 
@@ -1642,7 +1750,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (!track.isRadio && !track.isVideo && !track.isCloud) {
-            sh.item("🎤", "Letra local (.lrc)") { showLyrics(track) }
+            sh.item("📻", "Radio local de esta canción", "Parecidas de tu biblioteca") { playRelated(track) }
+            sh.item("🎤", "Letra local (.lrc) offline") { showLyrics(track) }
         }
         val currentList = state.openPlaylist
         if (currentList != null && currentList != PlaylistStore.FAVORITES) {
@@ -2668,6 +2777,9 @@ class MainActivity : AppCompatActivity() {
             .item("📁", "Carpetas") { goCategory(Category.CARPETAS) }
             .item("🔥", "Más reproducidas") { goCategory(Category.MAS) }
             .item("🎲", "Mezclas automáticas", "Diaria, descubrir, favoritas, género, álbum") { showSmartMixes() }
+            .item("🆕", "Recién agregadas") { goCategory(Category.NUEVAS) }
+            .item("🔤", "Saltar a letra A–Z", "Biblioteca rápida") { showLetterJump() }
+            .item("📻", "Canción de la radio", "Metadatos ICY: copiar o buscar") { showRadioSong() }
             .section("Herramientas")
             .item("➕", "Nueva lista") { askNewPlaylist() }
             .item("📥", "Importar M3U", "Agrega estaciones de radio") { importM3u.launch(arrayOf("*/*")) }
@@ -2809,6 +2921,13 @@ class MainActivity : AppCompatActivity() {
             card("🎲 Mezcla diaria", "50 canciones · hoy", smartMix("diaria").firstOrNull()) { playSmartMix("diaria", "Mezcla diaria") }
             card("🔎 Descubrir", "Poco reproducidas", smartMix("descubrir").firstOrNull()) { playSmartMix("descubrir", "Descubrir") }
             card("⭐ Favoritas", "Mezcla para ti", smartMix("favoritas").firstOrNull()) { playSmartMix("favoritas", "Favoritas y recientes") }
+            val seed = PlayerController.current?.takeIf { !it.isRadio && !it.isVideo }
+                ?: store.recents().firstOrNull() ?: library.firstOrNull()
+            if (seed != null) card("📻 Radio local", "Como ${seed.title}", seed) { playRelated(seed) }
+            card("🆕 Recién agregadas", "Lo último en tu teléfono",
+                library.maxByOrNull { it.id.filter { c -> c.isDigit() }.toLongOrNull() ?: 0L }) {
+                goCategory(Category.NUEVAS)
+            }
         }
         if (box.childCount == 0) card("🎵 Tu biblioteca", "${library.size} canciones", library.firstOrNull()) { go(Tab.BIBLIOTECA) }
     }
@@ -4586,6 +4705,13 @@ class MainActivity : AppCompatActivity() {
             if (track?.isRadio == true) { grandeSeek.max = 100; grandeSeek.progress = 100 }
             val esFav = track != null && store.tracks(PlaylistStore.FAVORITES).any { it.uri == track.uri }
             btnFavoritoGrande.text = if (esFav) "⭐\nEn favs." else "⭐\nFavorito"
+            findViewById<Button>(R.id.btnRadioCancionGrande)?.apply {
+                visibility = if (track?.isRadio == true) View.VISIBLE else View.GONE
+                text = if (PlayerController.radioNowPlaying.isNullOrBlank()) "📻\nCanción" else "🎵\nCanción"
+            }
+            if (track?.isRadio == true && !PlayerController.radioNowPlaying.isNullOrBlank()) {
+                grandeDatos.text = "🎵 " + PlayerController.radioNowPlaying
+            }
         }
     }
 

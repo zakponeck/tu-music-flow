@@ -21,6 +21,8 @@ Este proyecto es **MIT**. Por eso:
 |---|---|---|---|
 | Auxio | GPL-3.0 | Reproductor local simple y rápido; reproducción moderna con Media3 | https://github.com/oxygencobalt/Auxio |
 | Retro Music Player | GPL-3.0 | Temas, listas, widget y controles en lockscreen como expectativa de usuario | https://github.com/RetroMusicPlayer/RetroMusicPlayer |
+| OuterTune | GPL-3.0 | Idea general de radio/picks a partir de una canción; aquí radio local de la biblioteca, sin YouTube | https://github.com/OuterTune/OuterTune |
+| ViMusic | GPL-3.0 | Idea general de historial/picks rápidos; aquí solo biblioteca local | https://github.com/vfsfitvnm/ViMusic |
 | Vinyl / Fossify Music / Vanilla Music | GPL-3.0 | Biblioteca local, cola y listas como funciones base | https://alternativeto.net/software/vanilla-music-player/?license=opensource |
 | AndroidX Media3 (ExoPlayer) | **Apache-2.0** | Librería oficial recomendada para audio/streaming; candidata v0.2, compatible con MIT | https://github.com/androidx/media |
 | AndroidX Core / AppCompat | Apache-2.0 | Únicas dependencias actuales de Tu Music Flow | https://github.com/androidx/media (familia AndroidX, Apache-2.0) |

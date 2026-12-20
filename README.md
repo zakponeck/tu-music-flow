@@ -254,3 +254,18 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
   fila, estilo de lista leído una vez y portadas con caché negativa para no
   reintentar fallos al hacer scroll.
 - Sin Spotify. Misma firma: instala encima, sin desinstalar ni borrar datos.
+
+
+## v1.8.0 — ideas Auxio/Retro/OuterTune/ViMusic y canción de radio
+
+- Ideas con **código propio, sin copiar GPL**: saltar a letra A–Z y recién
+  agregadas (biblioteca rápida), radio local de esta canción con parecidas
+  de tu biblioteca y tarjetas rápidas en Inicio. Sin streaming de YouTube
+  ni Spotify.
+- **Botón Canción en radio:** muestra la canción anunciada por metadatos
+  ICY, copiar, buscar en web/YouTube o compartir solo si tocas. Historial
+  de anunciadas en la sesión. No es reconocimiento de audio tipo Shazam:
+  si la estación no manda ICY, no inventa el nombre.
+- Estaciones de radio incluidas conservadas tal cual (23, con ESKA Rock).
+- Incluye v1.7.0: letras solo offline/manual, mezclas y carátulas locales.
+- Misma firma: instala encima, sin desinstalar ni borrar datos.

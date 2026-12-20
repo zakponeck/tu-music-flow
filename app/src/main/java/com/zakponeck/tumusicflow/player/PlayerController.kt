@@ -100,6 +100,11 @@ object PlayerController {
     val sleepRemainingMs: Long get() = (sleepEndsAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
 
     val current: Track? get() = queue.getOrNull(index)
+    /** Canción que anuncia la radio por metadatos ICY (artista - título), si la manda. */
+    var radioNowPlaying: String? = null; private set
+    var radioNowPlayingStation: String? = null; private set
+    /** Últimas canciones anunciadas por radio en esta sesión. */
+    var radioHistory: List<Pair<String, String>> = emptyList(); private set
     val exoPlayer: ExoPlayer? get() = player
     val isPlaying: Boolean get() = player?.isPlaying == true
     val positionMs: Int get() = (player?.currentPosition ?: 0L).coerceAtLeast(0L).toInt()
@@ -338,9 +343,15 @@ object PlayerController {
             // ICY: la estación manda "artista - canción" en vivo.
             for (i in 0 until metadata.length()) {
                 val title = (metadata[i] as? IcyInfo)?.title?.trim().orEmpty()
-                if (title.isNotBlank() && title != track.artist) {
-                    queue = queue.mapIndexed { idx, t ->
-                        if (idx == index) t.copy(artist = title) else t
+                if (title.isNotBlank() && title != radioNowPlaying) {
+                    radioNowPlaying = title
+                    radioNowPlayingStation = track.title
+                    radioHistory = (listOf(track.title to title) + radioHistory)
+                        .distinctBy { it.first + "|" + it.second }.take(30)
+                    if (title != track.artist) {
+                        queue = queue.mapIndexed { idx, t ->
+                            if (idx == index) t.copy(artist = title) else t
+                        }
                     }
                     appContext?.let { PlaybackService.refresh(it) }
                     onChanged?.invoke()
@@ -516,6 +527,9 @@ object PlayerController {
         val exo = ensurePlayer(context)
         queue = tracks
         index = startIndex.coerceIn(0, tracks.lastIndex)
+        if (current?.isRadio != true || radioNowPlayingStation != current?.title) {
+            radioNowPlaying = null; radioNowPlayingStation = current?.title
+        }
         replayGainDb = null; replayGainPeak = null
         crossfadeForIndex = -1
         lastErrorUri = null
