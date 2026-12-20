@@ -7,7 +7,7 @@ Reproductor de música **offline y ligero para Android**, creado desde cero.
 👑 **Creador: Brandon Alberto Mendoza Morales (zakponeck)** · ✉ vargvikernes05@gmail.com
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v1.27.0** — IPTV con tus listas M3U (sin fuentes incluidas) + DLNA/UPnP
+> Estado: **v1.28.0** — IPTV con tus listas M3U (sin fuentes incluidas) + DLNA/UPnP
 > visible, compartir Bluetooth/Wi-Fi Direct y estilos de inicio.
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) en cada push a `main`.
 > Repo público: https://github.com/zakponeck/tu-music-flow
@@ -433,3 +433,10 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
   ℹ Datos en el reproductor grande; abre el menú completo de la canción
   actual (favoritos, listas, DLNA/UPnP, compartir Bluetooth/Wi-Fi Direct,
   EQ por canción, letra offline, datos y archivo).
+
+## v1.28.0
+
+- **⋮ con todo visible**: en radio salen ⏺ Grabar radio y 📻 Canción que
+  suena; en video/IPTV ⛶ Pantalla/zoom y 🎧 Audio/subtítulos; en canción
+  🖼 Editar carátula, 🎤 Letra offline, 🎚 Ecualizador, 📺 DLNA/UPnP y
+  ↗ Compartir Bluetooth/Wi-Fi Direct, sin buscar en otros menús.

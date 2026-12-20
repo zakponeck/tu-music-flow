@@ -1977,6 +1977,22 @@ class MainActivity : AppCompatActivity() {
         sh.item("➕", "Agregar a una lista…") { askAddToPlaylist(track) }
         if (!track.isCloud) sh.item("📺", "Enviar por DLNA/UPnP", "Televisor o receptor en tu Wi-Fi") { showDlna(track) }
         sh.item("↗", "Compartir canción", "Bluetooth · Wi-Fi Direct/Nearby · otras apps") { showShareTrack(track) }
+        // Funciones visibles en el ⋮ según tipo: radio, video/IPTV o canción.
+        if (track.isRadio && !track.isIptv) {
+            sh.item("⏺", "Grabar radio", "Solo con permiso de la estación") { showRadioRecord() }
+            sh.item("📻", "Canción que suena", "Nombre anunciado por la estación") { showRadioSong() }
+        }
+        if (track.isVideo) {
+            sh.item("⛶", "Pantalla y zoom", "Ajustar, llenar, estirar, PiP…") { showVideoScreenOptions() }
+            sh.item("🎧", "Audio y subtítulos", "Pistas del video/IPTV") { showVideoTracksMenu() }
+        }
+        sh.item("🎚", "Ecualizador y efectos", "EQ 10 bandas, paramétrico, balance…") { showEqualizer() }
+        if (!track.isRadio && !track.isVideo && !track.isCloud) {
+            sh.item("🖼", "Editar carátula…", "Imagen de tu teléfono") {
+                pendientePortada = track; pickArtwork.launch(arrayOf("image/*"))
+            }
+            sh.item("🎤", "Letra offline (.lrc)", "Solo tu archivo local") { showLyrics(track) }
+        }
         if (!track.isRadio && !track.isVideo) {
             val nota = calificaciones().optInt(track.uri, 0)
             sh.item("★", "Calificar", if (nota == 0) "Sin calificar" else "★".repeat(nota)) { showRateSheet(track) }
@@ -3678,7 +3694,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.27.0")
+        dlg().setTitle("Tu Music Flow v1.28.0")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\n👑 Creador: Brandon Alberto Mendoza Morales (zakponeck)\n✉ vargvikernes05@gmail.com\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo público: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
