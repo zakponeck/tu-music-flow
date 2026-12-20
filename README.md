@@ -238,3 +238,19 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
   Curvas suaves propias, no mediciones de laboratorio.
 - Incluye las nubes OAuth de v1.5.0. Sin Spotify. Misma firma: instala
   encima, sin desinstalar ni borrar datos.
+
+
+## v1.7.0 — pulido, mezclas y letras solo offline
+
+- **Letras solo offline y manual:** nunca busca letras automáticamente ni en
+  internet. Sobre la portada solo aparece la letra .lrc ya importada/guardada;
+  buscar un .lrc en el teléfono o importarlo es solo cuando tú tocas Letras.
+- **Mezclas automáticas locales:** diaria (cambia cada día), descubrir
+  (poco reproducidas), favoritas/recientes, por tu género fuerte y álbum al
+  azar. En ☰ → Mezclas automáticas y tarjetas en Inicio.
+- **Carátulas locales:** elegida por ti, incrustada, del álbum o
+  cover/folder/front junto a la canción. Nunca internet.
+- **Fluidez:** caché de orden/categorías/resumen, búsqueda normalizada por
+  fila, estilo de lista leído una vez y portadas con caché negativa para no
+  reintentar fallos al hacer scroll.
+- Sin Spotify. Misma firma: instala encima, sin desinstalar ni borrar datos.

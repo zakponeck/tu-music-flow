@@ -91,7 +91,16 @@ class MainActivity : AppCompatActivity() {
         MAS("Más reproducidas", "🔥", false),
         COMPOSITORES("Compositores", "✍", true)
     }
-    private data class Row(val title: String, val subtitle: String, val track: Track? = null, val key: String? = null)
+    private data class Row(val title: String, val subtitle: String, val track: Track? = null, val key: String? = null) {
+        // Texto de búsqueda normalizado una sola vez por fila (fluidez al filtrar).
+        val searchText: String by lazy {
+            val t = track
+            listOf(title, subtitle, t?.artist.orEmpty(), t?.album.orEmpty(), t?.genre.orEmpty(),
+                t?.folder.orEmpty(), t?.formatLabel.orEmpty(), t?.year?.toString().orEmpty())
+                .joinToString(" ").lowercase()
+                .let { java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "") }
+        }
+    }
     private data class RowState(
         val tab: Tab, val category: Category?, val categoryValue: String?,
         val openPlaylist: String?, val visible: List<Track>
@@ -125,6 +134,12 @@ class MainActivity : AppCompatActivity() {
     private var rowAdapter: RowAdapter? = null
     private var mostPlayedCacheKey: String? = null
     private var mostPlayedCache: List<Track> = emptyList()
+    private var libraryVersion = 0
+    private var sortedCacheKey: String? = null
+    private var sortedCache: List<Track> = emptyList()
+    private val categorySummaryCache = mutableMapOf<Category, List<Triple<String, Int, Track?>>>()
+    private var resumenCacheKey: String? = null
+    private var resumenCache: String = ""
 
     private lateinit var root: View
     private lateinit var panelInicio: View
@@ -254,7 +269,8 @@ class MainActivity : AppCompatActivity() {
             toast("Ese archivo no traía letra válida")
         } else {
             prefs.edit().putString(lyricsKey(track), text.take(200_000)).apply()
-            toast("Letra guardada para esta canción 🎤")
+            if (overlayUri == track.uri) { overlayUri = null; overlayLines = emptyList(); overlayLastText = "" }
+            toast("Letra guardada offline para esta canción 🎤")
             showLyrics(track)
         }
     }
@@ -1192,12 +1208,69 @@ class MainActivity : AppCompatActivity() {
             }
             runOnUiThread {
                 if (relinked > 0) toast("Se re-vincularon $relinked canciones de la copia con tus archivos 🔗")
-                library = loaded; videos = loadedVideos
+                library = loaded; videos = loadedVideos; libraryVersion++; categorySummaryCache.clear(); sortedCacheKey = null; resumenCacheKey = null
                 lastLibraryLoadMs = System.currentTimeMillis()
                 restoreLastQueue()
                 refresh()
             }
         }.start()
+    }
+
+
+    // ---------- mezclas automáticas (solo biblioteca local, offline) ----------
+    private fun mixPool(): List<Track> = library.filter {
+        !it.isRadio && !it.isVideo && !it.isCloud && it.durationMs in 1..(20 * 60_000L)
+    }.distinctBy { it.uri }
+
+    /** Mezcla automática local: diaria, descubrir, favoritas o por género. Sin internet. */
+    private fun smartMix(kind: String): List<Track> {
+        val pool = mixPool()
+        if (pool.isEmpty()) return emptyList()
+        val counts = store.playCounts()
+        val favUris = store.tracks(PlaylistStore.FAVORITES).map { it.uri }.toSet()
+        val recentUris = store.recents().map { it.uri }.toSet()
+        val daySeed = java.time.LocalDate.now().toEpochDay()
+        return when (kind) {
+            "descubrir" -> pool.sortedWith(
+                compareBy<Track> { counts[it.uri] ?: 0 }
+                    .thenBy { kotlin.random.Random(daySeed + it.uri.hashCode()).nextInt() }
+            ).take(50)
+            "favoritas" -> {
+                val weighted = pool.filter { it.uri in favUris || it.uri in recentUris || (counts[it.uri] ?: 0) > 0 }
+                    .ifEmpty { pool }
+                weighted.shuffled(kotlin.random.Random(daySeed + 7)).take(50)
+            }
+            "genero" -> {
+                val topGenre = pool.filter { it.genre.isNotBlank() }
+                    .groupingBy { it.genre }.eachCount().maxByOrNull { it.value }?.key
+                val base = if (topGenre == null) pool else pool.filter { it.genre == topGenre }.ifEmpty { pool }
+                base.shuffled(kotlin.random.Random(daySeed + 13)).take(50)
+            }
+            "album" -> {
+                val albums = pool.filter { it.album.isNotBlank() }.groupBy { it.album.lowercase() }
+                val chosen = albums.values.shuffled(kotlin.random.Random(daySeed + 29)).firstOrNull().orEmpty()
+                chosen.sortedWith(compareBy({ it.trackNumber % 1000 }, { it.title.lowercase() }))
+                    .ifEmpty { pool.shuffled(kotlin.random.Random(daySeed)).take(50) }
+            }
+            else -> pool.shuffled(kotlin.random.Random(daySeed)).take(50) // diaria: cambia cada día
+        }
+    }
+
+    private fun playSmartMix(kind: String, label: String) {
+        val mix = smartMix(kind)
+        if (mix.isEmpty()) { toast("Tu biblioteca todavía no carga para la mezcla"); return }
+        toast("$label · ${mix.size} canciones 🎲")
+        playAndOpen(mix, 0)
+    }
+
+    private fun showSmartMixes() {
+        sheet().title("🎲 Mezclas automáticas", "Solo tu biblioteca local · offline · sin Spotify")
+            .item("📅", "Mezcla diaria", "50 canciones, cambia cada día") { playSmartMix("diaria", "Mezcla diaria") }
+            .item("🔎", "Descubrir", "Las que menos has reproducido") { playSmartMix("descubrir", "Descubrir") }
+            .item("⭐", "Favoritas y recientes", "Favoritos, recientes y más escuchadas") { playSmartMix("favoritas", "Favoritas y recientes") }
+            .item("🎸", "Por tu género fuerte", "Mezcla del género con más canciones") { playSmartMix("genero", "Por género") }
+            .item("💿", "Álbum al azar", "Un álbum completo en orden") { playSmartMix("album", "Álbum al azar") }
+            .show()
     }
 
     private fun homeSource(): List<Track> {
@@ -1209,7 +1282,15 @@ class MainActivity : AppCompatActivity() {
         return library.take(30)
     }
 
-    private fun sortedTracks(list: List<Track>): List<Track> = when (prefs.getString("orden", "TITULO")) {
+    private fun sortedTracks(list: List<Track>): List<Track> {
+        if (list !== library) return sortedTracksUncached(list)
+        val key = libraryVersion.toString() + "|" + (prefs.getString("orden", "TITULO") ?: "TITULO")
+        if (key == sortedCacheKey) return sortedCache
+        sortedCache = sortedTracksUncached(list); sortedCacheKey = key
+        return sortedCache
+    }
+
+    private fun sortedTracksUncached(list: List<Track>): List<Track> = when (prefs.getString("orden", "TITULO")) {
         "ARTISTA" -> list.sortedWith(compareBy({ it.artist.lowercase() }, { it.album.lowercase() }, { it.trackNumber % 1000 }, { it.title.lowercase() }))
         "ALBUM" -> list.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber % 1000 }, { it.title.lowercase() }))
         "ANO" -> list.sortedWith(compareByDescending<Track> { it.year }.thenBy { it.title.lowercase() })
@@ -1257,17 +1338,20 @@ class MainActivity : AppCompatActivity() {
 
     /** Solo nombre, conteo y una portada: sin ordenar todas las canciones de cada grupo. */
     private fun categorySummaries(cat: Category): List<Triple<String, Int, Track?>> {
+        categorySummaryCache[cat]?.let { return it }
         val counts = LinkedHashMap<String, Pair<Int, Track?>>()
         for (t in library) {
             val k = groupKey(cat, t)
             val old = counts[k]
             counts[k] = (old?.first ?: 0) + 1 to (old?.second ?: t)
         }
-        return counts.entries.map { Triple(it.key, it.value.first, it.value.second) }
+        val result = counts.entries.map { Triple(it.key, it.value.first, it.value.second) }
             .sortedWith(
                 if (cat == Category.ANOS) compareByDescending { it.first.toIntOrNull() ?: 0 }
                 else compareBy { it.first.lowercase() }
             )
+        categorySummaryCache[cat] = result
+        return result
     }
 
     private fun categoryTracks(cat: Category, value: String?): List<Track> = when (cat) {
@@ -1327,8 +1411,14 @@ class MainActivity : AppCompatActivity() {
         val greet = when (hour) { in 5..11 -> "Buenos días"; in 12..19 -> "Buenas tardes"; else -> "Buenas noches" }
         val name = prefs.getString("nombre", "Brandon").orEmpty().ifBlank { "Brandon" }
         saludo.text = "$greet, $name 👋"
-        val flac = library.count { it.isFlac }
-        resumen.text = "${library.size} canciones · $flac FLAC · ${videos.size} videos · ${store.tracks(PlaylistStore.FAVORITES).size} favoritos · ${radio.size} radios"
+        val favCount = store.tracks(PlaylistStore.FAVORITES).size
+        val resumenKey = "$libraryVersion|${videos.size}|$favCount|${radio.size}"
+        if (resumenKey != resumenCacheKey) {
+            val flac = library.count { it.isFlac }
+            resumenCache = "${library.size} canciones · $flac FLAC · ${videos.size} videos · $favCount favoritos · ${radio.size} radios"
+            resumenCacheKey = resumenKey
+        }
+        if (resumen.text.toString() != resumenCache) resumen.text = resumenCache
         searchBox.hint = when (tab) {
             Tab.CATEGORIAS -> "Buscar género, artista, álbum, carpeta…"
             Tab.RADIO -> "Buscar estación…"
@@ -1434,14 +1524,7 @@ class MainActivity : AppCompatActivity() {
         filaRuta.visibility = if (rutaText != null) View.VISIBLE else View.GONE
 
         val query = sinAcentos(searchBox.text?.toString()?.trim().orEmpty())
-        rows = if (query.isEmpty()) allRows else allRows.filter { row ->
-            sinAcentos(row.title).contains(query) || sinAcentos(row.subtitle).contains(query) ||
-                (row.track?.let {
-                    sinAcentos(it.genre).contains(query) || sinAcentos(it.folder).contains(query) ||
-                        sinAcentos(it.formatLabel).contains(query) || it.year.toString().contains(query) ||
-                        sinAcentos(it.artist).contains(query) || sinAcentos(it.album).contains(query)
-                } ?: false)
-        }
+        rows = if (query.isEmpty()) allRows else allRows.filter { it.searchText.contains(query) }
         visible = rows.mapNotNull { it.track }
             .filter { row -> tab != Tab.CATEGORIAS || categoryValue != null || category?.grouped != true }
         // En la lista de grupos la portada es solo ilustrativa: no es cola de reproducción.
@@ -1651,7 +1734,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun onArchivoBorrado(track: Track) {
         store.removeTrack(track.uri)
-        library = library.filter { it.uri != track.uri }
+        library = library.filter { it.uri != track.uri }; libraryVersion++; categorySummaryCache.clear(); sortedCacheKey = null; resumenCacheKey = null
         videos = videos.filter { it.uri != track.uri }
         visible = visible.filter { it.uri != track.uri }
         if (PlayerController.current?.uri == track.uri) {
@@ -2584,13 +2667,14 @@ class MainActivity : AppCompatActivity() {
             .item("💿", "Álbumes") { goCategory(Category.ALBUMES) }
             .item("📁", "Carpetas") { goCategory(Category.CARPETAS) }
             .item("🔥", "Más reproducidas") { goCategory(Category.MAS) }
+            .item("🎲", "Mezclas automáticas", "Diaria, descubrir, favoritas, género, álbum") { showSmartMixes() }
             .section("Herramientas")
             .item("➕", "Nueva lista") { askNewPlaylist() }
             .item("📥", "Importar M3U", "Agrega estaciones de radio") { importM3u.launch(arrayOf("*/*")) }
             .item("🎚", "Ecualizador y efectos") { showEqualizer() }
             .item("▶", "Reproducción", "Crossfade, velocidad, fundidos") { showPlaybackSettings() }
             .item("🌙", "Temporizador de sueño") { showSleepTimer() }
-            .item("🎤", "Letra de la canción actual", "Archivo .lrc local") {
+            .item("🎤", "Letra de la canción actual", "Solo .lrc offline, manual") {
                 PlayerController.current?.let { showLyrics(it) } ?: toast("Elige una canción primero")
             }
             .item("📊", "Estadísticas de escucha") { showStats() }
@@ -2677,7 +2761,8 @@ class MainActivity : AppCompatActivity() {
         val signature = listOf(
             prefs.getString("tema", "oscuro"), prefs.getBoolean("inicio_continuar", true),
             prefs.getBoolean("inicio_albumes", true), prefs.getBoolean("inicio_recientes", true),
-            prefs.getBoolean("inicio_mas", true), library.size,
+            prefs.getBoolean("inicio_mas", true), prefs.getBoolean("inicio_mezclas", true),
+            java.time.LocalDate.now().toEpochDay(), library.size,
             PlayerController.current?.uri, store.recents().take(6).joinToString("|") { it.uri },
             store.playCounts().hashCode(),
             library.take(40).joinToString("|") { it.album }
@@ -2720,6 +2805,11 @@ class MainActivity : AppCompatActivity() {
             val mas = mostPlayed()
             mas.take(6).forEach { t -> card(t.title, "🔥 Más reproducida", t) { playAndOpen(mas, mas.indexOf(t).coerceAtLeast(0)) } }
         }
+        if (prefs.getBoolean("inicio_mezclas", true) && library.isNotEmpty()) {
+            card("🎲 Mezcla diaria", "50 canciones · hoy", smartMix("diaria").firstOrNull()) { playSmartMix("diaria", "Mezcla diaria") }
+            card("🔎 Descubrir", "Poco reproducidas", smartMix("descubrir").firstOrNull()) { playSmartMix("descubrir", "Descubrir") }
+            card("⭐ Favoritas", "Mezcla para ti", smartMix("favoritas").firstOrNull()) { playSmartMix("favoritas", "Favoritas y recientes") }
+        }
         if (box.childCount == 0) card("🎵 Tu biblioteca", "${library.size} canciones", library.firstOrNull()) { go(Tab.BIBLIOTECA) }
     }
     private fun showHomeCustomize() {
@@ -2727,7 +2817,8 @@ class MainActivity : AppCompatActivity() {
             "inicio_continuar" to ("▶" to "Continuar escuchando"),
             "inicio_albumes" to ("💿" to "Álbumes recientes"),
             "inicio_recientes" to ("🕘" to "Recientes"),
-            "inicio_mas" to ("🔥" to "Más reproducidas")
+            "inicio_mas" to ("🔥" to "Más reproducidas"),
+            "inicio_mezclas" to ("🎲" to "Mezclas automáticas")
         )
         val sh = sheet().title("Personalizar inicio", "Elige qué secciones se ven")
         keys.forEach { (key, iconLabel) ->
@@ -2875,6 +2966,7 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("Copia de seguridad", "Datos", "exportar importar json m3u listas descripciones") { showBackup() },
             SettingEntry("Almacenamiento", "Datos", "cache tamaño canciones videos") { showStorage() },
             SettingEntry("Borrar caché", "Datos", "limpiar temporales portadas") { askClearCache() },
+            SettingEntry("Mezclas automáticas", "Biblioteca", "mezcla diaria descubrir favoritas genero album aleatorio") { showSmartMixes() },
             SettingEntry("Estadísticas de escucha", "Datos", "top artistas albumes generos") { showStats() },
             SettingEntry("Duplicados", "Biblioteca", "canciones repetidas copias") { showDuplicates() },
             SettingEntry("Podcast y audiolibros", "Reproducción", "marcadores velocidad pistas largas") { showPodcasts() },
@@ -3205,7 +3297,7 @@ class MainActivity : AppCompatActivity() {
                 prefs.edit().putString(key, values[i]).apply(); showLyricsCustomize()
             }
         }
-        sheet().title("🎤 Estilo de letras", "Para letras .lrc locales")
+        sheet().title("🎤 Estilo de letras", "Solo .lrc offline guardado/importado · nunca busca solo ni en internet")
             .item("🖼", "Mostrar sobre portada/pantalla", "O toca el botón Letras del reproductor",
                 trailing = mapOf("portada" to "Sobre portada", "pantalla" to "Pantalla", "apagada" to "Apagada")[
                     prefs.getString("letras_modo", "portada")] ?: "Sobre portada") {
@@ -3493,23 +3585,15 @@ class MainActivity : AppCompatActivity() {
             track == null || track.isRadio || track.isVideo) {
             letrasOverlay.visibility = View.GONE; return
         }
-        if (overlayUri != track.uri && overlayLoadingUri != track.uri) {
-            overlayLoadingUri = track.uri; overlayLines = emptyList(); overlayLastText = ""
+        if (overlayUri != track.uri) {
+            // OFFLINE Y MANUAL: solo letra ya importada/guardada en la app.
+            // Nunca se busca .lrc automáticamente ni en internet al cambiar canción.
+            overlayLines = emptyList(); overlayLastText = ""
             val saved = prefs.getString(lyricsKey(track), null)
-            if (!saved.isNullOrBlank()) {
-                overlayLines = Lyrics.parse(saved); overlayUri = track.uri; overlayLoadingUri = null
-            } else {
-                Thread {
-                    val found = Lyrics.findLocal(this, track)
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        overlayLines = if (found.isNullOrBlank()) emptyList() else Lyrics.parse(found)
-                        overlayUri = track.uri; overlayLoadingUri = null; overlayLastText = ""
-                        updateLyricsOverlay()
-                    }
-                }.start()
-            }
+            if (!saved.isNullOrBlank()) overlayLines = Lyrics.parse(saved)
+            overlayUri = track.uri; overlayLoadingUri = null
         }
+        if (overlayLines.isEmpty()) { letrasOverlay.visibility = View.GONE; return }
         val pantalla = modo == "pantalla"
         val lp = letrasOverlay.layoutParams as android.widget.FrameLayout.LayoutParams
         val wantH = if (pantalla) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
@@ -3522,11 +3606,7 @@ class MainActivity : AppCompatActivity() {
         val baseSize = prefs.getFloat("lyrics_size", 17f).coerceIn(14f, 24f)
         letrasOverlay.textSize = if (pantalla) baseSize + 5f else baseSize
         letrasOverlay.typeface = appTypeface(prefs.getBoolean("lyrics_bold", false))
-        val texto: CharSequence = when {
-            overlayLoadingUri == track.uri -> "🎤 Buscando letra .lrc…"
-            overlayLines.isEmpty() ->
-                "🎤 Sin letra .lrc para esta canción\nMantén presionado Letras para importar una"
-            else -> {
+        val texto: CharSequence = run {
                 val lines = overlayLines
                 val pos = PlayerController.positionMs.toLong()
                 val idx = if (Lyrics.isSynchronized(lines)) {
@@ -3550,7 +3630,6 @@ class MainActivity : AppCompatActivity() {
                             Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
                     }
                 }
-            }
         }
         letrasOverlay.visibility = View.VISIBLE
         if (texto.toString() != overlayLastText) {
@@ -3559,22 +3638,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Letra .lrc local: importada, guardada o junto a la canción; sin internet. */
+    /**
+     * Letra SOLO offline y manual: guardada/importada, o buscar .lrc en el
+     * teléfono únicamente cuando Brandon toca la opción. Nunca automático,
+     * nunca internet.
+     */
     private fun showLyrics(track: Track) {
         if (track.isRadio || track.isVideo) { toast("La letra local es para canciones del teléfono"); return }
         val saved = prefs.getString(lyricsKey(track), null)
-        if (!saved.isNullOrBlank()) { showLyricsDialog(track, saved, "guardada en la app"); return }
-        toast("Buscando letra .lrc en tu teléfono…")
+        if (!saved.isNullOrBlank()) { showLyricsDialog(track, saved, "guardada offline en la app"); return }
+        dlg().setTitle("🎤 Letra offline")
+            .setMessage("Esta canción no tiene letra guardada.\n\n" +
+                "Tu Music Flow no busca letras solo ni en internet. Puedes importar un .lrc " +
+                "o buscar manualmente un .lrc ya guardado en tu teléfono.")
+            .setNegativeButton("Cerrar", null)
+            .setNeutralButton("Buscar .lrc en teléfono") { _, _ -> buscarLrcManual(track) }
+            .setPositiveButton("Importar .lrc") { _, _ ->
+                pendienteLetra = track
+                importLyrics.launch(arrayOf("*/*"))
+            }.show()
+    }
+
+    /** Búsqueda local de .lrc: solo por toque explícito del usuario. */
+    private fun buscarLrcManual(track: Track) {
+        toast("Buscando .lrc en tu teléfono…")
         Thread {
             val found = Lyrics.findLocal(this, track)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                if (!found.isNullOrBlank()) showLyricsDialog(track, found, "archivo .lrc local")
-                else {
-                    dlg().setTitle("🎤 Letra local")
-                        .setMessage("No encontré un archivo .lrc para “${track.title}”.\n\n" +
-                            "Puedes ponerlo junto a la canción con el mismo nombre, por ejemplo:\n" +
-                            "${track.title}.lrc\n\no importarlo ahora y queda guardado solo para esta canción.")
+                if (!found.isNullOrBlank()) {
+                    prefs.edit().putString(lyricsKey(track), found.take(200_000)).apply()
+                    if (overlayUri == track.uri) { overlayUri = null; overlayLines = emptyList(); overlayLastText = "" }
+                    showLyricsDialog(track, found, "archivo .lrc local, guardada offline")
+                } else {
+                    dlg().setTitle("🎤 Letra offline")
+                        .setMessage("No encontré un .lrc para “${track.title}” en tu teléfono.\n\n" +
+                            "Puedes importarlo y queda guardado solo para esta canción, sin internet.")
                         .setNegativeButton("Cerrar", null)
                         .setPositiveButton("Importar .lrc") { _, _ ->
                             pendienteLetra = track
@@ -4511,10 +4610,21 @@ class MainActivity : AppCompatActivity() {
         private var items: List<Row> = initialRows
         var state: RowState = initialState
             private set
+        // Estilo leído una vez por actualización, no por cada fila al hacer scroll.
+        private var cachedPalette: Palette = palette()
+        private var cachedEstiloBib: Int = prefs.getInt("estilo_biblioteca", 0)
+        private var cachedPortadas: Boolean = prefs.getBoolean("portadas", true)
+        private var cachedEscala: Float = prefs.getFloat("text_scale", 1f)
+        private var cachedBold: Boolean = prefs.getBoolean("bold_titles", false)
 
         fun update(newRows: List<Row>, newState: RowState) {
             items = newRows
             state = newState
+            cachedPalette = palette()
+            cachedEstiloBib = prefs.getInt("estilo_biblioteca", 0)
+            cachedPortadas = prefs.getBoolean("portadas", true)
+            cachedEscala = prefs.getFloat("text_scale", 1f)
+            cachedBold = prefs.getBoolean("bold_titles", false)
             notifyDataSetChanged()
         }
         fun rowAt(position: Int): Row? = items.getOrNull(position)
@@ -4527,8 +4637,8 @@ class MainActivity : AppCompatActivity() {
                 .inflate(R.layout.item_track, parent, false).also { it.tag = RowHolder(it) }
             val holder = view.tag as? RowHolder ?: RowHolder(view).also { view.tag = it }
             val row = items[position]
-            val p = palette()
-            holder.titulo.apply { text = row.title; setTextColor(p.text); typeface = appTypeface(prefs.getBoolean("bold_titles", false)) }
+            val p = cachedPalette
+            holder.titulo.apply { text = row.title; setTextColor(p.text); typeface = appTypeface(cachedBold) }
             holder.subtitulo.apply { text = row.subtitle; setTextColor(p.soft); typeface = appTypeface(false) }
             val track = row.track
             holder.dato.apply {
@@ -4540,14 +4650,17 @@ class MainActivity : AppCompatActivity() {
                         .filter { v -> v.isNotBlank() && v != "Audio" }.joinToString("\n")
                 }.orEmpty()
             }
-            val estiloBib = prefs.getInt("estilo_biblioteca", 0)
+            val estiloBib = cachedEstiloBib
             holder.portada.visibility =
-                if (prefs.getBoolean("portadas", true) && estiloBib != 3) View.VISIBLE else View.GONE
+                if (cachedPortadas && estiloBib != 3) View.VISIBLE else View.GONE
             val coverDp = when (estiloBib) { 1 -> 38; 2 -> 76; else -> 54 }
-            holder.portada.layoutParams = holder.portada.layoutParams.apply {
-                width = dp(coverDp); height = dp(coverDp)
+            val coverPx = dp(coverDp)
+            if (holder.portada.layoutParams.width != coverPx || holder.portada.layoutParams.height != coverPx) {
+                holder.portada.layoutParams = holder.portada.layoutParams.apply {
+                    width = coverPx; height = coverPx
+                }
             }
-            val escala = prefs.getFloat("text_scale", 1f)
+            val escala = cachedEscala
             holder.titulo.textSize = when (estiloBib) { 1 -> 13f; 2 -> 17f; else -> 15f } * escala
             holder.subtitulo.textSize = (if (estiloBib == 1) 11f else 12f) * escala
             view.setPadding(dp(10), dp(if (estiloBib == 1) 4 else 8), dp(10), dp(if (estiloBib == 1) 4 else 8))
