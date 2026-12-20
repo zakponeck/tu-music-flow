@@ -20,6 +20,7 @@ class AutoMediaService : MediaBrowserServiceCompat() {
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile private var songs: List<Track> = emptyList()
     @Volatile private var radios: List<Track> = emptyList()
+    @Volatile private var loadedAtMs = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -35,7 +36,7 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                 }
                 override fun onPlayFromSearch(query: String?, extras: Bundle?) {
                     val q = sinAcentos(query.orEmpty().trim())
-                    executor.execute {
+                    runCatching { executor.execute {
                         loadAll()
                         val found = (songs + radios).filter {
                             q.isBlank() || sinAcentos(it.title).contains(q) ||
@@ -47,7 +48,7 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                                 updateState()
                             }
                         }
-                    }
+                    } }
                 }
                 override fun onStop() { if (PlayerController.isPlaying) PlayerController.toggle(); updateState() }
                 override fun onSkipToQueueItem(id: Long) {
@@ -74,10 +75,12 @@ class AutoMediaService : MediaBrowserServiceCompat() {
 
     override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaBrowserCompat.MediaItem>>) {
         result.detach()
-        executor.execute {
+        runCatching { executor.execute {
             val items = mutableListOf<MediaBrowserCompat.MediaItem>()
             when {
                 parentId == ROOT -> {
+                    items += browsable(RECENT, "Recientes", "Lo último que escuchaste")
+                    items += browsable(FAVORITES, "Favoritos", "Tus favoritos")
                     items += browsable(SONGS, "Canciones", "Tu música local")
                     items += browsable(ALBUMS, "Álbumes", "Por álbum")
                     items += browsable(ARTISTS, "Artistas", "Por artista")
@@ -86,6 +89,15 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                     items += browsable(RADIOS, "Radio", "Estaciones incluidas")
                 }
                 parentId == SONGS -> { loadAll(); songs.take(500).forEach { items += playable("song:" + it.uri, it) } }
+                parentId == RECENT -> {
+                    val store = com.zakponeck.tumusicflow.data.PlaylistStore(this)
+                    store.recents().take(100).forEach { items += playable("song:" + it.uri, it) }
+                }
+                parentId == FAVORITES -> {
+                    val store = com.zakponeck.tumusicflow.data.PlaylistStore(this)
+                    store.tracks(com.zakponeck.tumusicflow.data.PlaylistStore.FAVORITES)
+                        .take(500).forEach { items += playable("song:" + it.uri, it) }
+                }
                 parentId == RADIOS -> { loadAll(); radios.forEach { items += playable("radio:" + it.uri, it) } }
                 parentId in listOf(ALBUMS, ARTISTS, GENRES, FOLDERS) -> {
                     loadAll()
@@ -104,7 +116,7 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                 }
             }
             result.sendResult(items)
-        }
+        } }
     }
 
     private fun sinAcentos(text: String): String =
@@ -118,31 +130,52 @@ class AutoMediaService : MediaBrowserServiceCompat() {
         else -> t.folder.ifBlank { "Sin carpeta" }
     }
 
-    private fun groupValues(kind: String): List<Triple<String, Int, Track?>> =
-        songs.groupBy { groupKey(kind, it) }
-            .map { (value, list) -> Triple(value, list.size, list.firstOrNull { it.albumId > 0 }) }
+    private fun groupValues(kind: String): List<Triple<String, Int, Track?>> {
+        // Una pasada sin crear listas por grupo (biblioteca grande en el coche).
+        val counts = LinkedHashMap<String, Pair<Int, Track?>>()
+        for (t in songs) {
+            val k = groupKey(kind, t)
+            val old = counts[k]
+            counts[k] = (old?.first ?: 0) + 1 to (old?.second ?: t.takeIf { it.albumId > 0 })
+        }
+        return counts.entries.map { Triple(it.key, it.value.first, it.value.second) }
             .sortedBy { it.first.lowercase() }
+    }
 
     private fun loadAll() {
-        if (songs.isEmpty()) songs = runCatching { MusicRepository.loadLocalMusic(this) }.getOrDefault(emptyList())
+        // Cache con caducidad: canciones nuevas aparecen sin reiniciar Auto.
+        if (songs.isEmpty() || System.currentTimeMillis() - loadedAtMs > 5 * 60_000L) {
+            songs = runCatching { MusicRepository.loadLocalMusic(this) }.getOrDefault(songs)
+            loadedAtMs = System.currentTimeMillis()
+        }
         if (radios.isEmpty()) radios = runCatching { MusicRepository.loadBundledRadio(this) }.getOrDefault(emptyList())
     }
 
     private fun playMediaId(mediaId: String) {
-        executor.execute {
+        runCatching { executor.execute {
             loadAll()
             val uri = mediaId.substringAfter(':', "")
-            val track = (songs + radios).firstOrNull { it.uri == uri } ?: return@execute
+            val store = com.zakponeck.tumusicflow.data.PlaylistStore(this)
+            val track = (songs + radios).firstOrNull { it.uri == uri }
+                ?: store.recents().firstOrNull { it.uri == uri }
+                ?: store.tracks(com.zakponeck.tumusicflow.data.PlaylistStore.FAVORITES)
+                    .firstOrNull { it.uri == uri }
+                ?: return@execute
             playTrack(track)
-        }
+        } }
     }
 
     private fun playTrack(track: Track) {
         val list = if (track.isRadio) radios else songs
         val index = list.indexOfFirst { it.uri == track.uri }.coerceAtLeast(0)
+        // Ventana alrededor de la elegida: no construir 5k MediaItem en main.
+        val start = (index - 20).coerceAtLeast(0)
+        val window = if (list.isEmpty()) listOf(track)
+            else list.subList(start, minOf(list.size, start + 220))
+        val newIndex = if (list.isEmpty()) 0 else index - start
         // ExoPlayer debe tocarse en el hilo principal.
         android.os.Handler(mainLooper).post {
-            PlayerController.playQueue(this, list.ifEmpty { listOf(track) }, index)
+            PlayerController.playQueue(this, window, newIndex)
             updateState()
         }
     }
@@ -212,6 +245,8 @@ class AutoMediaService : MediaBrowserServiceCompat() {
 
     companion object {
         private const val ROOT = "root"
+        private const val RECENT = "recent"
+        private const val FAVORITES = "favorites"
         private const val SONGS = "songs"
         private const val RADIOS = "radios"
         private const val ALBUMS = "albums"

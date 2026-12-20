@@ -1,6 +1,6 @@
 # BORRADOR para fdroiddata — NO enviado. No abrir MR sin aprobación de Brandon.
-# Bloqueo previo: quitar/aislar dependencias propietarias de Google Play Services
-# (play-services-cast-framework y play-services-auth) en un flavor libre.
+# Flavor libre sin Google Play Services desde v1.30.0 (gradle: [libre]);
+# faltan capturas reales y su aprobación final. Ver docs/FDROID.md.
 Categories:
   - Multimedia
 License: MIT
@@ -16,15 +16,15 @@ RepoType: git
 Repo: https://github.com/zakponeck/tu-music-flow.git
 
 Builds:
-  - versionName: 1.29.0
-    versionCode: 51
-    commit: 456858c
+  - versionName: 1.30.0
+    versionCode: 52
+    commit: v1.30.0
     subdir: app
     gradle:
-      - yes
+      - libre
 
-# Requiere tags de versión (p. ej. v1.29.0) en el repo para auto-actualizar.
+# Tags de versión en el repo (v1.30.0 en adelante) para auto-actualizar.
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 1.29.0
-CurrentVersionCode: 51
+CurrentVersion: 1.30.0
+CurrentVersionCode: 52

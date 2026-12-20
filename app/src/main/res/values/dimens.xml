@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sistema de diseño Tu Music Flow (v1.30): una sola escala para toda la app.
+     Espaciado 4/8/12/16/20, radios chip 16 / tarjeta 20 / hoja-diálogo 24,
+     tipografía 11/12/13/15/17/20/22. Los estilos elegibles (inicio, menús,
+     temas, reproductor Poweramp) siguen mandando sobre estos valores base. -->
+<resources>
+    <dimen name="espacio_xs">4dp</dimen>
+    <dimen name="espacio_s">8dp</dimen>
+    <dimen name="espacio_m">12dp</dimen>
+    <dimen name="espacio_l">16dp</dimen>
+    <dimen name="espacio_xl">20dp</dimen>
+    <dimen name="radio_chip">16dp</dimen>
+    <dimen name="radio_tarjeta">20dp</dimen>
+    <dimen name="radio_hoja">24dp</dimen>
+    <dimen name="radio_portada">12dp</dimen>
+    <dimen name="texto_mini">11sp</dimen>
+    <dimen name="texto_chip">12sp</dimen>
+    <dimen name="texto_cuerpo">13sp</dimen>
+    <dimen name="texto_fila">15sp</dimen>
+    <dimen name="texto_seccion">17sp</dimen>
+    <dimen name="texto_titulo">20sp</dimen>
+    <dimen name="texto_app">22sp</dimen>
+    <dimen name="portada_fila">54dp</dimen>
+    <dimen name="toque_minimo">48dp</dimen>
+</resources>

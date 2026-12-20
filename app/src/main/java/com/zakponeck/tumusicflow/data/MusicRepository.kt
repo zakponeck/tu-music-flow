@@ -100,11 +100,12 @@ object MusicRepository {
                 collection, projection.toTypedArray(), null, null,
                 "${MediaStore.Video.Media.TITLE} COLLATE NOCASE ASC"
             )?.use { c ->
-                fun col(name: String) = c.getColumnIndex(name)
+                // Indices una sola vez, no por campo y fila.
+                val cols = projection.associateWith { c.getColumnIndex(it) }
+                fun str(name: String): String { val i = cols[name] ?: -1; return if (i >= 0) c.getString(i).orEmpty() else "" }
+                fun lng(name: String): Long { val i = cols[name] ?: -1; return if (i >= 0 && !c.isNull(i)) c.getLong(i) else 0L }
+                fun int(name: String): Int { val i = cols[name] ?: -1; return if (i >= 0 && !c.isNull(i)) c.getInt(i) else 0 }
                 while (c.moveToNext()) {
-                    fun str(name: String): String { val i = col(name); return if (i >= 0) c.getString(i).orEmpty() else "" }
-                    fun lng(name: String): Long { val i = col(name); return if (i >= 0 && !c.isNull(i)) c.getLong(i) else 0L }
-                    fun int(name: String): Int { val i = col(name); return if (i >= 0 && !c.isNull(i)) c.getInt(i) else 0 }
                     val id = lng(MediaStore.Video.Media._ID)
                     result += Track(
                         id = "video-$id",
@@ -137,10 +138,10 @@ object MusicRepository {
             val args = exts.map { "%.$it" }.toTypedArray()
             val known = result.map { it.fileName.lowercase() }.toMutableSet()
             context.contentResolver.query(files, proj.toTypedArray(), sel, args, null)?.use { c ->
-                fun col(name: String) = c.getColumnIndex(name)
+                val cols = proj.associateWith { c.getColumnIndex(it) }
+                fun str(name: String): String { val i = cols[name] ?: -1; return if (i >= 0) c.getString(i).orEmpty() else "" }
+                fun lng(name: String): Long { val i = cols[name] ?: -1; return if (i >= 0 && !c.isNull(i)) c.getLong(i) else 0L }
                 while (c.moveToNext()) {
-                    fun str(name: String): String { val i = col(name); return if (i >= 0) c.getString(i).orEmpty() else "" }
-                    fun lng(name: String): Long { val i = col(name); return if (i >= 0 && !c.isNull(i)) c.getLong(i) else 0L }
                     val name = str(MediaStore.Files.FileColumns.DISPLAY_NAME)
                     if (name.isBlank() || !known.add(name.lowercase())) continue
                     val id = lng(MediaStore.Files.FileColumns._ID)

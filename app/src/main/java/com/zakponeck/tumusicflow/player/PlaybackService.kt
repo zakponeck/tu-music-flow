@@ -43,6 +43,8 @@ class PlaybackService : Service() {
     private var lastWaveMs = 0L
     private var mediaButtonClicks = 0
     private var mediaButtonFirstMs = 0L
+    private var lastQueueKey: String? = null
+    private val store by lazy { com.zakponeck.tumusicflow.data.PlaylistStore(this) }
     private val gestureHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val proximityListener = object : android.hardware.SensorEventListener {
         override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
@@ -65,7 +67,7 @@ class PlaybackService : Service() {
     }
     private fun updateProximityGesture() {
         val prefs = getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
-        val want = prefs.getBoolean("gestos_pantalla_apagada", false)
+        val want = prefs.getBoolean("gestos_pantalla_apagada", false) && PlayerController.isPlaying
         val sm = sensorManager ?: (getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager)
             .also { sensorManager = it }
         val sensor = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY)
@@ -90,6 +92,14 @@ class PlaybackService : Service() {
                     // Wear OS / Android Auto pueden saltar a un elemento de la cola.
                     val pos = id.toInt()
                     if (pos in PlayerController.queue.indices) PlayerController.playAt(pos)
+                }
+                override fun onSetRating(rating: android.support.v4.media.RatingCompat?) {
+                    // Corazón en Wear OS / Auto: favorito sí/no.
+                    val track = PlayerController.current ?: return
+                    if (rating?.hasHeart() == true) store.addFavorite(track)
+                    else store.removeFrom(
+                        com.zakponeck.tumusicflow.data.PlaylistStore.FAVORITES, track.uri)
+                    refresh(this@PlaybackService)
                 }
                 override fun onCustomAction(action: String?, extras: android.os.Bundle?) {
                     when (action) {
@@ -216,7 +226,15 @@ class PlaybackService : Service() {
         duration: Long, position: Long, playing: Boolean, art: Bitmap?
     ) {
         val session = mediaSession ?: return
-        runCatching {
+        // Cola para Wear/Auto: reconstruir 100 items en cada refresh gastaba
+        // CPU; solo cuando cambia la cola o la pista actual.
+        val queueKey = PlayerController.queue.size.toString() + "|" +
+            (PlayerController.current?.uri ?: "") + "|" +
+            (PlayerController.queue.firstOrNull()?.uri ?: "") + "|" +
+            (PlayerController.queue.lastOrNull()?.uri ?: "")
+        if (queueKey != lastQueueKey) {
+            lastQueueKey = queueKey
+            runCatching {
             val queueItems = PlayerController.queue.take(100).mapIndexed { i, t ->
                 android.support.v4.media.session.MediaSessionCompat.QueueItem(
                     android.support.v4.media.MediaDescriptionCompat.Builder()
@@ -224,6 +242,7 @@ class PlaybackService : Service() {
                         .setSubtitle(t.artist).setDescription(t.album).build(), i.toLong())
             }
             session.setQueue(queueItems)
+            }
         }
         session.setMetadata(
             MediaMetadataCompat.Builder()
@@ -231,7 +250,15 @@ class PlaybackService : Service() {
                 .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
                 .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, album)
                 .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, duration)
-                .apply { if (art != null) putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art) }
+                .apply {
+                    if (art != null) putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+                    val cur = PlayerController.current
+                    if (cur != null) {
+                        val fav = store.isFavorite(cur)
+                        putRating(MediaMetadataCompat.METADATA_KEY_USER_RATING,
+                            android.support.v4.media.RatingCompat.newHeartRating(fav))
+                    }
+                }
                 .build()
         )
         session.setPlaybackState(
@@ -242,7 +269,8 @@ class PlaybackService : Service() {
                         PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
                         PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
                         PlaybackStateCompat.ACTION_SEEK_TO or PlaybackStateCompat.ACTION_STOP or
-                        PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM
+                        PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM or
+                        PlaybackStateCompat.ACTION_SET_RATING
                 )
                 .addCustomAction(ACTION_WEAR_TOGGLE, "Reproducir o pausar", android.R.drawable.ic_media_play)
                 .addCustomAction(ACTION_WEAR_NEXT, "Siguiente", android.R.drawable.ic_media_next)

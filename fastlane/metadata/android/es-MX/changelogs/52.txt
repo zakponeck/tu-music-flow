@@ -1,0 +1,1 @@
+Diseño consistente en toda la app: una sola escala de espaciado, radios y tipografía, chips visibles, diálogos con tu tema y tarjetas redondeadas. Más fluidez con bibliotecas grandes, menos gasto de batería, Android Auto con Recientes y Favoritos, favorito desde Wear OS y versión libre sin Google Play Services para F-Droid (DLNA cubre enviar a TV).

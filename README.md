@@ -7,8 +7,9 @@ Reproductor de música **offline y ligero para Android**, creado desde cero.
 👑 **Creador: Brandon Alberto Mendoza Morales (zakponeck)** · ✉ vargvikernes05@gmail.com
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v1.29.0** — IPTV con tus listas M3U (sin fuentes incluidas) + DLNA/UPnP
-> visible, compartir Bluetooth/Wi-Fi Direct y estilos de inicio.
+> Estado: **v1.30.0** — diseño consistente en toda la app (una sola escala de
+> espaciado/radios/tipografía), pulido de fluidez/batería y flavor libre sin
+> Google Play Services para F-Droid. Sin Spotify; letras solo offline.
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) en cada push a `main`.
 > Repo público: https://github.com/zakponeck/tu-music-flow
 
@@ -56,8 +57,9 @@ Necesitas Android Studio o JDK 17 + Android SDK (API 35):
 
 ```bash
 cd tu-music-flow
-./gradlew assembleDebug
-# APK en app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleNormalDebug assembleLibreDebug
+# APK normal en app/build/outputs/apk/normal/debug/app-normal-debug.apk
+# APK libre (F-Droid) en app/build/outputs/apk/libre/debug/app-libre-debug.apk
 ```
 
 Sin computadora: al estar el repo en GitHub, **Actions → Compilar APK debug**
@@ -448,3 +450,45 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
   Chromecast y DLNA. Detalle y licencias en `docs/COMPATIBILIDAD.md`.
 - **5 idiomas**: español, inglés, portugués, polaco y francés en
   Ajustes → Idioma (menús principales y textos del sistema).
+
+## v1.30.0
+
+- **Diseño consistente (prioridad)**: sistema de diseño único
+  (`ui/Diseno.kt` + `res/values/dimens.xml`): espaciado 4/8/12/16/20,
+  radios chip 16 / tarjeta 20 / hoja-diálogo 24 / portada 12 y tipografía
+  11/12/13/15/17/20/22. Inicio y mini-reproductor recuperan sus esquinas
+  redondeadas (antes el tema los volvía cuadrados), los chips ya no se
+  pierden sobre su propio panel (tinte de acento visible sobre fondo y
+  tarjeta), diálogos con la paleta del tema actual (antes siempre azul
+  oscuro), texto legible sobre acentos claros, tarjetas de Inicio
+  redondeadas con ripple, portadas redondeadas en lista/mini/tarjetas,
+  huecos de 8dp entre chips y margen de pantalla único de 16dp. Los
+  estilos elegibles (inicio/menú, temas, personalización del reproductor)
+  se quedan como estaban.
+- **Fluidez y arranque**: filas de biblioteca y categorías en caché
+  (bibliotecas de ~5k) con scroll rápido, música y videos cargan en
+  paralelo, IPTV carga en segundo plano al arrancar, portadas de carpeta
+  con una sola consulta y caché por álbum (sin re-decodificar el mismo
+  disco cientos de veces ni decodificar filas ya recicladas), Typeface
+  del adaptador reutilizado, widget que no hace nada si no hay widget en
+  pantalla, mezclas sin aleatorio por comparación, última cola guardada
+  solo cuando cambia y cola de la sesión (Wear/Auto) solo se reconstruye
+  cuando cambia.
+- **Batería**: el sensor de proximidad solo escucha mientras suena música,
+  la posición de podcast se guarda cada 5 s (antes cada 500 ms), el
+  reproductor grande no se actualiza si está cerrado, en pausa el ticker
+  de UI baja a 1 s y el interno del reproductor a 2 s (antes 250 ms
+  eternos), y el visualizador se libera al salir de la app.
+- **Android Auto / Wear OS**: Auto suma Recientes y Favoritos, refresca la
+  biblioteca cada 5 min y agrupa sin crear listas por grupo; Wear/Auto
+  ganan corazón de favorito (rating) en la sesión.
+- **Nubes más usables**: listado en caché 10 min por nube; «Actualizar
+  lista» re-lee sin caché. Al reproducir de Dropbox/pCloud solo se
+  resuelven los enlaces de la elegida y las 3 siguientes (antes hasta 60
+  llamadas secuenciales antes de sonar).
+- **Flavor libre para F-Droid**: `libre` sin Google Play Services (sin
+  Cast SDK ni Google Identity; DLNA/UPnP cubre enviar a TV y las demás
+  nubes inician sesión por navegador; Drive queda como límite honesto de
+  esta versión libre) y `normal` como siempre, misma firma e instala
+  encima. CI compila ambos, verifica que libre no traiga play-services y
+  compila también `libreRelease` (lo que compilaría F-Droid).

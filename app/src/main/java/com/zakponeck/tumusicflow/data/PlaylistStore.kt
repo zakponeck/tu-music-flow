@@ -14,6 +14,7 @@ class PlaylistStore(context: Context) {
     private val prefs = appContext.getSharedPreferences("tu_music_flow", Context.MODE_PRIVATE)
     // Caché en memoria: antes cada tracks()/names() reparseaba todo el JSON.
     private var cachedAll: MutableMap<String, MutableList<Track>>? = null
+    private var cachedRaw: String? = null
     private var cachedRecents: List<Track>? = null
     private var cachedCounts: Map<String, Int>? = null
 
@@ -27,9 +28,14 @@ class PlaylistStore(context: Context) {
     }
 
     // nombre -> lista de Track serializados
+    @Synchronized
     private fun loadAll(): MutableMap<String, MutableList<Track>> {
-        cachedAll?.let { return it }
-        val raw = prefs.getString(KEY, null) ?: run {
+        // Otra instancia (servicio/Auto) pudo guardar: si el JSON cambio,
+        // reparsear; si no, cache. Evita favoritos viejos en Wear/Auto.
+        val rawNow = prefs.getString(KEY, null)
+        val cache = cachedAll
+        if (cache != null && rawNow == cachedRaw) return cache
+        val raw = rawNow ?: run {
             val empty: MutableMap<String, MutableList<Track>> =
                 mutableMapOf(FAVORITES to mutableListOf())
             cachedAll = empty
@@ -65,10 +71,11 @@ class PlaylistStore(context: Context) {
             }
         }
         if (FAVORITES !in map) map[FAVORITES] = mutableListOf()
-        cachedAll = map
+        cachedAll = map; cachedRaw = raw
         return map
     }
 
+    @Synchronized
     private fun saveAll(map: Map<String, List<Track>>) {
         val root = JSONObject()
         for ((name, tracks) in map) {
@@ -89,7 +96,9 @@ class PlaylistStore(context: Context) {
             }
             root.put(name, arr)
         }
-        prefs.edit().putString(KEY, root.toString()).apply()
+        val raw = root.toString()
+        prefs.edit().putString(KEY, raw).apply()
+        cachedRaw = raw
         cachedAll = map.mapValues { it.value.toMutableList() }.toMutableMap()
     }
 
@@ -99,10 +108,22 @@ class PlaylistStore(context: Context) {
 
     fun tracks(name: String): List<Track> = loadAll()[name]?.toList().orEmpty()
 
+    private var cachedDescriptions: Map<String, String>? = null
+    private var cachedDescriptionsRaw: String? = null
+
     /** Descripciones propias de cada lista, guardadas solo en el teléfono. */
-    fun description(name: String): String = runCatching {
-        JSONObject(prefs.getString(DESCRIPTIONS_KEY, "{}") ?: "{}").optString(name)
-    }.getOrDefault("")
+    @Synchronized
+    fun description(name: String): String {
+        val raw = prefs.getString(DESCRIPTIONS_KEY, "{}") ?: "{}"
+        if (cachedDescriptions == null || raw != cachedDescriptionsRaw) {
+            cachedDescriptionsRaw = raw
+            cachedDescriptions = runCatching {
+                val obj = JSONObject(raw)
+                obj.keys().asSequence().associateWith { obj.optString(it) }
+            }.getOrDefault(emptyMap())
+        }
+        return cachedDescriptions?.get(name).orEmpty()
+    }
 
     fun setDescription(name: String, description: String) {
         val obj = runCatching { JSONObject(prefs.getString(DESCRIPTIONS_KEY, "{}") ?: "{}") }
@@ -110,6 +131,7 @@ class PlaylistStore(context: Context) {
         val clean = description.trim().take(500)
         if (clean.isBlank()) obj.remove(name) else obj.put(name, clean)
         prefs.edit().putString(DESCRIPTIONS_KEY, obj.toString()).apply()
+        cachedDescriptions = null; cachedDescriptionsRaw = null
     }
 
     fun create(name: String): Boolean {

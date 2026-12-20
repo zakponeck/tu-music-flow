@@ -216,7 +216,11 @@ object PlayerController {
             checkCrossfade()
             val t = current
             if (t != null && t.uri == abUri && abA >= 0 && abB > abA && isPlaying && positionMs >= abB) seekTo(abA)
-            handler.postDelayed(this, 250)
+            // Adaptativo: 250 ms solo si hay algo que vigilar de cerca
+            // (sonando, sueno, crossfade o A-B); en pausa 2 s, no 4/s eternos.
+            val cerca = isPlaying || sleepEndsAtMs > 0L || crossfadeSec > 0 ||
+                (abUri != null && abB > abA)
+            handler.postDelayed(this, if (cerca) 250L else 2_000L)
         }
     }
 

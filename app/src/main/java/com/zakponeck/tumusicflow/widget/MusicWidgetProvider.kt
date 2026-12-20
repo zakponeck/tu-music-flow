@@ -57,16 +57,29 @@ class MusicWidgetProvider : AppWidgetProvider() {
         const val ACTION_FAVORITE = "com.zakponeck.tumusicflow.widget.FAVORITE"
         private const val PREFS = "tu_music_flow_widget"
 
+        @Volatile private var artCacheKey: String? = null
+        @Volatile private var artCacheBmp: android.graphics.Bitmap? = null
+        @Volatile private var lastKey: String? = null
+
         fun updateAll(context: Context, track: Track?, playing: Boolean) {
             val app = context.applicationContext
+            // Sin widget en pantalla: no parsear listas ni decodificar nada.
+            val manager0 = AppWidgetManager.getInstance(app)
+            if (manager0.getAppWidgetIds(
+                    ComponentName(app, MusicWidgetProvider::class.java)).isEmpty()) return
+            val key = (track?.uri ?: "") + "|" + playing
+            // Mismo estado: no reescribir prefs ni reconstruir vistas.
+            val favNow = track?.let {
+                runCatching { PlaylistStore(app).isFavorite(it) }.getOrDefault(false)
+            } ?: false
+            if (key + "|" + favNow == lastKey) return
+            lastKey = key + "|" + favNow
             app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("title", track?.title ?: "Tu Music Flow")
                 .putString("artist", track?.subtitle ?: "Toca para abrir tu música")
                 .putBoolean("playing", playing)
                 .putString("artwork", track?.artworkUri.orEmpty())
-                .putBoolean("fav", track?.let {
-                    runCatching { PlaylistStore(app).isFavorite(it) }.getOrDefault(false)
-                } ?: false)
+                .putBoolean("fav", favNow)
                 .apply()
             val manager = AppWidgetManager.getInstance(app)
             val ids = manager.getAppWidgetIds(ComponentName(app, MusicWidgetProvider::class.java))
@@ -101,9 +114,25 @@ class MusicWidgetProvider : AppWidgetProvider() {
             // Portada pequeña decodificada; si falla queda el logo.
             val art = prefs.getString("artwork", "").orEmpty()
             if (art.isNotBlank()) runCatching {
-                val bmp = context.contentResolver.openInputStream(android.net.Uri.parse(art))?.use { input ->
-                    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
-                    android.graphics.BitmapFactory.decodeStream(input, null, opts)
+                val bmp = if (art == artCacheKey) artCacheBmp else {
+                    // Bounds primero: portada a <=192px, no el archivo entero.
+                    val bounds = android.graphics.BitmapFactory.Options()
+                        .apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(android.net.Uri.parse(art))?.use {
+                        android.graphics.BitmapFactory.decodeStream(it, null, bounds)
+                    }
+                    var sample = 1
+                    while (bounds.outWidth / (sample * 2) >= 192 ||
+                        bounds.outHeight / (sample * 2) >= 192) sample *= 2
+                    val decoded = context.contentResolver
+                        .openInputStream(android.net.Uri.parse(art))?.use { input ->
+                            android.graphics.BitmapFactory.decodeStream(
+                                input, null,
+                                android.graphics.BitmapFactory.Options()
+                                    .apply { inSampleSize = sample })
+                        }
+                    artCacheKey = art; artCacheBmp = decoded
+                    decoded
                 }
                 if (bmp != null) views.setImageViewBitmap(R.id.widgetPortada, bmp)
             }

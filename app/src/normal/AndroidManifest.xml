@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Flavor normal: Android Auto + Chromecast (Google Play Services).
+     El flavor libre (F-Droid) no incluye estos meta-data ni GMS. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="com.zakponeck.tumusicflow.cast.CastOptionsProvider" />
+    </application>
+</manifest>

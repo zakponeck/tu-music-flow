@@ -24,13 +24,27 @@ object ArtworkLoader {
     }
     private val misses = object : LruCache<String, Boolean>(512) {}
     private val folderCover = mutableMapOf<String, Uri?>()
+    @Volatile private var folderCoverLoaded = false
     private val pool = Executors.newFixedThreadPool(3)
     private val waiters = mutableMapOf<String, MutableList<java.lang.ref.WeakReference<ImageView>>>()
 
+    // Cache secundaria por album: 5k canciones de pocos albumes no
+    // decodifican el mismo bitmap cientos de veces al hacer scroll.
+    private val albumCache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 16).coerceIn(4L * 1024 * 1024, 12L * 1024 * 1024).toInt()) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+
+    /** Solo negativas y carpetas: portada nueva se ve sin reiniciar. */
+    fun clearMisses() {
+        misses.evictAll()
+        synchronized(folderCover) { folderCover.clear(); folderCoverLoaded = false }
+    }
+
     /** Borra solo portadas en memoria; no toca listas ni ajustes. */
     fun clearCache() {
-        cache.evictAll(); misses.evictAll()
-        synchronized(folderCover) { folderCover.clear() }
+        cache.evictAll(); albumCache.evictAll(); misses.evictAll()
+        synchronized(folderCover) { folderCover.clear(); folderCoverLoaded = false }
     }
 
     fun overrideFile(context: Context, track: Track): java.io.File {
@@ -68,7 +82,21 @@ object ArtworkLoader {
         }
         val app = context.applicationContext
         pool.execute {
-            val bmp = runCatching { decode(app, track, bucket) }.getOrNull()
+            // Scroll rapido: si ya nadie espera esta portada, no decodificar.
+            val sigueEsperando = synchronized(waiters) {
+                waiters[key]?.any { it.get()?.tag == key } == true
+            }
+            if (!sigueEsperando) {
+                synchronized(waiters) { waiters.remove(key) }
+                return@execute
+            }
+            val albumKey = if (track.albumId > 0) track.albumId.toString() + "@" + bucket else null
+            val bmp = albumKey?.let { albumCache.get(it) }
+                ?: runCatching { decode(app, track, bucket) }.getOrNull()?.also { decoded ->
+                    // No poblar album con portada personalizada de una pista.
+                    if (albumKey != null && !overrideFile(app, track).exists())
+                        albumCache.put(albumKey, decoded)
+                }
             if (bmp != null) cache.put(key, bmp) else misses.put(key, true)
             val views = synchronized(waiters) { waiters.remove(key).orEmpty() }
             if (bmp != null) views.forEach { ref ->
@@ -95,19 +123,23 @@ object ArtworkLoader {
         }
     }
 
-    /** cover.jpg / folder.png / front / album en la misma carpeta (local). */
+    /**
+     * cover.jpg / folder.png / front / album en la misma carpeta (local).
+     * Una sola consulta a MediaStore construye el mapa carpeta->portada;
+     * antes cada carpeta nueva re-escaneaba todas las portadas del teléfono.
+     */
     private fun folderCoverUri(context: Context, track: Track): Uri? {
         val folder = track.folder.trim('/')
         if (folder.isBlank() || Build.VERSION.SDK_INT < 29) return null
         synchronized(folderCover) {
-            if (folderCover.containsKey(folder)) return folderCover[folder]
+            if (folderCoverLoaded) return folderCover[folder.lowercase()]
         }
         val names = listOf(
             "cover.jpg", "cover.png", "cover.webp", "folder.jpg", "folder.png",
             "front.jpg", "front.png", "album.jpg", "album.png", "albumart.jpg"
         )
         val collection = MediaStore.Files.getContentUri("external")
-        var found: Uri? = null
+        val found = mutableMapOf<String, Uri>()
         runCatching {
             val placeholders = names.joinToString(",") { "?" }
             context.contentResolver.query(
@@ -124,15 +156,16 @@ object ArtworkLoader {
                 val pathCol = c.getColumnIndex(MediaStore.Files.FileColumns.RELATIVE_PATH)
                 while (c.moveToNext()) {
                     val path = if (pathCol >= 0) c.getString(pathCol).orEmpty().trim('/') else ""
-                    if (path.equals(folder, ignoreCase = true)) {
-                        found = Uri.withAppendedPath(collection, c.getLong(idCol).toString())
-                        break
-                    }
+                    if (path.isNotBlank()) found.putIfAbsent(
+                        path.lowercase(),
+                        Uri.withAppendedPath(collection, c.getLong(idCol).toString()))
                 }
             }
         }
-        synchronized(folderCover) { folderCover[folder] = found }
-        return found
+        synchronized(folderCover) {
+            folderCover.clear(); folderCover.putAll(found); folderCoverLoaded = true
+            return folderCover[folder.lowercase()]
+        }
     }
 
     private fun decode(context: Context, track: Track, sizePx: Int): Bitmap? {

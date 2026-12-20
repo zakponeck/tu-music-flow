@@ -93,11 +93,11 @@ class SheetMenu(
             setPadding(dp(20), dp(2), dp(20), dp(8))
         }
         col.addView(TextView(context).apply {
-            text = Idioma.t(title); setTextColor(cText); textSize = 20f * textScale
+            text = Idioma.t(title); setTextColor(cText); textSize = Diseno.TEXTO_TITULO * textScale
             typeface = typeface(true)
         })
         if (!subtitle.isNullOrBlank()) col.addView(TextView(context).apply {
-            text = Idioma.t(subtitle); setTextColor(cSoft); textSize = 13f * textScale; typeface = typeface()
+            text = Idioma.t(subtitle); setTextColor(cSoft); textSize = Diseno.TEXTO_CUERPO * textScale; typeface = typeface()
         })
         body.addView(col); animated += col
         return this
@@ -115,7 +115,7 @@ class SheetMenu(
             scaleType = ImageView.ScaleType.CENTER_CROP
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, dp(10).toFloat())
+                    outline.setRoundRect(0, 0, view.width, view.height, dp(Diseno.RADIO_PORTADA).toFloat())
                 }
             }
             clipToOutline = true
@@ -128,12 +128,13 @@ class SheetMenu(
                 .apply { marginStart = dp(14) }
         }
         col.addView(TextView(context).apply {
-            text = track.title; setTextColor(cText); textSize = 17f
-            setTypeface(null, Typeface.BOLD); maxLines = 2
+            text = track.title; setTextColor(cText); textSize = Diseno.TEXTO_SECCION * textScale
+            typeface = typeface(true); maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
         col.addView(TextView(context).apply {
-            text = track.subtitle; setTextColor(cSoft); textSize = 13f; maxLines = 1
+            text = track.subtitle; setTextColor(cSoft); textSize = Diseno.TEXTO_CUERPO * textScale
+            typeface = typeface(); maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
         row.addView(col)
@@ -143,9 +144,10 @@ class SheetMenu(
 
     fun section(label: String): SheetMenu {
         body.addView(TextView(context).apply {
-            text = Idioma.t(label).uppercase(); setTextColor(cAccent); textSize = 11f
+            text = Idioma.t(label).uppercase(); setTextColor(cAccent)
+            textSize = Diseno.TEXTO_MINI * textScale
             letterSpacing = 0.08f
-            setTypeface(null, Typeface.BOLD)
+            typeface = typeface(true)
             setPadding(dp(20), dp(14), dp(20), dp(4))
         })
         return this
@@ -164,10 +166,11 @@ class SheetMenu(
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(if (style == 1) 5 else 10), dp(20), dp(if (style == 1) 5 else 10))
+            setPadding(dp(if (style == 2) 8 else 20), dp(if (style == 1) 5 else 10),
+                dp(if (style == 2) 8 else 20), dp(if (style == 1) 5 else 10))
             if (style == 2) {
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(16).toFloat(); setColor(withAlpha(cAccent, 0x14))
+                    cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(withAlpha(cAccent, 0x14))
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -186,7 +189,8 @@ class SheetMenu(
         }
         val tint = if (danger) Color.parseColor("#EF5350") else cAccent
         if (labelMode != "texto") row.addView(TextView(context).apply {
-            text = packedIcon(icon); textSize = (if (style == 1) 15f else 18f) * textScale
+            text = packedIcon(icon)
+            textSize = (if (style == 1) 15f else (iconSizeDp.coerceIn(30, 54) * 0.45f)) * textScale
             gravity = Gravity.CENTER; typeface = typeface(boldTitles)
             val side = if (style == 3) 30 else iconSizeDp.coerceIn(30, 54)
             layoutParams = LinearLayout.LayoutParams(dp(side), dp(side))
@@ -220,7 +224,8 @@ class SheetMenu(
     ): SheetMenu {
         val row = rowBase(icon, title, subtitle, danger)
         if (trailing != null) row.addView(TextView(context).apply {
-            text = trailing; setTextColor(cSoft); textSize = 14f
+            text = trailing; setTextColor(cSoft); textSize = Diseno.TEXTO_CUERPO * textScale
+            typeface = typeface()
         })
         var clicked = false
         row.setOnClickListener {
@@ -268,7 +273,7 @@ class SheetMenu(
         if (activity != null && (activity.isFinishing || activity.isDestroyed)) return dialog
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            val r = dp(26).toFloat()
+            val r = dp(Diseno.RADIO_HOJA).toFloat()
             background = GradientDrawable().apply {
                 setColor(cSurface); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }

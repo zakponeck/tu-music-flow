@@ -16,7 +16,7 @@ import kotlin.concurrent.thread
  * - Descubre televisores/receptores en el Wi-Fi con SSDP (M-SEARCH).
  * - Lee su descripción XML y localiza AVTransport (y RenderingControl).
  * - Envía la pista actual con SetAVTransportURI + Play; el archivo local se
- *   sirve con el mismo mini servidor HTTP con token de CastManager.
+ *   sirve con el mismo mini servidor HTTP local con token (LocalMediaServer).
  * - Controles: play/pausa, stop, buscar ±10 s y volumen si el equipo lo expone.
  *
  * Las peticiones HTTP van por socket crudo a propósito: la política
@@ -154,7 +154,7 @@ object DlnaManager {
                     url = track.uri
                     mime = track.mimeType.ifBlank { if (track.isVideo) "video/mp4" else "audio/mpeg" }
                 } else {
-                    url = CastManager.localUrlFor(app, track)
+                    url = LocalMediaServer.urlPara(app, track)
                         ?: error("No se pudo servir el archivo local: revisa que estés en Wi-Fi (no datos móviles)")
                     mime = track.mimeType.ifBlank { if (track.isVideo) "video/mp4" else "audio/mpeg" }
                 }
@@ -198,7 +198,7 @@ object DlnaManager {
             val result = runCatching {
                 soap(device.avTransportUrl, device.avTransportType, "Stop", "<InstanceID>0</InstanceID>")
                 currentDevice = null; currentTitle = ""
-                CastManager.stopLocalServer()
+                LocalMediaServer.detener()
                 true to "DLNA detenido ⏹"
             }.getOrElse { false to (it.message ?: "No respondió el equipo DLNA") }
             android.os.Handler(android.os.Looper.getMainLooper()).post { onResult(result.first, result.second) }

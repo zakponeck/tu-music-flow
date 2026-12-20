@@ -64,9 +64,8 @@ import com.zakponeck.tumusicflow.data.Track
 import com.zakponeck.tumusicflow.cloud.CloudApi
 import com.zakponeck.tumusicflow.cloud.CloudProvider
 import com.zakponeck.tumusicflow.cloud.CloudStore
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.Scope
+import com.zakponeck.tumusicflow.cloud.DriveAuth
+import com.zakponeck.tumusicflow.ui.Diseno
 import com.zakponeck.tumusicflow.player.PlaybackService
 import com.zakponeck.tumusicflow.player.Eq10
 import com.zakponeck.tumusicflow.player.PlayerController
@@ -120,6 +119,8 @@ class MainActivity : AppCompatActivity() {
     private var cloudTracks: List<Track> = emptyList()
     private var cloudLabel: String = ""
     private var cloudProviderActual: CloudProvider? = null
+    // Cache de listado por nube (10 min): volver a la nube no re-descarga todo.
+    private val cloudCache = mutableMapOf<CloudProvider, Pair<Long, List<Track>>>()
     private var pantallaCompleta = false
     private var visible: List<Track> = emptyList()
     private var openPlaylist: String? = null
@@ -142,6 +143,11 @@ class MainActivity : AppCompatActivity() {
     private var searchNormCache: Map<String, String> = emptyMap()
     private var sortedCacheKey: String? = null
     private var sortedCache: List<Track> = emptyList()
+    // Filas de biblioteca reutilizadas: con ~5k canciones, recrear Row y su
+    // texto de busqueda normalizado en cada refresh frenaba menus y busqueda.
+    private var libraryRowsKey: String? = null
+    private var libraryRowsCache: List<Row> = emptyList()
+    private val categoryTracksCache = mutableMapOf<String, List<Track>>()
     private val categorySummaryCache = mutableMapOf<Category, List<Triple<String, Int, Track?>>>()
     private var resumenCacheKey: String? = null
     private var resumenCache: String = ""
@@ -202,6 +208,7 @@ class MainActivity : AppCompatActivity() {
     private var pendienteLetra: Track? = null
     private var pendientePortada: Track? = null
     private var escuchaPendienteMs = 0L
+    private var ultimaPosPodcastMs = 0L
     private var ultimaEscuchaGuardadaMs = 0L
 
     private val handler = Handler(Looper.getMainLooper())
@@ -230,7 +237,10 @@ class MainActivity : AppCompatActivity() {
             if (!ahorro) animatePlayerPulse()
             updateLyricsOverlay()
             val curPod = PlayerController.current
-            if (curPod != null && PlayerController.isPlaying && isPodcastLike(curPod)) {
+            if (curPod != null && PlayerController.isPlaying && isPodcastLike(curPod) &&
+                System.currentTimeMillis() - ultimaPosPodcastMs >= 5_000L) {
+                // Antes escribia en prefs cada 500 ms: gasto de bateria/disco.
+                ultimaPosPodcastMs = System.currentTimeMillis()
                 prefs.edit().putInt("pos_" + Integer.toHexString(curPod.uri.hashCode()),
                     PlayerController.positionMs).apply()
             }
@@ -238,15 +248,20 @@ class MainActivity : AppCompatActivity() {
                 val dur = PlayerController.durationMs
                 if (dur > 0) {
                     seek.max = dur; seek.progress = PlayerController.positionMs
-                    if (::grandeSeek.isInitialized) { grandeSeek.max = dur; grandeSeek.progress = PlayerController.positionMs }
+                    if (::grandeSeek.isInitialized && ::panelGrande.isInitialized &&
+                        panelGrande.visibility == View.VISIBLE) {
+                        grandeSeek.max = dur; grandeSeek.progress = PlayerController.positionMs
+                    }
                 }
                 saveLastQueue()
-                if (::grandeTiempoActual.isInitialized) {
+                if (::grandeTiempoActual.isInitialized && ::panelGrande.isInitialized &&
+                    panelGrande.visibility == View.VISIBLE) {
                     grandeTiempoActual.text = formatTime(PlayerController.positionMs.toLong())
                     grandeTiempoTotal.text = if (PlayerController.current?.isRadio == true) "EN VIVO" else formatTime(dur.toLong())
                 }
             }
-            handler.postDelayed(this, 500)
+            // En pausa sin reproductor grande no hace falta medio segundo.
+            handler.postDelayed(this, if (PlayerController.isPlaying) 500L else 1000L)
         }
     }
 
@@ -455,8 +470,7 @@ class MainActivity : AppCompatActivity() {
         val data = result.data
         if (result.resultCode != RESULT_OK || data == null) { toast("Google Drive no se conectó"); return@registerForActivityResult }
         runCatching {
-            val authResult = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data)
-            val token = authResult.accessToken
+            val token = DriveAuth.tokenDeResultado(this, data)
             if (token.isNullOrBlank()) error("Google no devolvió token")
             CloudStore.saveTokens(this, CloudProvider.DRIVE, token, null, 3600)
             toast("Google Drive conectado ☁")
@@ -502,6 +516,12 @@ class MainActivity : AppCompatActivity() {
         searchBox = findViewById(R.id.buscar); nowTitle = findViewById(R.id.ahoraTitulo)
         nowArtist = findViewById(R.id.ahoraArtista); nowData = findViewById(R.id.ahoraDatos)
         nowArt = findViewById(R.id.ahoraPortada); seek = findViewById(R.id.progreso)
+        nowArt.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, v.width, v.height, dp(Diseno.RADIO_PORTADA).toFloat())
+            }
+        }
+        nowArt.clipToOutline = true
         btnPlay = findViewById(R.id.btnPlay)
         panelGrande = findViewById(R.id.panelGrande); filaRuta = findViewById(R.id.filaRuta)
         ruta = findViewById(R.id.ruta)
@@ -723,6 +743,12 @@ class MainActivity : AppCompatActivity() {
         } }
 
         applyTheme()
+        Thread {
+            val canales = runCatching { loadIptv() }.getOrDefault(emptyList())
+            if (canales.isNotEmpty()) runOnUiThread {
+                if (!isFinishing && !isDestroyed) { iptv = canales; if (tab == Tab.IPTV) refresh() }
+            }
+        }.start()
         setupAccessibility()
         applyWindowInsets()
         setupSwipeTabs()
@@ -780,6 +806,7 @@ class MainActivity : AppCompatActivity() {
             store.addListenMs(escuchaPendienteMs); escuchaPendienteMs = 0L
         }
         saveLastQueue(force = true); handler.removeCallbacks(ticker)
+        if (::visualizador.isInitialized) visualizador.release()
         if (::store.isInitialized && prefs.getBoolean("backup_auto", false)) {
             runCatching {
                 java.io.File(filesDir, "copia-automatica.json").writeText(store.exportJson())
@@ -853,13 +880,22 @@ class MainActivity : AppCompatActivity() {
             .replace(regexAcentos, "")
 
     private var lastQueueSaveMs = 0L
-    /** Recuerda última cola, índice y posición (guardado con freno de 5 s). */
+    private var lastQueueSaveKey: String? = null
+    /**
+     * Recuerda última cola, índice y posición. Con cola de miles, unir todos
+     * los URIs cada 5 s inflaba las prefs: solo si cambió pista/índice o
+     * cada 30 s sonando; onPause(force) cubre la salida.
+     */
     private fun saveLastQueue(force: Boolean = false) {
         val queue = PlayerController.queue
         if (queue.isEmpty()) return
         val now = System.currentTimeMillis()
-        if (!force && now - lastQueueSaveMs < 5000) return
-        lastQueueSaveMs = now
+        val key = queue.size.toString() + "|" + PlayerController.index + "|" +
+            (PlayerController.current?.uri ?: "")
+        if (!force && key == lastQueueSaveKey &&
+            (!PlayerController.isPlaying || now - lastQueueSaveMs < 30_000L)) return
+        if (!force && key != lastQueueSaveKey && now - lastQueueSaveMs < 2_000L) return
+        lastQueueSaveMs = now; lastQueueSaveKey = key
         prefs.edit()
             .putString("ultima_cola_uris", queue.joinToString("\n") { it.uri })
             .putInt("ultima_cola_indice", PlayerController.index)
@@ -921,8 +957,8 @@ class MainActivity : AppCompatActivity() {
         toast("Preparando desde la nube ☁")
         Thread {
             val result = runCatching {
-                val start = (index - 20).coerceAtLeast(0)
-                val slice = tracks.subList(start, minOf(tracks.size, start + 60))
+                val start = (index - 5).coerceAtLeast(0)
+                val slice = tracks.subList(start, minOf(tracks.size, start + 12))
                 val newIndex = index - start
                 val providers = slice.mapNotNull { CloudApi.providerOf(it) }.distinct()
                 providers.forEach { prov ->
@@ -930,7 +966,12 @@ class MainActivity : AppCompatActivity() {
                         CloudApi.freshToken(this, prov)
                     }
                 }
-                val resolved = slice.map { if (CloudApi.needsResolve(it)) CloudApi.resolvePlayable(this, it) else it }
+                // Resolver solo la elegida y las 3 siguientes: cada enlace
+                // temporal es una llamada HTTP y esperar 60 frenaba el play.
+                val resolved = slice.mapIndexed { i, tr ->
+                    if (i in newIndex..newIndex + 3 && CloudApi.needsResolve(tr))
+                        CloudApi.resolvePlayable(this, tr) else tr
+                }
                 resolved to newIndex
             }
             runOnUiThread {
@@ -1387,7 +1428,7 @@ class MainActivity : AppCompatActivity() {
             Tab.VIDEOS -> go(Tab.IPTV)
             Tab.IPTV -> showIptvLists()
             Tab.COLA -> showQueueActions()
-            Tab.NUBES -> cloudProviderActual?.let { loadCloud(it) } ?: showClouds()
+            Tab.NUBES -> cloudProviderActual?.let { loadCloud(it, force = true) } ?: showClouds()
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
     }
@@ -1404,8 +1445,13 @@ class MainActivity : AppCompatActivity() {
     private fun loadLibrary() {
         val gen = ++cargaBibliotecaGen
         Thread {
+            // Musica y videos en paralelo: arranque mas rapido con biblioteca grande.
+            var loadedVideos: List<Track> = emptyList()
+            val hiloVideos = Thread {
+                loadedVideos = runCatching { MusicRepository.loadLocalVideos(this) }.getOrDefault(emptyList())
+            }.apply { start() }
             val loaded = runCatching { MusicRepository.loadLocalMusic(this) }.getOrDefault(emptyList())
-            val loadedVideos = runCatching { MusicRepository.loadLocalVideos(this) }.getOrDefault(emptyList())
+            runCatching { hiloVideos.join(10_000) }
             var relinked = 0
             if (prefs.getBoolean("relink_pendiente", false) && (loaded.isNotEmpty() || loadedVideos.isNotEmpty())) {
                 relinked = runCatching { store.relink(loaded + loadedVideos) }.getOrDefault(0)
@@ -1416,10 +1462,11 @@ class MainActivity : AppCompatActivity() {
             val minMs = prefs.getInt("duracion_min_s", 0) * 1000L
             val filtradas = loaded.filter { it.folder !in ocultas && (minMs == 0L || it.durationMs == 0L || it.durationMs >= minMs) }
             runOnUiThread {
-                if (gen != cargaBibliotecaGen) return@runOnUiThread
+                if (gen != cargaBibliotecaGen || isFinishing || isDestroyed) return@runOnUiThread
                 if (relinked > 0) toast("Se re-vincularon $relinked canciones de la copia con tus archivos 🔗")
-                library = filtradas; videos = loadedVideos; libraryVersion++; categorySummaryCache.clear(); sortedCacheKey = null; resumenCacheKey = null
+                library = filtradas; videos = loadedVideos; libraryVersion++; categorySummaryCache.clear(); categoryTracksCache.clear(); sortedCacheKey = null; libraryRowsKey = null; resumenCacheKey = null
                 lastLibraryLoadMs = System.currentTimeMillis()
+                ArtworkLoader.clearMisses()
                 restoreLastQueue()
                 refresh()
                 procesarAccion()
@@ -1442,10 +1489,14 @@ class MainActivity : AppCompatActivity() {
         val recentUris = store.recents().map { it.uri }.toSet()
         val daySeed = java.time.LocalDate.now().toEpochDay()
         return when (kind) {
-            "descubrir" -> pool.sortedWith(
-                compareBy<Track> { counts[it.uri] ?: 0 }
-                    .thenBy { kotlin.random.Random(daySeed + it.uri.hashCode()).nextInt() }
-            ).take(50)
+            "descubrir" -> {
+                // Aleatorio precalculado una vez por pista, no por comparacion.
+                val azar = HashMap<String, Int>(pool.size)
+                pool.forEach { azar[it.uri] = kotlin.random.Random(daySeed + it.uri.hashCode()).nextInt() }
+                pool.sortedWith(
+                    compareBy<Track> { counts[it.uri] ?: 0 }.thenBy { azar[it.uri] ?: 0 }
+                ).take(50)
+            }
             "favoritas" -> {
                 val weighted = pool.filter { it.uri in favUris || it.uri in recentUris || (counts[it.uri] ?: 0) > 0 }
                     .ifEmpty { pool }
@@ -1698,12 +1749,25 @@ class MainActivity : AppCompatActivity() {
         Category.RECIENTES -> store.recents()
         Category.MAS -> mostPlayed()
         Category.NUEVAS -> library.sortedByDescending { it.id.filter { c -> c.isDigit() }.toLongOrNull() ?: 0L }
-        else -> sortedTracks(library.filter { groupKey(cat, it) == value })
+        else -> {
+            val key = "$libraryVersion|${cat.name}|$value|${prefs.getString("orden", "TITULO")}"
+            categoryTracksCache.getOrPut(key) {
+                sortedTracks(library.filter { groupKey(cat, it) == value })
+            }
+        }
     }
 
     private fun categoryCount(cat: Category): Int = when {
         cat.grouped -> categorySummaries(cat).size
         else -> categoryTracks(cat, null).size
+    }
+
+    private fun libraryRows(): List<Row> {
+        val key = libraryVersion.toString() + "|" + (prefs.getString("orden", "TITULO") ?: "TITULO")
+        if (key == libraryRowsKey) return libraryRowsCache
+        libraryRowsCache = sortedTracks(library).map { Row(it.title, it.subtitle, it) }
+        libraryRowsKey = key
+        return libraryRowsCache
     }
 
     private fun trackRow(t: Track): Row {
@@ -1794,7 +1858,7 @@ class MainActivity : AppCompatActivity() {
                 store.tracks(openPlaylist!!).map { trackRow(it) }
             }
             tab == Tab.INICIO -> homeRows()
-            tab == Tab.BIBLIOTECA -> sortedTracks(library).map { trackRow(it) }
+            tab == Tab.BIBLIOTECA -> libraryRows()
             tab == Tab.RADIO -> {
                 emptyText = "Sin estaciones. Importa un archivo .m3u"
                 radio.map { trackRow(it) }
@@ -2152,7 +2216,7 @@ class MainActivity : AppCompatActivity() {
         if (necesitaPin()) { pedirPin { askEditTags(track) }; return }
         val box = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(48, 16, 48, 0)
+            setPadding(dp(Diseno.ESPACIO_XL), dp(Diseno.ESPACIO_S), dp(Diseno.ESPACIO_XL), 0)
         }
         fun field(label: String, value: String): EditText {
             box.addView(TextView(this).apply { text = label })
@@ -2420,8 +2484,11 @@ class MainActivity : AppCompatActivity() {
         }
         fun paintBtn() {
             btn.text = if (on) "Activado ✓" else "Apagado"
-            btn.backgroundTintList = ColorStateList.valueOf(if (on) p.accent else p.surface)
-            btn.setTextColor(if (on) Color.WHITE else p.text)
+            btn.backgroundTintList = null
+            btn.background = if (on) GradientDrawable().apply {
+                cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(p.accent)
+            } else Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
+            btn.setTextColor(if (on) onAccent(p.accent) else p.text)
         }
         val head = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
@@ -2435,8 +2502,11 @@ class MainActivity : AppCompatActivity() {
         fun paintChips() {
             for ((n, b) in chips) {
                 val a = n == preset
-                b.backgroundTintList = ColorStateList.valueOf(if (a) p.accent else p.surface)
-                b.setTextColor(if (a) Color.WHITE else p.text)
+                b.backgroundTintList = null
+                b.background = if (a) GradientDrawable().apply {
+                    cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(p.accent)
+                } else Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
+                b.setTextColor(if (a) onAccent(p.accent) else p.text)
             }
         }
         vista.onChange = { g ->
@@ -2570,7 +2640,11 @@ class MainActivity : AppCompatActivity() {
         fun refreshEstado() {
             val on = prefs.getBoolean("eq_enabled", false)
             btnOnOff.text = if (on) "Activado ✓" else "Apagado"
-            btnOnOff.backgroundTintList = ColorStateList.valueOf(if (on) p.accent else p.surface)
+            btnOnOff.setTextColor(if (on) onAccent(p.accent) else p.text)
+            btnOnOff.backgroundTintList = null
+            btnOnOff.background = if (on) GradientDrawable().apply {
+                cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(p.accent)
+            } else Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
             val nombre = prefs.getString("eq_own_preset", null)
                 ?: if (!prefs.getString("eq_bands", null).isNullOrBlank()) "Manual" else "Plano"
             val actual = PlayerController.equalizer()
@@ -2591,8 +2665,11 @@ class MainActivity : AppCompatActivity() {
                 setBackgroundResource(R.drawable.bg_chip)
                 val activo = prefs.getString("eq_own_preset", null) == nombre &&
                     prefs.getString("eq_bands", null).isNullOrBlank()
-                backgroundTintList = ColorStateList.valueOf(if (activo) p.accent else p.surface)
-                setTextColor(if (activo) Color.WHITE else p.text)
+                backgroundTintList = null
+                background = if (activo) GradientDrawable().apply {
+                    cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(p.accent)
+                } else Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
+                setTextColor(if (activo) onAccent(p.accent) else p.text)
                 setOnClickListener {
                     prefs.edit().putBoolean("eq_enabled", true)
                         .putString("eq_own_preset", nombre).remove("eq_bands").remove("eq_preset").apply()
@@ -2676,8 +2753,11 @@ class MainActivity : AppCompatActivity() {
                 android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)
             ).apply { marginEnd = dp(8) }
             setBackgroundResource(R.drawable.bg_chip)
-            backgroundTintList = ColorStateList.valueOf(if (activo) p.accent else p.surface)
-            setTextColor(if (activo) Color.WHITE else p.text)
+            backgroundTintList = null
+            background = if (activo) GradientDrawable().apply {
+                cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(p.accent)
+            } else Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
+            setTextColor(if (activo) onAccent(p.accent) else p.text)
             setOnClickListener { onClick() }
         }
         val reverbBox = findViewById<android.widget.LinearLayout>(R.id.eqReverb)
@@ -3149,9 +3229,18 @@ class MainActivity : AppCompatActivity() {
     private fun isLightPalette(p: Palette): Boolean =
         (0.299 * Color.red(p.bg) + 0.587 * Color.green(p.bg) + 0.114 * Color.blue(p.bg)) > 170
 
+    /** Texto legible sobre el acento: blanco o casi negro según luminancia. */
+    private fun onAccent(accent: Int): Int =
+        if ((0.299 * Color.red(accent) + 0.587 * Color.green(accent) +
+                0.114 * Color.blue(accent)) > 170) Color.parseColor("#14181F") else Color.WHITE
+
     private fun applyTheme() {
         val p = palette()
-        root.setBackgroundColor(p.bg); panelInicio.setBackgroundColor(p.surface); panelReproductor.setBackgroundColor(p.surface)
+        root.setBackgroundColor(p.bg)
+        // Tint, no setBackgroundColor: conserva el radio de tarjeta (20dp)
+        // de bg_panel/bg_mini/bg_nav en vez de volverlos cuadrados.
+        panelInicio.backgroundTintList = ColorStateList.valueOf(p.surface)
+        panelReproductor.backgroundTintList = ColorStateList.valueOf(p.surface)
         findViewById<View>(R.id.panelEcualizador)?.backgroundTintList = ColorStateList.valueOf(p.surface)
         findViewById<View>(R.id.navInferior)?.backgroundTintList = ColorStateList.valueOf(p.surface)
         WindowInsetsControllerCompat(window, root).isAppearanceLightStatusBars =
@@ -3160,25 +3249,57 @@ class MainActivity : AppCompatActivity() {
             isLightPalette(p)
         if (::panelGrande.isInitialized) panelGrande.setBackgroundColor(p.bg)
         window.statusBarColor = p.bg; window.navigationBarColor = p.bg
+        // Divisor de lista y botón Cast siguen la paleta (antes fijos).
+        if (::listView.isInitialized) listView.divider =
+            android.graphics.drawable.ColorDrawable(Diseno.conAlfa(p.soft, 0x33))
+        findViewById<androidx.mediarouter.app.MediaRouteButton>(R.id.btnCast)
+            ?.setRemoteIndicatorDrawableTintList(ColorStateList.valueOf(p.soft))
+        // Botones de icono/transporte: sin fondo chip, solo glifo.
+        val sinChip = setOf(R.id.btnPlay, R.id.btnPlayGrande, R.id.btnSiguiente,
+            R.id.btnAnteriorGrande, R.id.btnSiguienteGrande, R.id.btnAleatorioGrande,
+            R.id.btnRepetirGrande, R.id.btnTresPuntosGrande,
+            R.id.navInicio, R.id.navBiblioteca, R.id.navBuscar, R.id.navAjustes)
+        val suaves = setOf(R.id.resumen, R.id.ahoraArtista, R.id.ahoraDatos,
+            R.id.grandeArtista, R.id.grandeDatos, R.id.grandeTiempoActual,
+            R.id.grandeTiempoTotal, R.id.eqEstado, R.id.eqReverbEtiqueta,
+            R.id.eqVolumenEtiqueta, R.id.eqVelocidadEtiqueta, R.id.eqTonoEtiqueta)
         fun walk(v: View) {
             when (v) {
-                is Button -> { v.backgroundTintList = ColorStateList.valueOf(p.surface); v.setTextColor(p.text) }
-                is EditText -> { v.setTextColor(p.text); v.setHintTextColor(p.soft) }
-                is TextView -> v.setTextColor(
-                    if (v === resumen || v === nowArtist || v === nowData ||
-                        (::grandeArtista.isInitialized && v === grandeArtista) ||
-                        (::grandeDatos.isInitialized && v === grandeDatos)) p.soft else p.text
-                )
-                is SeekBar -> { v.progressTintList = ColorStateList.valueOf(p.accent); v.thumbTintList = ColorStateList.valueOf(p.accent) }
+                is Button -> if (v.id != View.NO_ID) {
+                    v.stateListAnimator = null
+                    if (v.id !in sinChip) {
+                        // Mismo chip en toda la app: tinte de acento visible
+                        // sobre fondo y sobre tarjeta (antes superficie sobre
+                        // superficie = invisible en Inicio/EQ).
+                        v.backgroundTintList = null
+                        v.background = Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
+                        v.setTextColor(p.text)
+                    }
+                }
+                is EditText -> {
+                    v.setTextColor(p.text); v.setHintTextColor(p.soft)
+                    if (v.id == R.id.buscar) {
+                        v.backgroundTintList = null
+                        v.background = Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
+                    }
+                }
+                is TextView -> if (v.id != R.id.letrasOverlay && v.id != R.id.indicadorVideo) {
+                    v.setTextColor(if (v.id in suaves) p.soft else p.text)
+                }
+                is SeekBar -> {
+                    val c = if (v.id == R.id.grandeProgreso) playerAccent() else p.accent
+                    v.progressTintList = ColorStateList.valueOf(c)
+                    v.thumbTintList = ColorStateList.valueOf(c)
+                }
             }
             if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
         }
         walk(root)
-        btnPlay.backgroundTintList = ColorStateList.valueOf(p.accent)
-        btnPlay.setTextColor(Color.WHITE)
+        btnPlay.backgroundTintList = ColorStateList.valueOf(playerAccent())
+        btnPlay.setTextColor(onAccent(playerAccent()))
         if (::btnPlayGrande.isInitialized) {
-            btnPlayGrande.backgroundTintList = ColorStateList.valueOf(p.accent)
-            btnPlayGrande.setTextColor(Color.WHITE)
+            btnPlayGrande.backgroundTintList = ColorStateList.valueOf(playerAccent())
+            btnPlayGrande.setTextColor(onAccent(playerAccent()))
         }
         applyIconPackToNav()
         updateTabUi()
@@ -3200,8 +3321,8 @@ class MainActivity : AppCompatActivity() {
             b.stateListAnimator = null
             b.backgroundTintList = null
             b.background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(if (active) (p.accent and 0x00FFFFFF) or 0x38000000 else Color.TRANSPARENT)
+                cornerRadius = dp(Diseno.RADIO_CHIP).toFloat()
+                setColor(if (active) Diseno.conAlfa(p.accent, 0x38) else Color.TRANSPARENT)
             }
             b.setTextColor(if (active) p.accent else p.soft)
             b.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
@@ -3214,7 +3335,7 @@ class MainActivity : AppCompatActivity() {
 
     /** La barra de navegación Android (3 botones/gestos) no debe tapar el reproductor. */
     private fun applyWindowInsets() {
-        val base = (14 * resources.displayMetrics.density).toInt()
+        val base = dp(Diseno.ESPACIO_L)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             v.setPadding(base, base + bars.top, base, base + bars.bottom)
@@ -3297,7 +3418,8 @@ class MainActivity : AppCompatActivity() {
             MenuEntry("☁", "Nubes", "Drive, Dropbox, OneDrive…") { showClouds() },
             MenuEntry("🖥", "Servidores de música", "Subsonic, Jellyfin o Plex tuyos") { showMediaServers() },
             MenuEntry("📁", "Carpeta offline", "Descarga nube/servidor a tu carpeta") { showOfflineFolder() },
-            MenuEntry("📺", "Enviar a Chromecast") { showCast() },
+            *(if (com.zakponeck.tumusicflow.cast.CastManager.disponible)
+                arrayOf(MenuEntry("📺", "Enviar a Chromecast") { showCast() }) else emptyArray()),
             MenuEntry("📺", "Enviar por DLNA", "Televisor o receptor en tu Wi-Fi") { showDlna() },
             MenuEntry("🎙", "Podcast y audiolibros") { showPodcasts() })),
         Triple("🧰", "Herramientas", listOf(
@@ -3376,7 +3498,8 @@ class MainActivity : AppCompatActivity() {
             .item("📊", "Estadísticas de escucha") { showStats() }
             .item("🎙", "Podcast y audiolibros", "Marcadores y velocidad") { showPodcasts() }
             .item("🚗", "Modo coche", "Botones grandes") { showCarMode() }
-            .item("📺", "Enviar a Chromecast", "Música, video o radio") { showCast() }
+            .apply { if (com.zakponeck.tumusicflow.cast.CastManager.disponible)
+                item("📺", "Enviar a Chromecast", "Música, video o radio") { showCast() } }
             .item("📺", "Enviar por DLNA", "Televisor o receptor en tu Wi-Fi") { showDlna() }
             .item("📥", "Importar listas", "M3U, PLS, XSPF, iTunes, Rekordbox o Musicolet") { importPlaylists.launch(arrayOf("*/*")) }
             .item("🎨", "Personalizar reproductor", "Visualizador, fondo, botones, animaciones") { showPlayerCustomize() }
@@ -3420,9 +3543,51 @@ class MainActivity : AppCompatActivity() {
         sh.show()
     }
 
-    /** Diálogo propio Tu Music Flow: oscuro redondeado, no el gris del sistema. */
-    private fun dlg(): AlertDialog.Builder =
-        AlertDialog.Builder(this, R.style.Theme_TuMusicFlow_Dialog)
+    /**
+     * Diálogo propio Tu Music Flow: redondeado y con la paleta del tema
+     * actual (antes siempre azul oscuro aunque el tema fuera Claro/AMOLED/
+     * Dorado/personalizado, mientras las hojas sí seguían el tema).
+     */
+    private inner class DlgBuilder(act: MainActivity) :
+        AlertDialog.Builder(act, R.style.Theme_TuMusicFlow_Dialog) {
+        override fun create(): AlertDialog {
+            val d = super.create()
+            d.setOnShowListener { repintar(d) }
+            return d
+        }
+        override fun show(): AlertDialog {
+            val d = super.show()
+            repintar(d)
+            return d
+        }
+        private fun repintar(d: AlertDialog) {
+            val p = palette()
+            d.window?.setBackgroundDrawable(GradientDrawable().apply {
+                cornerRadius = dp(Diseno.RADIO_HOJA).toFloat()
+                setColor(p.surface)
+                setStroke(dp(1), Diseno.conAlfa(p.soft, 0x40))
+            })
+            listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE,
+                AlertDialog.BUTTON_NEUTRAL).forEach { cual ->
+                d.getButton(cual)?.apply {
+                    setTextColor(p.accent)
+                    typeface = appTypeface(true)
+                    backgroundTintList = null
+                    background = Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
+                }
+            }
+            fun walk(v: View) {
+                when (v) {
+                    is EditText -> { v.setTextColor(p.text); v.setHintTextColor(p.soft) }
+                    is TextView -> if (v !is Button) v.setTextColor(p.text)
+                }
+                if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+            d.window?.decorView?.let { walk(it) }
+        }
+    }
+
+    private fun dlg(): AlertDialog.Builder = DlgBuilder(this)
 
     /**
      * Android 13+: sin POST_NOTIFICATIONS la notificación del reproductor no
@@ -3462,7 +3627,8 @@ class MainActivity : AppCompatActivity() {
         // No reconstruir tarjetas (ni recargar portadas) en cada paso entre menús:
         // eso saturaba memoria/hilo principal en el realme C75.
         val signature = listOf(
-            prefs.getString("tema", "oscuro"), prefs.getBoolean("inicio_continuar", true),
+            prefs.getString("tema", "oscuro"), palette().let { "${it.bg}/${it.surface}/${it.accent}" },
+            prefs.getBoolean("inicio_continuar", true),
             prefs.getBoolean("inicio_albumes", true), prefs.getBoolean("inicio_recientes", true),
             prefs.getBoolean("inicio_mas", true), prefs.getBoolean("inicio_mezclas", true),
             prefs.getInt("inicio_estilo", 0),
@@ -3486,11 +3652,26 @@ class MainActivity : AppCompatActivity() {
             val col = android.widget.LinearLayout(this).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
                 layoutParams = android.widget.LinearLayout.LayoutParams(dp(ancho), dp(alto)).apply { marginEnd = dp(if (estiloInicio == 3) 4 else 8) }
-                setBackgroundColor(if (estiloInicio == 3) p.bg else p.surface)
-                setPadding(dp(pad), dp(pad), dp(pad), dp(pad)); isClickable = true
+                background = Diseno.fondoTarjeta(
+                    if (estiloInicio == 3) p.bg else p.surface,
+                    dp(Diseno.RADIO_TARJETA).toFloat())
+                foreground = android.graphics.drawable.RippleDrawable(
+                    ColorStateList.valueOf(Diseno.conAlfa(p.accent, 0x40)), null,
+                    Diseno.fondoTarjeta(Color.WHITE, dp(Diseno.RADIO_TARJETA).toFloat()))
+                setPadding(dp(pad), dp(pad), dp(pad), dp(pad)); isClickable = true; isFocusable = true
                 setOnClickListener { onClick() }
             }
-            val img = ImageView(this).apply { layoutParams = android.widget.LinearLayout.LayoutParams(dp(ancho - pad * 2), dp(imgAlto)); scaleType = ImageView.ScaleType.CENTER_CROP }
+            val img = ImageView(this).apply {
+                layoutParams = android.widget.LinearLayout.LayoutParams(dp(ancho - pad * 2), dp(imgAlto))
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height,
+                            dp(Diseno.RADIO_PORTADA).toFloat())
+                    }
+                }
+                clipToOutline = true
+            }
             ArtworkLoader.load(this, track, img, 288)
             col.addView(img)
             col.addView(TextView(this).apply { text = title; setTextColor(p.text); textSize = tituloSp.toFloat(); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
@@ -3575,9 +3756,12 @@ class MainActivity : AppCompatActivity() {
         listOf("Todo", "Pistas", "Álbumes", "Artistas", "Géneros", "Radios", "Videos").forEach { f ->
             filtros.addView(Button(this).apply {
                 text = f; isSingleLine = true; textSize = 12f
-                layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(40)).apply { marginEnd = dp(6) }
-                backgroundTintList = ColorStateList.valueOf(if (f == searchFilter) p.accent else p.surface)
-                setTextColor(if (f == searchFilter) Color.WHITE else p.text)
+                layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(44)).apply { marginEnd = dp(Diseno.ESPACIO_S) }
+                backgroundTintList = null
+                background = if (f == searchFilter) GradientDrawable().apply {
+                    cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(p.accent)
+                } else Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
+                setTextColor(if (f == searchFilter) onAccent(p.accent) else p.text)
                 setOnClickListener { searchFilter = f; refresh() }
             })
         }
@@ -3586,7 +3770,7 @@ class MainActivity : AppCompatActivity() {
         recentSearches().forEach { q ->
             rec.addView(Button(this).apply {
                 text = "🕘 $q"; isSingleLine = true; textSize = 12f
-                layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(6) }
+                layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(44)).apply { marginEnd = dp(Diseno.ESPACIO_S) }
                 backgroundTintList = ColorStateList.valueOf(p.surface); setTextColor(p.soft)
                 setOnClickListener { searchBox.setText(q); searchBox.setSelection(q.length); refresh() }
             })
@@ -3762,7 +3946,8 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("Duplicados", "Biblioteca", "canciones repetidas copias") { showDuplicates() },
             SettingEntry("Podcast y audiolibros", "Reproducción", "marcadores velocidad pistas largas") { showPodcasts() },
             SettingEntry("Modo coche", "Reproducción", "botones grandes conducir") { showCarMode() },
-            SettingEntry("Chromecast", "Reproducción", "enviar television cast") { showCast() },
+            *(if (com.zakponeck.tumusicflow.cast.CastManager.disponible)
+                arrayOf(SettingEntry("Chromecast", "Reproducción", "enviar television cast") { showCast() }) else emptyArray()),
             SettingEntry("DLNA", "Reproducción", "enviar television dlna upnp receptor wifi") { showDlna() },
             SettingEntry("IPTV", "Reproducción", "iptv canales m3u m3u8 television en vivo lista") { go(Tab.IPTV) },
             SettingEntry("Importar listas", "Datos", "importar listas m3u pls xspf itunes rekordbox musicolet otro reproductor") { importPlaylists.launch(arrayOf("*/*")) },
@@ -3816,10 +4001,13 @@ class MainActivity : AppCompatActivity() {
                 .forEach { cat ->
                     chips.addView(Button(this).apply {
                         text = cat; textSize = 12f; isSingleLine = true
-                        layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(38))
-                            .apply { marginEnd = dp(6) }
-                        backgroundTintList = ColorStateList.valueOf(if (cat == categoria) p.accent else p.bg)
-                        setTextColor(if (cat == categoria) Color.WHITE else p.text)
+                        layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(44))
+                            .apply { marginEnd = dp(Diseno.ESPACIO_S) }
+                        backgroundTintList = null
+                        background = if (cat == categoria) GradientDrawable().apply {
+                            cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(p.accent)
+                        } else Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
+                        setTextColor(if (cat == categoria) onAccent(p.accent) else p.text)
                         setOnClickListener { categoria = cat; render() }
                     })
                 }
@@ -3886,9 +4074,12 @@ class MainActivity : AppCompatActivity() {
             pages.forEach { name ->
                 chips.addView(Button(this).apply {
                     text = name; textSize = 12f; isSingleLine = true
-                    layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(6) }
-                    backgroundTintList = ColorStateList.valueOf(if (name == page) p.accent else p.bg)
-                    setTextColor(if (name == page) Color.WHITE else p.text)
+                    layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(44)).apply { marginEnd = dp(Diseno.ESPACIO_S) }
+                    backgroundTintList = null
+                    background = if (name == page) GradientDrawable().apply {
+                        cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(p.accent)
+                    } else Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
+                    setTextColor(if (name == page) onAccent(p.accent) else p.text)
                     setOnClickListener { page = name; render() }
                 })
             }
@@ -6258,12 +6449,12 @@ class MainActivity : AppCompatActivity() {
             if (connected) "Conectado · música, offline y sync listas" else "Inicio de sesión oficial, sin contraseña en la app")
         if (connected) {
             sh.item("🎵", "Ver mi música", "Listar audios de ${prov.label}") { loadCloud(prov) }
-            sh.item("🔄", "Actualizar lista") { loadCloud(prov) }
+            sh.item("🔄", "Actualizar lista", "Vuelve a leer la nube (sin cache)") { loadCloud(prov, force = true) }
             sh.item("⬆", "Subir listas a esta nube", "Sync JSON: listas, favoritos y ajustes") { syncPlaylistsCloud(prov, true) }
             sh.item("⬇", "Bajar listas de esta nube", "Aplica la copia guardada en ${prov.label}") { syncPlaylistsCloud(prov, false) }
             sh.item("💾", "Nube offline", "Descargar para escuchar sin internet") { showCloudOffline() }
             sh.item("🔌", "Desconectar", "Borra los tokens guardados en este teléfono", danger = true) {
-                CloudStore.disconnect(this, prov)
+                CloudStore.disconnect(this, prov); cloudCache.remove(prov)
                 if (cloudProviderActual == prov) { cloudTracks = emptyList(); cloudLabel = ""; cloudProviderActual = null }
                 toast("${prov.label} desconectado"); refresh()
             }
@@ -6318,7 +6509,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCloudHelp(prov: CloudProvider) {
         val text = when (prov) {
-            CloudProvider.DRIVE -> "Google Drive usa Google Identity Services oficial.\n\nConfiguración única en Google Cloud Console:\n1. Crea un proyecto y activa Google Drive API.\n2. Pantalla de consentimiento OAuth: externa, agrega tu correo como usuario de prueba.\n3. Credenciales → ID de cliente OAuth → Android.\n4. Paquete: com.zakponeck.tumusicflow\n5. Huella SHA-1 de firma: B7:B4:4E:A1:14:84:B5:E2:C7:0A:EE:43:AA:A3:15:8C:72:5A:0D:24\n6. Vuelve aquí e inicia sesión: Google pide tu cuenta y permisos drive.readonly + drive.file para sync de listas. La app nunca ve tu contraseña."
+            CloudProvider.DRIVE -> DriveAuth.ayuda
             CloudProvider.DROPBOX -> "1. dropbox.com/developers/apps → Create app → Scoped access → Full Dropbox.\n2. Permissions: files.metadata.read, files.content.read y files.content.write (sync listas). Submit.\n3. Settings → Redirect URIs agrega:\n${CloudApi.redirectUri(prov)}\n4. Copia la App key y pégala en “ID público de tu app”.\n5. Inicia sesión oficial (PKCE, sin secreto)."
             CloudProvider.ONEDRIVE -> "1. Microsoft Entra → Registros de aplicaciones → Nuevo registro, cuentas personales y organizativas.\n2. Autenticación → Agregar plataforma Android: paquete com.zakponeck.tumusicflow y huella de firma SHA-1 B7:B4:4E:A1:14:84:B5:E2:C7:0A:EE:43:AA:A3:15:8C:72:5A:0D:24\n   Redirect resultante:\n${CloudApi.redirectUri(prov)}\n3. Permisos API delegados: Microsoft Graph Files.ReadWrite y offline_access.\n4. Copia el ID de aplicación (cliente) y pégalo en “ID público de tu app”.\n5. Inicia sesión oficial (PKCE, sin secreto)."
             CloudProvider.BOX -> "1. Box Developer Console → Create Platform App → Custom App → User Authentication (OAuth 2.0).\n2. Configuration → OAuth 2.0 Redirect URI:\n${CloudApi.redirectUri(prov)}\n3. Application Scopes: Read and write all files and folders (sync listas).\n4. Copia Client ID a “ID público” y Client Secret a “Secreto de tu app Box” (Box lo exige; queda cifrado).\n5. Inicia sesión oficial."
@@ -6331,27 +6522,18 @@ class MainActivity : AppCompatActivity() {
     private fun startCloudLogin(prov: CloudProvider) {
         when (prov) {
             CloudProvider.DRIVE -> {
-                val request = AuthorizationRequest.builder()
-                    .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.readonly"), Scope("https://www.googleapis.com/auth/drive.file")))
-                    .build()
-                Identity.getAuthorizationClient(this).authorize(request)
-                    .addOnSuccessListener { result ->
-                        val token = result.accessToken
-                        if (result.hasResolution()) {
-                            val pending = result.pendingIntent
-                            if (pending != null) {
-                                driveAuth.launch(IntentSenderRequest.Builder(pending.intentSender).build())
-                            } else toast("Google Drive: no se pudo abrir el inicio de sesión")
-                        } else if (!token.isNullOrBlank()) {
-                            CloudStore.saveTokens(this, CloudProvider.DRIVE, token, null, 3600)
-                            toast("Google Drive conectado ☁")
-                            loadCloud(CloudProvider.DRIVE)
-                        } else toast("Google Drive no devolvió token")
-                    }
-                    .addOnFailureListener { e ->
-                        toast("Google Drive: ${e.message ?: "revisa la configuración OAuth"}")
-                        showCloudHelp(CloudProvider.DRIVE)
-                    }
+                // Normal: Google Identity oficial. Libre (F-Droid): sin GMS,
+                // DriveAuth explica el límite y sugiere otra nube/WebDAV.
+                DriveAuth.iniciar(
+                    this,
+                    lanzarResolucion = { req -> driveAuth.launch(req) },
+                    onToken = { token ->
+                        CloudStore.saveTokens(this, CloudProvider.DRIVE, token, null, 3600)
+                        toast("Google Drive conectado ☁")
+                        loadCloud(CloudProvider.DRIVE)
+                    },
+                    onError = { msg -> toast(msg); showCloudHelp(CloudProvider.DRIVE) }
+                )
             }
             CloudProvider.WEBDAV -> askWebDavServer()
             else -> {
@@ -6456,9 +6638,16 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun loadCloud(prov: CloudProvider) {
+    private fun loadCloud(prov: CloudProvider, force: Boolean = false) {
         tab = Tab.NUBES; openPlaylist = null; category = null; categoryValue = null
         cloudProviderActual = prov; cloudLabel = prov.label
+        val cached = cloudCache[prov]
+        if (!force && cached != null &&
+            System.currentTimeMillis() - cached.first < 10 * 60_000L) {
+            cloudTracks = cached.second; refresh()
+            toast("${prov.label}: ${cached.second.size} canciones (cache, Actualizar para re-leer) ☁")
+            return
+        }
         refresh()
         toast("Leyendo ${prov.label} ☁")
         Thread {
@@ -6466,6 +6655,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess { tracks ->
+                    cloudCache[prov] = System.currentTimeMillis() to tracks
                     cloudTracks = tracks; cloudLabel = prov.label; cloudProviderActual = prov
                     tab = Tab.NUBES; refresh()
                     toast("${prov.label}: ${tracks.size} canciones ☁")
@@ -7790,6 +7980,16 @@ class MainActivity : AppCompatActivity() {
         val subtitulo: TextView = view.findViewById(R.id.itemSubtitulo)
         val dato: TextView = view.findViewById(R.id.itemDato)
         val portada: ImageView = view.findViewById(R.id.itemPortada)
+        init {
+            // Portada con esquinas redondeadas como el resto de la app.
+            val radio = Diseno.RADIO_PORTADA * view.resources.displayMetrics.density
+            portada.outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, v.width, v.height, radio)
+                }
+            }
+            portada.clipToOutline = true
+        }
     }
 
     private inner class RowAdapter(
@@ -7805,6 +8005,9 @@ class MainActivity : AppCompatActivity() {
         private var cachedPortadas: Boolean = prefs.getBoolean("portadas", true)
         private var cachedEscala: Float = prefs.getFloat("text_scale", 1f)
         private var cachedBold: Boolean = prefs.getBoolean("bold_titles", false)
+        // Typeface una vez por actualizacion, no por fila al hacer scroll.
+        private var cachedTypefaceTitulo: Typeface = appTypeface(cachedBold)
+        private var cachedTypefaceSub: Typeface = appTypeface(false)
 
         fun update(newRows: List<Row>, newState: RowState) {
             items = newRows
@@ -7814,21 +8017,23 @@ class MainActivity : AppCompatActivity() {
             cachedPortadas = prefs.getBoolean("portadas", true)
             cachedEscala = prefs.getFloat("text_scale", 1f)
             cachedBold = prefs.getBoolean("bold_titles", false)
+            cachedTypefaceTitulo = appTypeface(cachedBold)
+            cachedTypefaceSub = appTypeface(false)
             notifyDataSetChanged()
         }
         fun rowAt(position: Int): Row? = items.getOrNull(position)
         override fun getCount() = items.size
-        override fun getItem(position: Int) = items[position]
+        override fun getItem(position: Int) = items.getOrNull(position)
         override fun getItemId(position: Int) = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val view = convertView ?: LayoutInflater.from(this@MainActivity)
                 .inflate(R.layout.item_track, parent, false).also { it.tag = RowHolder(it) }
             val holder = view.tag as? RowHolder ?: RowHolder(view).also { view.tag = it }
-            val row = items[position]
+            val row = items.getOrNull(position) ?: return view
             val p = cachedPalette
-            holder.titulo.apply { text = row.title; setTextColor(p.text); typeface = appTypeface(cachedBold) }
-            holder.subtitulo.apply { text = row.subtitle; setTextColor(p.soft); typeface = appTypeface(false) }
+            holder.titulo.apply { text = row.title; setTextColor(p.text); typeface = cachedTypefaceTitulo }
+            holder.subtitulo.apply { text = row.subtitle; setTextColor(p.soft); typeface = cachedTypefaceSub }
             val track = row.track
             holder.dato.apply {
                 setTextColor(p.soft)

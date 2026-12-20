@@ -1,0 +1,1 @@
+Consistent design across the whole app: one spacing, corner-radius and type scale, visible chips, dialogs that follow your theme and rounded cards. Smoother with large libraries, less battery use, Android Auto with Recents and Favorites, favorite from Wear OS, and a free flavor without Google Play Services for F-Droid (DLNA covers sending to TV).
