@@ -12,7 +12,8 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 40
-        versionName = "1.16.2"
+versionCode = 41
+        versionName = "1.19.0"
     }
 
     // Firma consistente: en Actions llega por secretos (TMF_KEYSTORE_*); sin eso, debug efímero local.
