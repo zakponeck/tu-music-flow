@@ -423,7 +423,7 @@ object PlayerController {
             val mime = when (ext) {
                 "mkv" -> MimeTypes.VIDEO_MATROSKA
                 "webm" -> MimeTypes.VIDEO_WEBM
-                "mov" -> MimeTypes.VIDEO_QUICK_TIME
+                "mov" -> "video/quicktime"
                 "avi" -> MimeTypes.VIDEO_AVI
                 "mp4", "m4v" -> MimeTypes.VIDEO_MP4
                 "wmv" -> "video/x-ms-wmv" // ASF/WMV: Media3 no trae extractor; puede fallar según códec
