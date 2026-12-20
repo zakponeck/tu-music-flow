@@ -1591,13 +1591,25 @@ class MainActivity : AppCompatActivity() {
         sh.show()
     }
 
-    private fun homeSource(): List<Track> {
-        val recents = store.recents()
-        if (recents.isNotEmpty()) { seccionInicio.text = "🕘 Recientes"; return recents }
-        val favs = store.tracks(PlaylistStore.FAVORITES)
-        if (favs.isNotEmpty()) { seccionInicio.text = "⭐ Favoritos"; return favs }
-        seccionInicio.text = "🎵 Tu biblioteca"
-        return library.take(30)
+    /**
+     * Inicio deslizable hacia abajo por secciones:
+     * Recientes → 🔥 Más escuchado → ⭐ Favoritos hasta abajo.
+     * Respeta los interruptores de Personalizar inicio / 🎨 Estilos.
+     */
+    private fun homeRows(): List<Row> {
+        seccionInicio.text = "⬇ Desliza: Más escuchado · Favoritos abajo"
+        val rows = mutableListOf<Row>()
+        fun seccion(icono: String, titulo: String, tracks: List<Track>) {
+            if (tracks.isEmpty()) return
+            rows += Row("$icono $titulo", "${tracks.size} canciones", key = "seccion:$titulo")
+            tracks.forEach { rows += trackRow(it) }
+        }
+        if (prefs.getBoolean("inicio_recientes", true)) seccion("🕘", "Recientes", store.recents().take(15))
+        if (prefs.getBoolean("inicio_mas", true)) seccion("🔥", "Más escuchado", mostPlayed().take(25))
+        // Favoritos siempre hasta abajo del inicio.
+        seccion("⭐", "Favoritos", store.tracks(PlaylistStore.FAVORITES).take(40))
+        if (rows.isEmpty()) seccion("🎵", "Tu biblioteca", library.take(30))
+        return rows
     }
 
     private fun sortedTracks(list: List<Track>): List<Track> {
@@ -1773,7 +1785,7 @@ class MainActivity : AppCompatActivity() {
                 emptyText = "Esta lista está vacía.\nMantén presionada una canción para agregarla."
                 store.tracks(openPlaylist!!).map { trackRow(it) }
             }
-            tab == Tab.INICIO -> homeSource().map { trackRow(it) }
+            tab == Tab.INICIO -> homeRows()
             tab == Tab.BIBLIOTECA -> sortedTracks(library).map { trackRow(it) }
             tab == Tab.RADIO -> {
                 emptyText = "Sin estaciones. Importa un archivo .m3u"
@@ -3660,7 +3672,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.25.0")
+        dlg().setTitle("Tu Music Flow v1.26.0")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\n👑 Creador: Brandon Alberto Mendoza Morales (zakponeck)\n✉ vargvikernes05@gmail.com\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo público: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
