@@ -20,7 +20,12 @@ object M3uParser {
         }
         return buildString {
             append("#EXTM3U\n")
-            files.forEach { (i, f) -> append("#EXTINF:-1,").append(titles[i] ?: f.substringAfterLast('/')).append('\n').append(f).append('\n') }
+            // Sin saltos de linea en titulo/URL: un .pls no debe inyectar entradas M3U extra.
+            files.forEach { (i, f) ->
+                val titulo = (titles[i] ?: f.substringAfterLast('/')).replace('\n', ' ').replace('\r', ' ')
+                val url = f.replace('\n', "").replace('\r', "")
+                if (url.isNotBlank()) append("#EXTINF:-1,").append(titulo).append('\n').append(url).append('\n')
+            }
         }
     }
 

@@ -488,6 +488,8 @@ object PlayerController {
         }
         exo.playbackParameters = PlaybackParameters(speed, pitch)
         exo.skipSilenceEnabled = skipSilenceOn
+        // Si "pausar al terminar" estaba activo y se crea otro reproductor, conservarlo.
+        runCatching { exo.pauseAtEndOfMediaItems = sleepAtEndFlag }
         return exo
     }
 

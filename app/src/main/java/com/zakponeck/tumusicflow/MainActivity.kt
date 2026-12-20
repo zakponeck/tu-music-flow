@@ -627,8 +627,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onResume() {
-        runCatching { contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver) }
-        super.onResume(); handler.post(ticker); updatePlayerUi()
+        super.onResume()
+        if (!mediaObserverRegistrado && (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED)) {
+            mediaObserverRegistrado = runCatching {
+                contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
+                contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
+                true
+            }.getOrDefault(false)
+        }
+        handler.post(ticker); updatePlayerUi()
         if (prefs.getBoolean("agitar", false)) registrarAgitar()
         // Refresca biblioteca si lleva más de 5 min (canciones nuevas/borradas).
         if (lastLibraryLoadMs > 0 && System.currentTimeMillis() - lastLibraryLoadMs > 300_000 &&
@@ -638,7 +647,13 @@ class MainActivity : AppCompatActivity() {
                 PackageManager.PERMISSION_GRANTED)) loadLibrary()
     }
     override fun onPause() {
-        runCatching { contentResolver.unregisterContentObserver(mediaObserver) }
+        handler.removeCallbacks(recargaRunnable)
+        if (mediaObserverRegistrado) {
+            runCatching { contentResolver.unregisterContentObserver(mediaObserver) }
+            mediaObserverRegistrado = false
+        }
+        // La alarma puede abrir sobre la pantalla de bloqueo; no dejarlo activo siempre.
+        runCatching { setShowWhenLocked(false); setTurnScreenOn(false) }
         sensores?.unregisterListener(agitarListener)
         if (::store.isInitialized && escuchaPendienteMs > 0L) {
             store.addListenMs(escuchaPendienteMs); escuchaPendienteMs = 0L
@@ -1231,7 +1246,9 @@ class MainActivity : AppCompatActivity() {
             loadLibrary()
         else audioPermission.launch(permissions)
     }
+    private var cargaBibliotecaGen = 0
     private fun loadLibrary() {
+        val gen = ++cargaBibliotecaGen
         Thread {
             val loaded = runCatching { MusicRepository.loadLocalMusic(this) }.getOrDefault(emptyList())
             val loadedVideos = runCatching { MusicRepository.loadLocalVideos(this) }.getOrDefault(emptyList())
@@ -1245,6 +1262,7 @@ class MainActivity : AppCompatActivity() {
             val minMs = prefs.getInt("duracion_min_s", 0) * 1000L
             val filtradas = loaded.filter { it.folder !in ocultas && (minMs == 0L || it.durationMs == 0L || it.durationMs >= minMs) }
             runOnUiThread {
+                if (gen != cargaBibliotecaGen) return@runOnUiThread
                 if (relinked > 0) toast("Se re-vincularon $relinked canciones de la copia con tus archivos 🔗")
                 library = filtradas; videos = loadedVideos; libraryVersion++; categorySummaryCache.clear(); sortedCacheKey = null; resumenCacheKey = null
                 lastLibraryLoadMs = System.currentTimeMillis()
@@ -4794,6 +4812,10 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- v1.14.0: PiP, saltar intro/final, alarma, resumen, vigilar carpetas ----------
     private var pipVis = mutableMapOf<View, Int>()
+    private var pipMarcoAlto = -1
+    private var pipMarcoMargen = -1
+    private var pipPadding = intArrayOf()
+    private var mediaObserverRegistrado = false
     private var saltoUri: String? = null
     private var saltoFinal = false
 
@@ -4810,20 +4832,35 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!::panelGrande.isInitialized) return
         val marco = findViewById<View>(R.id.marcoVideo) ?: return
         val inner = (panelGrande as? ViewGroup)?.getChildAt(0) as? ViewGroup ?: return
         if (isInPictureInPictureMode) {
-            pipVis.clear()
-            for (i in 0 until inner.childCount) {
-                val v = inner.getChildAt(i)
-                if (v !== marco) { pipVis[v] = v.visibility; v.visibility = View.GONE }
+            if (pipVis.isEmpty()) {
+                pipMarcoAlto = marco.layoutParams.height
+                pipMarcoMargen = (marco.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin ?: 0
+                pipPadding = intArrayOf(inner.paddingLeft, inner.paddingTop, inner.paddingRight, inner.paddingBottom)
+                for (i in 0 until inner.childCount) {
+                    val v = inner.getChildAt(i)
+                    if (v !== marco) { pipVis[v] = v.visibility; v.visibility = View.GONE }
+                }
             }
-            marco.layoutParams = marco.layoutParams.apply { height = window.decorView.height.coerceAtLeast(1) }
+            marco.layoutParams = marco.layoutParams.apply {
+                height = window.decorView.height.coerceAtLeast(1)
+                (this as? ViewGroup.MarginLayoutParams)?.topMargin = 0
+            }
             inner.setPadding(0, 0, 0, 0)
         } else {
             pipVis.forEach { (v, vis) -> v.visibility = vis }; pipVis.clear()
-            marco.layoutParams = marco.layoutParams.apply { height = dp(240) }
-            inner.setPadding(dp(14), dp(6), dp(14), dp(8))
+            marco.layoutParams = marco.layoutParams.apply {
+                height = if (pipMarcoAlto > 0) pipMarcoAlto else dp(240)
+                (this as? ViewGroup.MarginLayoutParams)?.topMargin =
+                    if (pipMarcoMargen >= 0) pipMarcoMargen else dp(14)
+            }
+            if (pipPadding.size == 4) inner.setPadding(pipPadding[0], pipPadding[1], pipPadding[2], pipPadding[3])
+            else inner.setPadding(dp(14), dp(6), dp(14), dp(8))
+            pipMarcoAlto = -1; pipMarcoMargen = -1; pipPadding = intArrayOf()
+            marco.requestLayout(); applyVideoScreenMode()
         }
     }
 
@@ -4843,7 +4880,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAlarm() {
-        val prog = prefs.getLong("alarma_ms", 0L)
+        var prog = prefs.getLong("alarma_ms", 0L)
+        if (prog in 1..System.currentTimeMillis()) {
+            prefs.edit().remove("alarma_ms").apply(); prog = 0L
+        }
         val sh = sheet().title("⏰ Alarma musical", "Suena tu música a la hora que elijas")
         if (prog > System.currentTimeMillis()) {
             sh.item("🔔", "Programada", java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(prog))) {}

@@ -289,3 +289,8 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - Podcast RSS suscripciones/episodios/descarga; nubes sync listas JSON y descarga offline (permisos escritura OAuth al reconectar).
 - Control por voz, temas importar/exportar JSON, estadísticas por mes/año/década desde esta versión.
 - Sin Spotify. Letras nunca se buscan automáticamente ni en internet.
+
+## v1.14.0
+- PiP en video al salir con Home, saltar intro/final en podcast/audiolibros, pausar al terminar la canción.
+- Alarma musical (no sobrevive a reiniciar el teléfono), resumen compartible, importar listas .pls y recarga automática de biblioteca con la app abierta.
+- Fusionado encima de v1.13.1 sin perder sus correcciones. Sin Spotify. Letras solo offline/manual.
