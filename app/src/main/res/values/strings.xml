@@ -23,4 +23,11 @@
     <string name="radio_en_vivo">Radio en vivo</string>
     <string name="notif_canal">Reproducción</string>
     <string name="widget_descripcion">Canción actual y controles de Tu Music Flow</string>
+    <string name="atajo_aleatorio">Aleatorio</string>
+    <string name="atajo_aleatorio_largo">Reproducir todo en aleatorio</string>
+    <string name="atajo_favoritos">Favoritos</string>
+    <string name="atajo_favoritos_largo">Reproducir mis favoritos</string>
+    <string name="atajo_album">Último álbum</string>
+    <string name="atajo_album_largo">Seguir con el último álbum</string>
+    <string name="tile_nombre">Música</string>
 </resources>

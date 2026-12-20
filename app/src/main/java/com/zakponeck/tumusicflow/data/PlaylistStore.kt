@@ -397,6 +397,28 @@ fun recents(): List<Track> {
         val total = prefs.getLong("listen_ms_total", 0L) + ms
         prefs.edit().putLong("listen_ms_total", total)
             .putLong("listen_last_ms", System.currentTimeMillis()).apply()
+        markListenDay()
+    }
+
+    private fun markListenDay() {
+        val today = java.time.LocalDate.now().toString()
+        val days = (prefs.getString("dias_escucha", "") ?: "").split(",").filter { it.isNotBlank() }
+        if (days.lastOrNull() == today) return
+        prefs.edit().putString("dias_escucha", (days + today).takeLast(400).joinToString(",")).apply()
+    }
+
+    /** Días seguidos escuchando: (racha actual, mejor racha). Solo en el teléfono. */
+    fun listenStreak(): Pair<Int, Int> {
+        val set = (prefs.getString("dias_escucha", "") ?: "").split(",").filter { it.isNotBlank() }
+            .mapNotNull { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }.toSortedSet()
+        if (set.isEmpty()) return 0 to 0
+        var d = java.time.LocalDate.now()
+        if (d !in set) d = d.minusDays(1)
+        var current = 0
+        while (d in set) { current++; d = d.minusDays(1) }
+        var best = 0; var run = 0; var prev: java.time.LocalDate? = null
+        for (x in set) { run = if (prev != null && prev.plusDays(1) == x) run + 1 else 1; best = maxOf(best, run); prev = x }
+        return current to best
     }
 
     fun listenMsTotal(): Long = prefs.getLong("listen_ms_total", 0L)

@@ -38,6 +38,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
             <!-- Regreso OAuth Dropbox/Box/pCloud: tumusicflow://oauth/<proveedor> -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -72,6 +73,17 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
+
+        <service
+            android:name=".widget.MusicTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notif_music"
+            android:label="@string/tile_nombre"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".auto.AutoMediaService"
