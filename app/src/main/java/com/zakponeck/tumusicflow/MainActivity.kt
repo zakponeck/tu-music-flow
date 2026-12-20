@@ -1838,7 +1838,7 @@ class MainActivity : AppCompatActivity() {
         if (!track.isRadio && !track.isCloud) sh.item("🏷", "Visor de etiquetas", "Etiquetas incrustadas y valores múltiples") { showTagViewer(track) }
         if (!track.isRadio && !track.isVideo && !track.isCloud) {
             sh.item("🏷", "Editar etiquetas…", "Título, artista, álbum, año y género") { askEditTags(track) }
-            sh.item("🌐", "Buscar datos y carátula en internet", "MusicBrainz · solo al tocar") { buscarDatosOnline(track) }
+            if (prefs.getBoolean("en_linea", false)) sh.item("🌐", "Buscar datos y carátula en internet", "MusicBrainz · solo al tocar") { buscarDatosOnline(track) }
             sh.item("🖼", "Cambiar carátula…", "Imagen de tu teléfono") {
                 pendientePortada = track; pickArtwork.launch(arrayOf("image/*"))
             }
@@ -3516,7 +3516,7 @@ class MainActivity : AppCompatActivity() {
                 prefs.edit().putString(key, values[i]).apply(); showLyricsCustomize()
             }
         }
-        sheet().title("🎤 Estilo de letras", "Solo .lrc offline guardado/importado · nunca busca solo ni en internet")
+        sheet().title("🎤 Estilo de letras", "Solo .lrc guardado/importado · nunca busca solo (internet solo si activas Funciones en línea)")
             .item("🖼", "Mostrar sobre portada/pantalla", "O toca el botón Letras del reproductor",
                 trailing = mapOf("portada" to "Sobre portada", "pantalla" to "Pantalla", "apagada" to "Apagada")[
                     prefs.getString("letras_modo", "portada")] ?: "Sobre portada") {
@@ -3655,6 +3655,8 @@ class MainActivity : AppCompatActivity() {
             .item("🧩", "Packs de iconos", "Clásico, neón, minimal o retro", trailing = prefs.getString("icon_pack", "clasico") ?: "clasico") { showIconTextCustomize() }
             .item("🔠", "Iconos y textos", "Forma, tamaño, etiquetas, fuente y negrita") { showIconTextCustomize() }
             .item("🎤", "Estilo de letras", "Tamaño, color, alineación y fondo") { showLyricsCustomize() }
+            .toggle("📡", "Funciones en línea", "Letras LRCLIB, datos/carátula MusicBrainz y traducción. Apagado: la app no usa internet para esto",
+                checked = prefs.getBoolean("en_linea", false)) { on -> prefs.edit().putBoolean("en_linea", on).apply() }
             .item("🌐", "Idioma / Language", "Español · English", trailing = if (com.zakponeck.tumusicflow.ui.Idioma.en) "English" else "Español") {
                 showChoiceSheet("Idioma / Language", "Los menús y avisos principales cambian; algunas pantallas siguen en español.",
                     listOf("Español", "English"), if (com.zakponeck.tumusicflow.ui.Idioma.en) 1 else 0) { i ->
@@ -4024,7 +4026,7 @@ class MainActivity : AppCompatActivity() {
         val saved = prefs.getString(lyricsKey(track), null)
         if (!saved.isNullOrBlank()) { showLyricsDialog(track, saved, "guardada offline en la app"); return }
         sheet().title("🎤 Letra", "Esta canción no tiene letra guardada")
-            .item("🌐", "Buscar en internet (LRCLIB)", "Solo envía artista, título y duración; la letra queda guardada offline") { buscarLetraOnline(track) }
+            .also { if (prefs.getBoolean("en_linea", false)) it.item("🌐", "Buscar en internet (LRCLIB)", "Solo envía artista, título y duración; la letra queda guardada offline") { buscarLetraOnline(track) } }
             .item("📥", "Importar .lrc", "Un archivo de tu teléfono") { pendienteLetra = track; importLyrics.launch(arrayOf("*/*")) }
             .item("🔎", "Buscar .lrc en teléfono", "Junto al archivo de la canción") { buscarLrcManual(track) }
             .show()
@@ -4155,7 +4157,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage(if (synced) "Letra sincronizada · $source" else "Letra completa · $source")
             .setView(scroll)
             .setNegativeButton("Cerrar", null)
-            .setPositiveButton("🌐 Traducir", null)
+            .apply { if (prefs.getBoolean("en_linea", false)) setPositiveButton("🌐 Traducir", null) }
             .setNeutralButton("Cambiar .lrc") { _, _ ->
                 pendienteLetra = track
                 importLyrics.launch(arrayOf("*/*"))
@@ -4170,7 +4172,7 @@ class MainActivity : AppCompatActivity() {
         }
         dialog.setOnShowListener {
             if (synced) handler.post(updater)
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setOnClickListener { btn ->
+            if (prefs.getBoolean("en_linea", false)) dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setOnClickListener { btn ->
                 if (trad != null) { trad = null; render(); return@setOnClickListener }
                 toast("Traduciendo… (se envía el texto de la letra a MyMemory)")
                 val destino = if (com.zakponeck.tumusicflow.ui.Idioma.en) "en" else "es"
