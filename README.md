@@ -205,3 +205,14 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - **Descripciones de listas:** al crear o mantener presionada una lista; se ven en Listas, viajan en la copia JSON y en la exportación M3U (`#PLAYLIST` / `#DESCRIPTION`).
 - **Visor de etiquetas:** etiquetas incrustadas leídas del archivo con MediaMetadataRetriever, datos faltantes como “sin dato” y vista de valores múltiples separados.
 - Sin Spotify. Actualización encima con la misma firma consistente; listas, favoritos y ajustes se conservan.
+
+## v1.5.0 — Nubes OAuth
+
+- ☰ → **Nubes**: Google Drive, Dropbox, OneDrive, Box, pCloud y
+  WebDAV/Nextcloud, solo lectura, con OAuth oficial en el navegador del
+  proveedor. Sin contraseña en la app y sin Spotify.
+- Tokens cifrados con Android Keystore; desconectar los borra del teléfono.
+- Configuración única por proveedor (registro de app OAuth) en
+  [docs/NUBES-OAUTH.md](docs/NUBES-OAUTH.md). Google Drive no requiere pegar
+  ID en la app; Dropbox/OneDrive/Box/pCloud piden el ID público de tu app.
+- MEGA no incluido: no ofrece OAuth oficial para terceros sin contraseña.

@@ -38,6 +38,20 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Regreso OAuth Dropbox/Box/pCloud: tumusicflow://oauth/<proveedor> -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tumusicflow" android:host="oauth" />
+            </intent-filter>
+            <!-- Regreso OAuth OneDrive/Microsoft: msauth://<paquete>/<huella firma> -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="msauth" android:host="com.zakponeck.tumusicflow" />
+            </intent-filter>
         </activity>
 
         <receiver

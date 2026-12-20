@@ -59,6 +59,12 @@ import com.zakponeck.tumusicflow.data.M3uParser
 import com.zakponeck.tumusicflow.data.MusicRepository
 import com.zakponeck.tumusicflow.data.PlaylistStore
 import com.zakponeck.tumusicflow.data.Track
+import com.zakponeck.tumusicflow.cloud.CloudApi
+import com.zakponeck.tumusicflow.cloud.CloudProvider
+import com.zakponeck.tumusicflow.cloud.CloudStore
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import com.zakponeck.tumusicflow.player.PlaybackService
 import com.zakponeck.tumusicflow.player.Eq10
 import com.zakponeck.tumusicflow.player.PlayerController
@@ -70,7 +76,7 @@ import java.util.Calendar
 import kotlin.random.Random
 
 class MainActivity : AppCompatActivity() {
-    private enum class Tab { INICIO, BIBLIOTECA, CATEGORIAS, LISTAS, RADIO, VIDEOS, BUSCAR, AJUSTES, COLA }
+    private enum class Tab { INICIO, BIBLIOTECA, CATEGORIAS, LISTAS, RADIO, VIDEOS, BUSCAR, AJUSTES, COLA, NUBES }
     private enum class Category(val label: String, val icon: String, val grouped: Boolean) {
         TODAS("Todas las canciones", "🎵", false),
         GENEROS("Géneros", "🎸", true),
@@ -98,6 +104,9 @@ class MainActivity : AppCompatActivity() {
     private var library: List<Track> = emptyList()
     private var radio: List<Track> = emptyList()
     private var videos: List<Track> = emptyList()
+    private var cloudTracks: List<Track> = emptyList()
+    private var cloudLabel: String = ""
+    private var cloudProviderActual: CloudProvider? = null
     private var pantallaCompleta = false
     private var visible: List<Track> = emptyList()
     private var openPlaylist: String? = null
@@ -218,6 +227,7 @@ class MainActivity : AppCompatActivity() {
                     val mergedText = (saved + "\n" + text).trim()
                     prefs.edit().putString("radio_importada_m3u", mergedText).apply()
                     radio = mergedRadio()
+        CloudStore.warmUp(this)
                     tab = Tab.RADIO; openPlaylist = null; refresh()
                     toast("Radio importada y guardada: ${parsed.size} estaciones, ${radio.size} en total 📻")
                 } else toast("Ese archivo no traía estaciones válidas")
@@ -318,6 +328,19 @@ class MainActivity : AppCompatActivity() {
         pendienteArchivo = null; pendienteAccion = ""; pendienteValor = ""
         if (result.resultCode == RESULT_OK && track != null) aplicarRenombrarOMover(track, accion, valor)
         else if (track != null) toast("Android no dio permiso para modificar el archivo")
+    }
+
+    private val driveAuth = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val data = result.data
+        if (result.resultCode != RESULT_OK || data == null) { toast("Google Drive no se conectó"); return@registerForActivityResult }
+        runCatching {
+            val authResult = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data)
+            val token = authResult.accessToken
+            if (token.isNullOrBlank()) error("Google no devolvió token")
+            CloudStore.saveTokens(this, CloudProvider.DRIVE, token, null, 3600)
+            toast("Google Drive conectado ☁")
+            loadCloud(CloudProvider.DRIVE)
+        }.onFailure { toast("Google Drive: ${it.message ?: "no se pudo conectar"}") }
     }
 
     override fun attachBaseContext(newBase: Context) {
@@ -524,6 +547,7 @@ class MainActivity : AppCompatActivity() {
         setupSwipeTabs()
         requestAudioIfNeeded()
         refresh(); updatePlayerUi()
+        handleOAuthIntent(intent)
         prefs.getString("ultimo_crash", null)?.let { crash ->
             prefs.edit().remove("ultimo_crash").apply()
             dlg().setTitle("La app se cerró la vez pasada")
@@ -557,6 +581,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (handleOAuthIntent(intent)) return
         if (PlayerController.current != null) openFullPlayer()
     }
     override fun onDestroy() {
@@ -670,8 +695,37 @@ class MainActivity : AppCompatActivity() {
     }
     private fun playAndOpen(tracks: List<Track>, index: Int) {
         ensureNotificationPermission()
-        PlayerController.playQueue(this, tracks, index)
-        if (prefs.getBoolean("abrir_reproductor_auto", true)) openFullPlayer()
+        val needsCloud = tracks.any { it.isCloud }
+        if (!needsCloud) {
+            PlayerController.playQueue(this, tracks, index)
+            if (prefs.getBoolean("abrir_reproductor_auto", true)) openFullPlayer()
+            return
+        }
+        // Nube: renovar token y resolver enlaces temporales (Dropbox/pCloud)
+        // fuera del hilo principal; cola acotada alrededor de la elegida.
+        toast("Preparando desde la nube ☁")
+        Thread {
+            val result = runCatching {
+                val start = (index - 20).coerceAtLeast(0)
+                val slice = tracks.subList(start, minOf(tracks.size, start + 60))
+                val newIndex = index - start
+                val providers = slice.mapNotNull { CloudApi.providerOf(it) }.distinct()
+                providers.forEach { prov ->
+                    if (prov != CloudProvider.WEBDAV && prov != CloudProvider.PCLOUD) {
+                        CloudApi.freshToken(this, prov)
+                    }
+                }
+                val resolved = slice.map { if (CloudApi.needsResolve(it)) CloudApi.resolvePlayable(this, it) else it }
+                resolved to newIndex
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (resolved, newIndex) ->
+                    PlayerController.playQueue(this, resolved, newIndex)
+                    if (prefs.getBoolean("abrir_reproductor_auto", true)) openFullPlayer()
+                }.onFailure { toast("Nube: ${it.message ?: "no se pudo reproducir"}") }
+            }
+        }.start()
     }
     private fun openFullPlayer() {
         if (PlayerController.current == null) { toast("Elige una canción y luego toca el reproductor para abrirlo en grande 🎵"); return }
@@ -1059,6 +1113,7 @@ class MainActivity : AppCompatActivity() {
                 toast(if (n > 0) "Se quitaron $n siguientes de la cola" else "No hay siguientes que quitar")
                 refresh(); updatePlayerUi()
             }
+            Tab.NUBES -> showClouds()
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
     }
@@ -1083,6 +1138,7 @@ class MainActivity : AppCompatActivity() {
                 toast(if (PlayerController.shuffleUpcoming()) "Siguientes mezcladas 🔀" else "Necesitas al menos 2 siguientes")
                 refresh(); updatePlayerUi()
             }
+            Tab.NUBES -> cloudProviderActual?.let { loadCloud(it) } ?: showClouds()
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
     }
@@ -1250,6 +1306,7 @@ class MainActivity : AppCompatActivity() {
             Tab.LISTAS -> "Buscar lista o canción…"
             Tab.BUSCAR -> "Buscar en todo: pistas, álbumes, artistas…"
             Tab.COLA -> "Buscar en la cola…"
+            Tab.NUBES -> "Buscar en la nube…"
             else -> "Buscar canción, artista o álbum…"
         }
         when (tab) {
@@ -1262,6 +1319,7 @@ class MainActivity : AppCompatActivity() {
             Tab.RADIO -> { btnAccion1.text = "📥 Importar M3U"; btnAccion2.text = "📻 Quitar importadas" }
             Tab.VIDEOS -> { btnAccion1.text = "🎬 ${videos.size} videos"; btnAccion2.text = "📁 Carpetas" }
             Tab.COLA -> { btnAccion1.text = "🧹 Quitar siguientes"; btnAccion2.text = "🔀 Mezclar siguientes" }
+            Tab.NUBES -> { btnAccion1.text = "☁ Cambiar nube"; btnAccion2.text = "🔄 Actualizar" }
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
         }
 
@@ -1291,6 +1349,11 @@ class MainActivity : AppCompatActivity() {
                     Row(name, listOf(desc, "${store.tracks(name).size} canciones · toca para abrir")
                         .filter { it.isNotBlank() }.joinToString(" · "), key = name)
                 }
+            }
+            tab == Tab.NUBES -> {
+                rutaText = "☁ Nubes" + if (cloudLabel.isNotBlank()) " › $cloudLabel · ${cloudTracks.size} canciones" else ""
+                emptyText = "Conecta una nube con OAuth oficial.\nSin contraseña en la app: inicias sesión en la página del proveedor."
+                cloudTracks.map { trackRow(it) }
             }
             tab == Tab.AJUSTES -> { emptyText = ""; emptyList() }
             tab == Tab.COLA -> {
@@ -1465,7 +1528,7 @@ class MainActivity : AppCompatActivity() {
                 refresh(); updatePlayerUi()
             }
         }
-        if (!track.isRadio && !track.isVideo) {
+        if (!track.isRadio && !track.isVideo && !track.isCloud) {
             sh.item("🎤", "Letra local (.lrc)") { showLyrics(track) }
         }
         val currentList = state.openPlaylist
@@ -1475,8 +1538,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         sh.item("ℹ", if (track.isRadio) "Ver datos de la canción" else "Ver datos del archivo") { showTrackData(track) }
-        if (!track.isRadio) sh.item("🏷", "Visor de etiquetas", "Etiquetas incrustadas y valores múltiples") { showTagViewer(track) }
-        if (!track.isRadio && !track.isVideo) {
+        if (!track.isRadio && !track.isCloud) sh.item("🏷", "Visor de etiquetas", "Etiquetas incrustadas y valores múltiples") { showTagViewer(track) }
+        if (!track.isRadio && !track.isVideo && !track.isCloud) {
             sh.item("🏷", "Editar etiquetas…", "Título, artista, álbum, año y género") { askEditTags(track) }
             sh.item("🖼", "Cambiar carátula…", "Imagen de tu teléfono") {
                 pendientePortada = track; pickArtwork.launch(arrayOf("image/*"))
@@ -1488,7 +1551,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        if (!track.isRadio) {
+        if (!track.isRadio && !track.isCloud) {
             sh.divider()
             sh.item("✏", "Renombrar archivo…") { askRenameFile(track) }
             sh.item("📁", "Mover a carpeta…") { askMoveFile(track) }
@@ -2453,6 +2516,7 @@ class MainActivity : AppCompatActivity() {
             .item("⭐", "Listas", "Favoritos y tus listas") { go(Tab.LISTAS) }
             .item("📻", "Radio") { go(Tab.RADIO) }
             .item("🎬", "Videos") { go(Tab.VIDEOS) }
+            .item("☁", "Nubes", "Drive, Dropbox, OneDrive, Box, pCloud, WebDAV") { showClouds() }
             .item("⏭", "Cola siguiente", "${PlayerController.queue.size} canciones") { go(Tab.COLA) }
             .section("Explorar")
             .item("🎸", "Géneros") { goCategory(Category.GENEROS) }
@@ -2756,6 +2820,7 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("Podcast y audiolibros", "Reproducción", "marcadores velocidad pistas largas") { showPodcasts() },
             SettingEntry("Modo coche", "Reproducción", "botones grandes conducir") { showCarMode() },
             SettingEntry("Chromecast", "Reproducción", "enviar television cast") { showCast() },
+            SettingEntry("Nubes", "Datos", "google drive dropbox onedrive box pcloud webdav nextcloud oauth") { showClouds() },
             SettingEntry("Acerca de", "App", "version permisos licencia") { showAbout() }
         )
         val p = palette()
@@ -3817,6 +3882,302 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }.start()
+    }
+
+    // ---------- Nubes OAuth (solo lectura, sin contraseña en la app) ----------
+    private fun showClouds() {
+        val sh = sheet().title("☁ Nubes", "OAuth oficial en el navegador del proveedor · solo lectura")
+        CloudProvider.values().forEach { prov ->
+            val connected = CloudStore.isConnected(this, prov)
+            val clientOk = prov == CloudProvider.DRIVE || prov == CloudProvider.WEBDAV ||
+                CloudStore.clientId(this, prov).isNotBlank()
+            val estado = when {
+                connected -> "Conectado · toca para ver tu música"
+                !clientOk -> "Falta registrar tu app y pegar el ID público"
+                else -> "Toca para iniciar sesión oficial"
+            }
+            sh.item(prov.icon, prov.label, estado) { cloudProviderMenu(prov) }
+        }
+        sh.section("No disponible con OAuth")
+        sh.item("🔐", "MEGA", "Sin OAuth oficial para terceros: pediría correo y contraseña") {
+            dlg().setTitle("MEGA")
+                .setMessage("MEGA no ofrece OAuth oficial para que una app de terceros lea tu biblioteca sin tu contraseña. Su SDK oficial inicia sesión con correo y contraseña y descifra en el cliente.\n\nPor seguridad no lo agregué: Tu Music Flow no te pedirá tu contraseña de MEGA. Alternativas: descargar tus canciones al teléfono o servirlas por WebDAV desde una computadora con MEGAcmd.")
+                .setPositiveButton("Entendido", null).show()
+        }
+        sh.show()
+    }
+
+    private fun cloudProviderMenu(prov: CloudProvider) {
+        val connected = CloudStore.isConnected(this, prov)
+        val sh = sheet().title("${prov.icon} ${prov.label}",
+            if (connected) "Conectado · solo lectura" else "Inicio de sesión oficial, sin contraseña en la app")
+        if (connected) {
+            sh.item("🎵", "Ver mi música", "Listar audios de ${prov.label}") { loadCloud(prov) }
+            sh.item("🔄", "Actualizar lista") { loadCloud(prov) }
+            sh.item("🔌", "Desconectar", "Borra los tokens guardados en este teléfono", danger = true) {
+                CloudStore.disconnect(this, prov)
+                if (cloudProviderActual == prov) { cloudTracks = emptyList(); cloudLabel = ""; cloudProviderActual = null }
+                toast("${prov.label} desconectado"); refresh()
+            }
+        } else {
+            sh.item("🔑", "Iniciar sesión oficial", "Se abre la página de ${prov.label}") { startCloudLogin(prov) }
+        }
+        if (prov != CloudProvider.DRIVE && prov != CloudProvider.WEBDAV) {
+            sh.item("⚙", "ID público de tu app", CloudStore.clientId(this, prov).ifBlank { "Sin configurar" }) {
+                askCloudClientId(prov)
+            }
+        }
+        if (prov == CloudProvider.BOX) {
+            sh.item("🔐", "Secreto de tu app Box", if (CloudStore.secret(this, "box_secret").isNullOrBlank()) "Sin configurar" else "Guardado cifrado") {
+                askBoxSecret()
+            }
+        }
+        sh.item("ℹ", "Cómo configurarlo", "Registro OAuth paso a paso") { showCloudHelp(prov) }
+        sh.show()
+    }
+
+    private fun askCloudClientId(prov: CloudProvider) {
+        val input = EditText(this).apply {
+            setText(CloudStore.clientId(this@MainActivity, prov)); hint = "Client ID / App key público"
+            isSingleLine = true
+        }
+        dlg().setTitle("⚙ ${prov.label}: ID público")
+            .setMessage("Pega solo el identificador público de tu app registrada en ${prov.label}. No es tu contraseña.\n\nRedirect URI a registrar:\n${CloudApi.redirectUri(prov)}")
+            .setView(input)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar") { _, _ ->
+                CloudStore.setClientId(this, prov, input.text.toString())
+                toast("ID guardado. Ahora inicia sesión oficial 🔑")
+                cloudProviderMenu(prov)
+            }.show()
+    }
+
+    private fun askBoxSecret() {
+        val input = EditText(this).apply {
+            hint = "Client secret de tu app Box"; isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        dlg().setTitle("🔐 Secreto de tu app Box")
+            .setMessage("Box exige el secreto de la app registrada para cambiar el código OAuth por token. No es tu contraseña de Box. Queda cifrado con Android Keystore en este teléfono y nunca va al repo.")
+            .setView(input)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar cifrado") { _, _ ->
+                CloudStore.putSecret(this, "box_secret", input.text.toString().trim())
+                toast("Secreto Box guardado cifrado 🔐")
+                cloudProviderMenu(CloudProvider.BOX)
+            }.show()
+    }
+
+    private fun showCloudHelp(prov: CloudProvider) {
+        val text = when (prov) {
+            CloudProvider.DRIVE -> "Google Drive usa Google Identity Services oficial.\n\nConfiguración única en Google Cloud Console:\n1. Crea un proyecto y activa Google Drive API.\n2. Pantalla de consentimiento OAuth: externa, agrega tu correo como usuario de prueba.\n3. Credenciales → ID de cliente OAuth → Android.\n4. Paquete: com.zakponeck.tumusicflow\n5. Huella SHA-1 de firma: B7:B4:4E:A1:14:84:B5:E2:C7:0A:EE:43:AA:A3:15:8C:72:5A:0D:24\n6. Vuelve aquí e inicia sesión: Google pide tu cuenta y permiso de solo lectura (drive.readonly). La app nunca ve tu contraseña."
+            CloudProvider.DROPBOX -> "1. dropbox.com/developers/apps → Create app → Scoped access → Full Dropbox.\n2. Permissions: files.metadata.read y files.content.read. Submit.\n3. Settings → Redirect URIs agrega:\n${CloudApi.redirectUri(prov)}\n4. Copia la App key y pégala en “ID público de tu app”.\n5. Inicia sesión oficial (PKCE, sin secreto)."
+            CloudProvider.ONEDRIVE -> "1. Microsoft Entra → Registros de aplicaciones → Nuevo registro, cuentas personales y organizativas.\n2. Autenticación → Agregar plataforma Android: paquete com.zakponeck.tumusicflow y huella de firma SHA-1 B7:B4:4E:A1:14:84:B5:E2:C7:0A:EE:43:AA:A3:15:8C:72:5A:0D:24\n   Redirect resultante:\n${CloudApi.redirectUri(prov)}\n3. Permisos API delegados: Microsoft Graph Files.Read y offline_access.\n4. Copia el ID de aplicación (cliente) y pégalo en “ID público de tu app”.\n5. Inicia sesión oficial (PKCE, sin secreto)."
+            CloudProvider.BOX -> "1. Box Developer Console → Create Platform App → Custom App → User Authentication (OAuth 2.0).\n2. Configuration → OAuth 2.0 Redirect URI:\n${CloudApi.redirectUri(prov)}\n3. Application Scopes: Read all files and folders.\n4. Copia Client ID a “ID público” y Client Secret a “Secreto de tu app Box” (Box lo exige; queda cifrado).\n5. Inicia sesión oficial."
+            CloudProvider.PCLOUD -> "1. docs.pcloud.com/my_apps → crea tu app.\n2. Redirect URI:\n${CloudApi.redirectUri(prov)}\n3. Copia el Client ID y pégalo en “ID público de tu app”.\n4. Inicia sesión oficial: pCloud devuelve el token a la app, sin contraseña."
+            CloudProvider.WEBDAV -> "Nextcloud: escribe la dirección de tu servidor (https://…) y se abre su Login Flow oficial en el navegador; la app recibe una contraseña de aplicación revocable, nunca tu contraseña principal.\n\nWebDAV genérico: servidor, usuario y contraseña de aplicación/token de tu proveedor (no tu contraseña principal)."
+        }
+        dlg().setTitle("ℹ ${prov.label}").setMessage(text).setPositiveButton("Entendido", null).show()
+    }
+
+    private fun startCloudLogin(prov: CloudProvider) {
+        when (prov) {
+            CloudProvider.DRIVE -> {
+                val request = AuthorizationRequest.builder()
+                    .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.readonly")))
+                    .build()
+                Identity.getAuthorizationClient(this).authorize(request)
+                    .addOnSuccessListener { result ->
+                        val token = result.accessToken
+                        if (result.hasResolution()) {
+                            val pending = result.pendingIntent
+                            if (pending != null) {
+                                driveAuth.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+                            } else toast("Google Drive: no se pudo abrir el inicio de sesión")
+                        } else if (!token.isNullOrBlank()) {
+                            CloudStore.saveTokens(this, CloudProvider.DRIVE, token, null, 3600)
+                            toast("Google Drive conectado ☁")
+                            loadCloud(CloudProvider.DRIVE)
+                        } else toast("Google Drive no devolvió token")
+                    }
+                    .addOnFailureListener { e ->
+                        toast("Google Drive: ${e.message ?: "revisa la configuración OAuth"}")
+                        showCloudHelp(CloudProvider.DRIVE)
+                    }
+            }
+            CloudProvider.WEBDAV -> askWebDavServer()
+            else -> {
+                if (CloudStore.clientId(this, prov).isBlank()) {
+                    toast("Primero pega el ID público de tu app ${prov.label}")
+                    askCloudClientId(prov)
+                    return
+                }
+                val verifier = CloudApi.newVerifier()
+                val state = CloudApi.newState()
+                CloudStore.putPlain(this, "oauth_verifier_${prov.id}", verifier)
+                CloudStore.putPlain(this, "oauth_state_${prov.id}", state)
+                val url = CloudApi.authorizeUrl(this, prov, verifier, state)
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }.onFailure { toast("No se pudo abrir el navegador") }
+            }
+        }
+    }
+
+    private fun askWebDavServer() {
+        val input = EditText(this).apply {
+            setText(CloudStore.plain(this@MainActivity, "webdav_server").orEmpty())
+            hint = "https://tu-nextcloud.example.com"; isSingleLine = true
+        }
+        dlg().setTitle("🌐 WebDAV / Nextcloud")
+            .setMessage("Nextcloud: solo la dirección del servidor; el inicio de sesión oficial se abre en tu navegador.\n\nWebDAV genérico: escribe la URL completa de la carpeta WebDAV y luego usuario + contraseña de aplicación/token.")
+            .setView(input)
+            .setNegativeButton("Cancelar", null)
+            .setNeutralButton("WebDAV genérico") { _, _ -> askWebDavGeneric(input.text.toString().trim()) }
+            .setPositiveButton("Nextcloud oficial") { _, _ ->
+                val server = input.text.toString().trim().trimEnd('/')
+                if (!server.startsWith("https://")) { toast("Escribe la dirección https de tu Nextcloud"); return@setPositiveButton }
+                CloudStore.putPlain(this, "webdav_server", server)
+                startNextcloudLogin(server)
+            }.show()
+    }
+
+    private fun askWebDavGeneric(baseInput: String) {
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val base = EditText(this).apply { setText(baseInput); hint = "URL WebDAV https://…/remote.php/dav/files/USUARIO"; isSingleLine = true }
+        val user = EditText(this).apply { hint = "Usuario"; isSingleLine = true }
+        val pass = EditText(this).apply {
+            hint = "Contraseña de aplicación / token (no la principal)"; isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        col.addView(base); col.addView(user); col.addView(pass)
+        dlg().setTitle("🌐 WebDAV genérico").setView(col)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar y listar") { _, _ ->
+                val b = base.text.toString().trim().trimEnd('/')
+                if (!b.startsWith("https://") || user.text.isBlank() || pass.text.isBlank()) {
+                    toast("Falta URL https, usuario o contraseña de aplicación"); return@setPositiveButton
+                }
+                CloudStore.putPlain(this, "webdav_base", b)
+                CloudStore.putPlain(this, "webdav_user", user.text.toString().trim())
+                CloudStore.putSecret(this, "webdav_pass", pass.text.toString())
+                CloudStore.saveTokens(this, CloudProvider.WEBDAV, "webdav", null, 0)
+                loadCloud(CloudProvider.WEBDAV)
+            }.show()
+    }
+
+    private fun startNextcloudLogin(server: String) {
+        toast("Abriendo inicio de sesión Nextcloud 🌐")
+        Thread {
+            val result = runCatching {
+                val resp = CloudApi.request("$server/index.php/login/v2", "POST",
+                    headers = mapOf("OCS-APIRequest" to "true"))
+                if (resp.code !in 200..299) error("Nextcloud respondió HTTP ${resp.code}")
+                val obj = org.json.JSONObject(resp.body)
+                val poll = obj.getJSONObject("poll")
+                val loginUrl = obj.getString("login")
+                val endpoint = poll.getString("endpoint")
+                val token = poll.getString("token")
+                runOnUiThread {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(loginUrl))) }
+                }
+                val deadline = System.currentTimeMillis() + 20 * 60_000L
+                var done: org.json.JSONObject? = null
+                while (System.currentTimeMillis() < deadline && done == null) {
+                    Thread.sleep(3000)
+                    val pollResp = CloudApi.request(endpoint, "POST", formBody = mapOf("token" to token))
+                    if (pollResp.code in 200..299) done = org.json.JSONObject(pollResp.body)
+                }
+                val final = done ?: error("Nextcloud tardó demasiado; intenta de nuevo")
+                val srv = final.optString("server").ifBlank { server }.trimEnd('/')
+                val loginName = final.optString("loginName")
+                val appPassword = final.optString("appPassword")
+                if (loginName.isBlank() || appPassword.isBlank()) error("Nextcloud no devolvió credenciales de aplicación")
+                CloudStore.putPlain(this, "webdav_base", "$srv/remote.php/dav/files/${Uri.encode(loginName)}")
+                CloudStore.putPlain(this, "webdav_user", loginName)
+                CloudStore.putSecret(this, "webdav_pass", appPassword)
+                CloudStore.saveTokens(this, CloudProvider.WEBDAV, "nextcloud", null, 0)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { toast("Nextcloud conectado 🌐"); loadCloud(CloudProvider.WEBDAV) }
+                    .onFailure { toast("Nextcloud: ${it.message ?: "no se pudo conectar"}") }
+            }
+        }.start()
+    }
+
+    private fun loadCloud(prov: CloudProvider) {
+        tab = Tab.NUBES; openPlaylist = null; category = null; categoryValue = null
+        cloudProviderActual = prov; cloudLabel = prov.label
+        refresh()
+        toast("Leyendo ${prov.label} ☁")
+        Thread {
+            val result = runCatching { CloudApi.list(this, prov) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { tracks ->
+                    cloudTracks = tracks; cloudLabel = prov.label; cloudProviderActual = prov
+                    tab = Tab.NUBES; refresh()
+                    toast("${prov.label}: ${tracks.size} canciones ☁")
+                }.onFailure { e ->
+                    toast("${prov.label}: ${e.message ?: "no se pudo leer"}")
+                    if (!CloudStore.isConnected(this, prov)) cloudProviderMenu(prov)
+                }
+            }
+        }.start()
+    }
+
+    /** Regreso del navegador OAuth: tumusicflow://oauth/<prov> o msauth://… */
+    private fun handleOAuthIntent(intent: Intent?): Boolean {
+        val data = intent?.data ?: return false
+        val prov: CloudProvider = when {
+            data.scheme == "msauth" -> CloudProvider.ONEDRIVE
+            data.scheme == "tumusicflow" && data.host == "oauth" ->
+                CloudProvider.values().firstOrNull { it.id == data.pathSegments.firstOrNull() } ?: return false
+            else -> return false
+        }
+        val expectedState = CloudStore.plain(this, "oauth_state_${prov.id}")
+        val params = mutableMapOf<String, String>()
+        data.queryParameterNames.forEach { params[it] = data.getQueryParameter(it).orEmpty() }
+        data.fragment?.split("&")?.forEach { pair ->
+            val kv = pair.split("=", limit = 2)
+            if (kv.size == 2) params[Uri.decode(kv[0])] = Uri.decode(kv[1])
+        }
+        if (!expectedState.isNullOrBlank() && params["state"] != expectedState) {
+            toast("${prov.label}: regreso OAuth no válido"); return true
+        }
+        CloudStore.putPlain(this, "oauth_state_${prov.id}", null)
+        val error = params["error"]
+        if (!error.isNullOrBlank()) {
+            toast("${prov.label}: ${params["error_description"] ?: error}"); return true
+        }
+        if (prov == CloudProvider.PCLOUD) {
+            val token = params["access_token"]
+            if (token.isNullOrBlank()) { toast("pCloud no devolvió token"); return true }
+            val host = params["hostname"]?.takeIf { it.isNotBlank() }
+                ?: if (params["locationid"] == "2") "eapi.pcloud.com" else "api.pcloud.com"
+            CloudStore.putPlain(this, "pcloud_host", host)
+            CloudStore.saveTokens(this, prov, token, null, 0)
+            toast("pCloud conectado ☁")
+            loadCloud(prov)
+            return true
+        }
+        val code = params["code"]
+        if (code.isNullOrBlank()) { toast("${prov.label} no devolvió código OAuth"); return true }
+        val verifier = CloudStore.plain(this, "oauth_verifier_${prov.id}").orEmpty()
+        CloudStore.putPlain(this, "oauth_verifier_${prov.id}", null)
+        toast("Conectando ${prov.label} ☁")
+        Thread {
+            val result = runCatching { CloudApi.exchangeCode(this, prov, code, verifier) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { toast("${prov.label} conectado ☁"); loadCloud(prov) }
+                    .onFailure { toast("${prov.label}: ${it.message ?: "no se pudo conectar"}") }
+            }
+        }.start()
+        return true
     }
 
     private fun showCast() {

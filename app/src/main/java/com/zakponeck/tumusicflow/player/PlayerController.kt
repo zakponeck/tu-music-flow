@@ -24,6 +24,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.ExoPlayer
 import com.zakponeck.tumusicflow.data.Track
+import com.zakponeck.tumusicflow.cloud.CloudStore
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -382,7 +388,18 @@ object PlayerController {
                     .setAudioProcessors(arrayOf(EqProcessor()))
                     .build()
         }
+        // Nubes: la cabecera OAuth/Basic se agrega solo si la URL es del
+        // proveedor dueño; radio y archivos locales nunca reciben tokens.
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("TuMusicFlow/1.5.0 (Android)")
+            .setAllowCrossProtocolRedirects(true)
+        val dataSourceFactory = ResolvingDataSource.Factory(DefaultDataSource.Factory(app, httpFactory)) { spec: DataSpec ->
+            val header = CloudStore.headerForUri(app, spec.uri.toString())
+            if (header == null) spec else spec.buildUpon()
+                .setHttpRequestHeaders(spec.httpRequestHeaders + header).build()
+        }
         val exo = ExoPlayer.Builder(app, factory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(app).setDataSourceFactory(dataSourceFactory))
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()

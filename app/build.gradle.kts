@@ -11,8 +11,8 @@ android {
         applicationId = "com.zakponeck.tumusicflow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.4.0"
+        versionCode = 28
+        versionName = "1.5.0"
     }
 
     // Firma consistente: en Actions llega por secretos (TMF_KEYSTORE_*); sin eso, debug efímero local.
@@ -67,4 +67,7 @@ dependencies {
     // Chromecast Cast SDK (gratis, receptor por defecto) + botón Cast
     implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
     implementation("androidx.mediarouter:mediarouter:1.7.0")
+    implementation("androidx.media3:media3-datasource:1.5.1") // cabeceras OAuth solo al proveedor (Apache-2.0)
+    // Google Identity Services: autorización oficial Drive sin contraseña en la app
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
 }

@@ -34,7 +34,7 @@ object ArtworkLoader {
 
     fun load(context: Context, track: Track?, view: ImageView, sizePx: Int = 192) {
         view.setImageResource(R.drawable.ic_portada)
-        if (track == null || track.isRadio) { view.tag = null; return }
+        if (track == null || track.isRadio || track.isCloud) { view.tag = null; return }
         // Clave por URI de pista: artworkUri puede venir vacío y compartir
         // clave entre canciones mostraba portada ajena o placeholder atorado.
         val key = track.uri + "@" + sizePx

@@ -21,10 +21,15 @@ data class Track(
     val width: Int = 0,
     val height: Int = 0,
     val composer: String = "",
-    val fileName: String = ""
+    val fileName: String = "",
+    val cloudProvider: String = ""
 ) {
+    val isCloud: Boolean get() = cloudProvider.isNotBlank() || uri.startsWith("tmf-dropbox://") ||
+        uri.startsWith("tmf-pcloud://") || uri.contains("googleapis.com/drive/") ||
+        uri.contains("graph.microsoft.com/") || uri.contains("api.box.com/")
     val isFlac: Boolean get() = mimeType.contains("flac", true) || uri.endsWith(".flac", true)
     val formatLabel: String get() = when {
+        isCloud -> fileName.substringAfterLast('.', "").uppercase().ifBlank { "Nube" }
         isRadio -> "Radio"
         isVideo -> {
             val ext = fileName.substringAfterLast('.', "").uppercase()
@@ -44,6 +49,7 @@ data class Track(
         else -> "Audio"
     }
     val subtitle: String get() = when {
+        isCloud -> listOf("☁ ${artist.ifBlank { "Nube" }}", album, formatLabel).filter { it.isNotBlank() }.joinToString(" · ")
         isRadio -> "📻 Radio en vivo"
         isVideo -> listOf("🎬 Video", formatLabel,
             if (width > 0 && height > 0) "${width}x${height}" else "",
@@ -52,6 +58,6 @@ data class Track(
         artist.isNotBlank() -> artist + if (isFlac) " · FLAC" else ""
         else -> "Artista desconocido" + if (isFlac) " · FLAC" else ""
     }
-    val artworkUri: String get() = if (!isRadio && albumId > 0)
+    val artworkUri: String get() = if (!isRadio && !isCloud && albumId > 0)
         "content://media/external/audio/albumart/$albumId" else uri
 }
