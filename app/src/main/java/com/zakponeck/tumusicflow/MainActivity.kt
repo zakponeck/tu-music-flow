@@ -4561,6 +4561,11 @@ class MainActivity : AppCompatActivity() {
         listasInteligentes().forEach { (icono, nombre, lista) ->
             sh.item(icono, nombre, if (lista.isEmpty()) "Sin canciones por ahora" else "${lista.size} canciones · toca para reproducir") {
                 if (lista.isEmpty()) toast("Todavía no hay canciones para esta lista") else playAndOpen(lista, 0)
+            }
+        }
+        sh.show()
+    }
+
     // ---------- v1.12.0: calificaciones, etiquetas, carpetas ocultas, sensores ----------
     @Volatile private var carpetasConocidas: List<String> = emptyList()
     private var ultimoSonandoMs = 0L
