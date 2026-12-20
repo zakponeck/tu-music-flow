@@ -584,7 +584,7 @@ class MainActivity : AppCompatActivity() {
                 lastRecentUri = cur.uri; if (!cur.isVideo) { store.addRecent(cur); store.incrementPlay(cur) }
                 if (tab == Tab.INICIO) refresh()
             }
-            applyGenreEq(cur)
+            applyTrackEq(cur)
             maybeAttachSavedSubtitle(cur)
             applyEqualizerSettings()
             saveLastQueue()
@@ -1820,6 +1820,7 @@ class MainActivity : AppCompatActivity() {
             val nota = calificaciones().optInt(track.uri, 0)
             sh.item("★", "Calificar", if (nota == 0) "Sin calificar" else "★".repeat(nota)) { showRateSheet(track) }
             sh.item("🏷", "Etiquetas…", etiquetasDe(track).joinToString(", ").ifBlank { "Gym, Coche, Dormir…" }) { showTagSheet(track) }
+            sh.item("🎚", "EQ para esta canción", eqCancionLabel(track)) { showSongEq(track) }
             if (track.folder.isNotBlank()) sh.item("🙈", "Ocultar la carpeta «${track.folder}»", "Deja de salir en tu biblioteca") {
                 val set = (prefs.getStringSet("carpetas_ocultas", emptySet()) ?: emptySet()).toMutableSet(); set += track.folder
                 prefs.edit().putStringSet("carpetas_ocultas", set).apply(); loadLibrary(); toast("Carpeta oculta. Se quita en Ajustes → Carpetas ocultas")
@@ -2190,6 +2191,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadEq10() {
+        if (prefs.getBoolean("eq_override_on", false)) restoreEqBase()
         Eq10.setProtect(prefs.getBoolean("eq10_protect", true))
         Eq10.set(prefs.getBoolean("eq10_on", false), prefs.getFloat("eq10_pre", 0f), eq10Gains())
         Eq10.setParametric(parametricBands())
@@ -2207,6 +2209,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveEq10(on: Boolean, pre: Float, g: FloatArray, preset: String?) {
+        // Cambio manual (o perfil de audífonos): pasa a ser tu EQ base y ya no
+        // se restaura el anterior al cambiar de canción.
+        if (prefs.getBoolean("eq_override_on", false)) {
+            prefs.edit().putBoolean("eq_override_on", false).remove("eq_override_uri").apply()
+        }
         prefs.edit().putBoolean("eq10_on", on).putFloat("eq10_pre", pre)
             .putString("eq10_gains", g.joinToString(",") { "%.1f".format(java.util.Locale.US, it) })
             .apply {
@@ -3094,6 +3101,8 @@ class MainActivity : AppCompatActivity() {
             MenuEntry("📊", "Estadísticas de escucha") { showStats() })),
         Triple("🎚", "Sonido y reproducción", listOf(
             MenuEntry("🎚", "Ecualizador y efectos") { showEqualizer() },
+            MenuEntry("🎵", "EQ por canción", "Preset o curva propia por canción") { showSongEqList() },
+            MenuEntry("📻", "Scrobble Last.fm", "Opcional, con tu cuenta") { showLastFm() },
             MenuEntry("▶", "Reproducción", "Crossfade, velocidad, fundidos") { showPlaybackSettings() },
             MenuEntry("🌙", "Temporizador de sueño") { showSleepTimer() },
             MenuEntry("🔁", "Repetir un tramo (A–B)") { showAB() },
@@ -3476,6 +3485,9 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("Reproducción", "Sonido", "crossfade velocidad fundidos replaygain") { showPlaybackSettings() },
             SettingEntry("Ecualizador y efectos", "Sonido", "bandas graves espacial reverb") { showEqualizer() },
             SettingEntry("Ecualizador por género", "Sonido", "preset genero automatico") { showGenreEq() },
+            SettingEntry("Ecualizador por canción", "Sonido", "eq cancion preset curva propia") { showSongEqList() },
+            SettingEntry("Scrobble Last.fm", "Datos", "lastfm scrobble cuenta api") { showLastFm() },
+            SettingEntry("Scrobble ListenBrainz", "Datos", "listenbrainz scrobble token") { showListenBrainz() },
             SettingEntry("Temporizador de sueño", "Reproducción", "dormir pausa volumen") { showSleepTimer() },
             SettingEntry("Copia de seguridad", "Datos", "exportar importar json m3u listas descripciones") { showBackup() },
             SettingEntry("Almacenamiento", "Datos", "cache tamaño canciones videos") { showStorage() },
@@ -3972,6 +3984,9 @@ class MainActivity : AppCompatActivity() {
             }
             .item("📡", "Scrobble (ListenBrainz)", "Envía lo que escuchas a tu cuenta, si quieres",
                 trailing = if (prefs.getBoolean("lb_on", false)) "Activo" else "Apagado") { showListenBrainz() }
+            .item("📻", "Scrobble (Last.fm)", "Opcional · autorizas en last.fm, sin contraseña en la app",
+                trailing = if (prefs.getBoolean("lastfm_on", false) &&
+                    !prefs.getString("lastfm_session_secret", "").isNullOrBlank()) "Activo" else "Apagado") { showLastFm() }
             .item("🙈", "Carpetas ocultas", "Ignora notas de voz, WhatsApp, tonos…",
                 trailing = (prefs.getStringSet("carpetas_ocultas", emptySet())?.size ?: 0).let { if (it == 0) "Ninguna" else "$it" }) { showHiddenFolders() }
             .item("⏱", "Ignorar audios cortos", "No mostrar audios de menos de cierta duración",
@@ -4051,6 +4066,8 @@ class MainActivity : AppCompatActivity() {
             .item("▶", "Reproducción", "Crossfade, velocidad, fundidos") { showPlaybackSettings() }
             .item("🎚", "Ecualizador por género", null,
                 trailing = if (prefs.getBoolean("eq_genero_on", false)) "Activado" else "Apagado") { showGenreEq() }
+            .item("🎵", "Ecualizador por canción", "Manten presionada una canción para asignarlo",
+                trailing = if (prefs.getBoolean("eq_cancion_on", true)) "Activado" else "Apagado") { showSongEqList() }
             .section("Mantenimiento")
             .item("🔄", "Refrescar biblioteca") { loadLibrary(); toast("Refrescando biblioteca 🔄") }
             .item("🧹", "Borrar caché", "Tus listas, favoritos y ajustes no se borran") { askClearCache() }
@@ -4171,20 +4188,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------- scrobble a ListenBrainz (opcional, solo con tu token) ----------
+    // ---------- scrobble ListenBrainz + Last.fm (opcional, solo con tu cuenta) ----------
     private var scrobUri: String? = null
     private var scrobMs = 0L
     private var scrobSent = false
     private var scrobStart = 0L
+    private var nowPlayingUri: String? = null
+
+    private fun lastFmReady(): Boolean = prefs.getBoolean("lastfm_on", false) &&
+        !prefs.getString("lastfm_api_key", "").isNullOrBlank() &&
+        !prefs.getString("lastfm_shared_secret", "").isNullOrBlank() &&
+        !prefs.getString("lastfm_session_secret", "").isNullOrBlank()
 
     private fun scrobbleTick() {
-        if (!prefs.getBoolean("lb_on", false)) return
+        val lb = prefs.getBoolean("lb_on", false)
+        val lfm = lastFmReady()
+        if (!lb && !lfm) return
         val t = PlayerController.current ?: return
         if (t.isRadio || t.isVideo || t.artist.isBlank()) return
-        if (t.uri != scrobUri) { scrobUri = t.uri; scrobMs = 0L; scrobSent = false; scrobStart = System.currentTimeMillis() / 1000 }
+        if (t.uri != scrobUri) {
+            scrobUri = t.uri; scrobMs = 0L; scrobSent = false
+            scrobStart = System.currentTimeMillis() / 1000
+            if (lfm && nowPlayingUri != t.uri) { nowPlayingUri = t.uri; enviarLastFmNowPlaying(t) }
+        }
         scrobMs += 500L
+        // Regla Last.fm/ListenBrainz: mitad de la canción o 4 minutos, mínimo 30 s.
         val need = if (t.durationMs > 0) minOf(t.durationMs / 2, 240_000L).coerceAtLeast(30_000L) else 60_000L
-        if (!scrobSent && scrobMs >= need) { scrobSent = true; enviarListen(t, scrobStart) }
+        if (!scrobSent && scrobMs >= need) {
+            scrobSent = true
+            if (lb) enviarListen(t, scrobStart)
+            if (lfm) enviarLastFmScrobble(t, scrobStart)
+        }
     }
 
     private fun enviarListen(t: Track, ts: Long) {
@@ -4229,6 +4263,198 @@ class MainActivity : AppCompatActivity() {
             }
             .setNeutralButton("Desactivar") { _, _ -> prefs.edit().putBoolean("lb_on", false).apply(); toast("Scrobble apagado") }
             .setNegativeButton("Cancelar", null).show()
+    }
+
+    // ----- Last.fm: API key/secret propios del usuario (last.fm/api/account/create),
+    // autorización en el navegador de last.fm; la contraseña nunca entra a la app.
+    // La clave de sesión y el secret quedan solo en el teléfono y fuera de copia/sync.
+    private fun lastFmSign(params: Map<String, String>, secret: String): String {
+        val base = params.toSortedMap().entries.joinToString("") { it.key + it.value } + secret
+        val md = java.security.MessageDigest.getInstance("MD5")
+        return md.digest(base.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
+
+    /** POST firmado a ws.audioscrobbler.com; devuelve JSON o null. Solo en hilo de fondo. */
+    private fun lastFmPost(params: Map<String, String>): org.json.JSONObject? {
+        val key = prefs.getString("lastfm_api_key", "")?.trim().orEmpty()
+        val secret = prefs.getString("lastfm_shared_secret", "")?.trim().orEmpty()
+        if (key.isBlank() || secret.isBlank()) return null
+        val all = params.toMutableMap()
+        all["api_key"] = key
+        all["api_sig"] = lastFmSign(all, secret)
+        all["format"] = "json"
+        return runCatching {
+            val c = java.net.URL("https://ws.audioscrobbler.com/2.0/").openConnection() as java.net.HttpURLConnection
+            c.requestMethod = "POST"; c.connectTimeout = 10000; c.readTimeout = 10000; c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            c.setRequestProperty("User-Agent", "TuMusicFlow/1.21")
+            val body = all.entries.joinToString("&") {
+                java.net.URLEncoder.encode(it.key, "UTF-8") + "=" + java.net.URLEncoder.encode(it.value, "UTF-8")
+            }
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val stream = if (c.responseCode in 200..299) c.inputStream else c.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText().take(200_000) }.orEmpty()
+            c.disconnect()
+            if (text.isBlank()) null else org.json.JSONObject(text)
+        }.getOrNull()
+    }
+
+    private fun enviarLastFmNowPlaying(t: Track) {
+        val sk = prefs.getString("lastfm_session_secret", "")?.trim().orEmpty()
+        if (sk.isBlank()) return
+        Thread {
+            val p = mutableMapOf("method" to "track.updateNowPlaying", "sk" to sk,
+                "artist" to t.artist, "track" to t.title)
+            if (t.album.isNotBlank()) p["album"] = t.album
+            if (t.durationMs > 0) p["duration"] = (t.durationMs / 1000).toString()
+            lastFmPost(p)
+        }.start()
+    }
+
+    private fun enviarLastFmScrobble(t: Track, ts: Long) {
+        val nuevo = org.json.JSONObject().put("artist", t.artist).put("track", t.title)
+            .put("album", t.album).put("ts", ts).put("duration", t.durationMs / 1000)
+        Thread {
+            val lista = mutableListOf<org.json.JSONObject>()
+            runCatching { org.json.JSONArray(prefs.getString("lastfm_pendientes", "[]")) }.getOrNull()?.let { a ->
+                for (i in 0 until a.length()) a.optJSONObject(i)?.let { lista += it }
+            }
+            lista += nuevo
+            val sk = prefs.getString("lastfm_session_secret", "")?.trim().orEmpty()
+            var enviados = 0
+            if (sk.isNotBlank()) {
+                // Last.fm acepta hasta 50 scrobbles por petición.
+                for (lote in lista.chunked(50)) {
+                    val p = mutableMapOf("method" to "track.scrobble", "sk" to sk)
+                    lote.forEachIndexed { i, o ->
+                        p["artist[$i]"] = o.optString("artist")
+                        p["track[$i]"] = o.optString("track")
+                        p["timestamp[$i]"] = o.optLong("ts").toString()
+                        if (o.optString("album").isNotBlank()) p["album[$i]"] = o.optString("album")
+                        if (o.optLong("duration") > 0) p["duration[$i]"] = o.optLong("duration").toString()
+                    }
+                    val r = lastFmPost(p)
+                    if (r != null && !r.has("error")) enviados += lote.size else break
+                }
+            }
+            val quedan = lista.drop(enviados).takeLast(200)
+            val arr = org.json.JSONArray(); quedan.forEach { arr.put(it) }
+            prefs.edit().putString("lastfm_pendientes", arr.toString()).apply()
+        }.start()
+    }
+
+    private fun showLastFm() {
+        val p = palette()
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        fun campo(hint: String, valor: String?, secreto: Boolean = false) = android.widget.EditText(this).apply {
+            this.hint = hint; setSingleLine(); setText(valor ?: "")
+            if (secreto) inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(p.text); setHintTextColor(p.soft)
+        }
+        val fKey = campo("API key de tu app en Last.fm", prefs.getString("lastfm_api_key", ""))
+        val fSecret = campo("Shared secret de tu app", prefs.getString("lastfm_shared_secret", ""), secreto = true)
+        val usuario = prefs.getString("lastfm_user", "").orEmpty()
+        val pendientes = runCatching {
+            org.json.JSONArray(prefs.getString("lastfm_pendientes", "[]")).length()
+        }.getOrDefault(0)
+        val estado = TextView(this).apply {
+            text = when {
+                lastFmReady() -> "Activo${if (usuario.isNotBlank()) " como $usuario" else ""}" +
+                    if (pendientes > 0) " · $pendientes scrobble(s) en espera" else ""
+                !prefs.getString("lastfm_session_secret", "").isNullOrBlank() -> "Sesión guardada, scrobble apagado"
+                !prefs.getString("lastfm_auth_token", "").isNullOrBlank() ->
+                    "Autorización empezada: aprueba en last.fm y toca «Ya autoricé»"
+                else -> "Sin conectar"
+            }
+            setTextColor(p.soft); textSize = 13f; setPadding(0, dp(8), 0, dp(4))
+        }
+        col.addView(estado); col.addView(fKey); col.addView(fSecret)
+        col.addView(TextView(this).apply {
+            text = "Last.fm pide una API key propia (gratis, sin tarjeta): last.fm/api/account/create. " +
+                "Pega aquí key y secret, toca «Autorizar en last.fm» y aprueba en tu navegador; " +
+                "tu contraseña nunca entra a la app. Key, secret y sesión quedan solo en este " +
+                "teléfono y fuera de la copia/sync. Solo se envía artista, título, álbum y hora."
+            setTextColor(p.soft); textSize = 12f; setPadding(0, dp(8), 0, dp(4))
+        })
+        fun guardarCampos(): Boolean {
+            val k = fKey.text.toString().trim(); val sec = fSecret.text.toString().trim()
+            if (k.isBlank() || sec.isBlank()) { toast("Pega API key y shared secret primero"); return false }
+            prefs.edit().putString("lastfm_api_key", k).putString("lastfm_shared_secret", sec).apply()
+            return true
+        }
+        val dlgRef = arrayOfNulls<AlertDialog>(1)
+        fun boton(texto: String, accion: () -> Unit) = Button(this).apply {
+            text = texto; textSize = 13f; setBackgroundResource(R.drawable.bg_chip)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(p.surface); setTextColor(p.text)
+            setOnClickListener { accion() }
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)).apply { topMargin = dp(8) }
+        }
+        col.addView(boton("1 · Autorizar en last.fm") {
+            if (!guardarCampos()) return@boton
+            toast("Pidiendo autorización a Last.fm…")
+            Thread {
+                val r = lastFmPost(mapOf("method" to "auth.getToken"))
+                val token = r?.optString("token").orEmpty()
+                runOnUiThread {
+                    if (token.isBlank()) {
+                        toast("Last.fm no dio token: revisa key/secret" +
+                            (r?.optString("message")?.let { " ($it)" } ?: ""))
+                    } else {
+                        prefs.edit().putString("lastfm_auth_token", token).apply()
+                        val url = "https://www.last.fm/api/auth/?api_key=" +
+                            java.net.URLEncoder.encode(prefs.getString("lastfm_api_key", ""), "UTF-8") +
+                            "&token=" + java.net.URLEncoder.encode(token, "UTF-8")
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            .onFailure { toast("No pude abrir el navegador") }
+                        toast("Aprueba en last.fm y vuelve: toca «2 · Ya autoricé»")
+                    }
+                }
+            }.start()
+        })
+        col.addView(boton("2 · Ya autoricé, conectar") {
+            if (!guardarCampos()) return@boton
+            val token = prefs.getString("lastfm_auth_token", "")?.trim().orEmpty()
+            if (token.isBlank()) { toast("Primero toca «1 · Autorizar en last.fm»"); return@boton }
+            Thread {
+                val r = lastFmPost(mapOf("method" to "auth.getSession", "token" to token))
+                val sesion = r?.optJSONObject("session")
+                val sk = sesion?.optString("key").orEmpty()
+                val nombre = sesion?.optString("name").orEmpty()
+                runOnUiThread {
+                    if (sk.isBlank()) {
+                        toast("Aún no hay sesión: aprueba en last.fm y reintenta" +
+                            (r?.optString("message")?.let { " ($it)" } ?: ""))
+                    } else {
+                        prefs.edit().putString("lastfm_session_secret", sk)
+                            .putString("lastfm_user", nombre)
+                            .putBoolean("lastfm_on", true).remove("lastfm_auth_token").apply()
+                        toast("Last.fm conectado${if (nombre.isNotBlank()) " como $nombre" else ""} 📻")
+                        dlgRef[0]?.dismiss(); showLastFm()
+                    }
+                }
+            }.start()
+        })
+        col.addView(boton(if (prefs.getBoolean("lastfm_on", false)) "Apagar scrobble" else "Encender scrobble") {
+            val on = !prefs.getBoolean("lastfm_on", false)
+            prefs.edit().putBoolean("lastfm_on", on).apply()
+            toast(if (on) "Scrobble Last.fm encendido" else "Scrobble Last.fm apagado")
+            dlgRef[0]?.dismiss(); showLastFm()
+        })
+        col.addView(boton("Borrar key, secret y sesión") {
+            prefs.edit().remove("lastfm_api_key").remove("lastfm_shared_secret")
+                .remove("lastfm_session_secret").remove("lastfm_auth_token")
+                .remove("lastfm_user").putBoolean("lastfm_on", false).apply()
+            toast("Last.fm desconectado y datos borrados")
+            dlgRef[0]?.dismiss()
+        })
+        dlgRef[0] = dlg().setTitle("📻 Scrobble a Last.fm")
+            .setView(ScrollView(this).apply { addView(col) })
+            .setNegativeButton("Cerrar", null).show()
     }
 
     private fun applyHeadphoneProfile(perfil: HeadphoneProfile) {
@@ -5434,48 +5660,246 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- duplicados: exactos y parecidos, con copia recomendada ----------
+    private fun dupNorm(text: String): String {
+        var t = sinAcentos(text)
+        // Quita coletillas que no cambian la canción: (feat. X), [Remastered], etc.
+        t = t.replace(Regex("\\((feat\\.?|ft\\.?|featuring|remaster(ed)?|deluxe|explicit|clean|bonus track)[^)]*\\)"), " ")
+        t = t.replace(Regex("\\[(feat\\.?|ft\\.?|featuring|remaster(ed)?|deluxe|explicit|clean|bonus track)[^\\]]*\\]"), " ")
+        t = t.replace(Regex("\\s+(feat\\.?|ft\\.?|featuring)\\s+.*$"), "")
+        t = t.replace(Regex("^\\s*\\d{1,3}[.\\-\\s]+"), "")
+        t = t.replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
+        return t
+    }
+
+    private fun dupCalidad(t: Track): Long =
+        (if (t.isFlac) 10_000_000_000L else 0L) + t.bitrate * 1000L + t.sizeBytes
+
     private fun showDuplicates() {
-        fun clave(t: Track) = sinAcentos(t.title) + "|" + sinAcentos(t.artist) + "|" + (t.durationMs / 2000)
-        val grupos = library.groupBy { clave(it) }.values.filter { it.size > 1 }
-            .sortedByDescending { it.size }
+        val canciones = library.filter { !it.isRadio && !it.isVideo && !it.isCloud }
+        // Agrupa por título+artista normalizados y dentro junta duraciones cercanas (±3 s).
+        val porClave = canciones.groupBy { dupNorm(it.title) + "|" + dupNorm(it.artist) }
+        data class Grupo(val copias: List<Track>, val exacto: Boolean, val recuperable: Long)
+        val grupos = mutableListOf<Grupo>()
+        for ((_, lista) in porClave) {
+            if (lista.size < 2) continue
+            val ordenadas = lista.sortedBy { it.durationMs }
+            var cluster = mutableListOf(ordenadas.first())
+            fun cerrar() {
+                if (cluster.size > 1) {
+                    val exacta = cluster.all { it.sizeBytes > 0 } &&
+                        cluster.map { it.sizeBytes }.distinct().size == 1 &&
+                        (cluster.maxOf { it.durationMs } - cluster.minOf { it.durationMs }) <= 2000
+                    val recomendada = cluster.maxByOrNull { dupCalidad(it) }!!
+                    grupos += Grupo(cluster.toList(), exacta,
+                        cluster.sumOf { it.sizeBytes } - recomendada.sizeBytes)
+                }
+            }
+            for (t in ordenadas.drop(1)) {
+                if (t.durationMs - cluster.first().durationMs <= 3000) cluster += t
+                else { cerrar(); cluster = mutableListOf(t) }
+            }
+            cerrar()
+        }
+        grupos.sortWith(compareByDescending<Grupo> { it.exacto }
+            .thenByDescending { it.recuperable }.thenByDescending { it.copias.size })
+        val totalRecuperable = grupos.sumOf { it.recuperable }
+        fun mb(bytes: Long) = "%.1f MB".format(bytes / 1048576.0)
         val sh = sheet().title("🧹 Duplicados",
-            if (grupos.isEmpty()) "No encontré canciones repetidas" else "${grupos.size} grupos repetidos")
-        grupos.take(40).forEach { grupo ->
-            val t = grupo.first()
-            sh.item("🎵", t.title, "${grupo.size} copias · ${t.artist} · ${formatTime(t.durationMs)}") {
-                val inner = sheet().title(t.title, "${grupo.size} copias en tu teléfono")
-                grupo.forEach { copia ->
-                    inner.item("📁", copia.folder.ifBlank { "Sin carpeta" },
-                        "${copia.formatLabel} · ${"%.1f".format(copia.sizeBytes / 1048576.0)} MB") {
-                        askDeleteFile(copia)
+            if (grupos.isEmpty()) "No encontré canciones repetidas"
+            else "${grupos.size} grupos · podrías recuperar ${mb(totalRecuperable)}")
+        if (grupos.isNotEmpty()) {
+            sh.item("ℹ", "Cómo leerlo",
+                "Exacto = mismo tamaño y duración. Parecido = mismo título/artista y duración cercana " +
+                    "(feat./remaster no cuentan). Nada se borra solo: tú eliges copia por copia.") {}
+        }
+        grupos.take(60).forEach { grupo ->
+            val t = grupo.copias.first()
+            val recomendada = grupo.copias.maxByOrNull { dupCalidad(it) }!!
+            sh.item(if (grupo.exacto) "🎵" else "🎶", t.title,
+                "${if (grupo.exacto) "Exacto" else "Parecido"} · ${grupo.copias.size} copias · ${t.artist} · " +
+                    "${formatTime(t.durationMs)} · recuperas ${mb(grupo.recuperable)}") {
+                val inner = sheet().title(t.title,
+                    "${grupo.copias.size} copias · conserva la recomendada y borra las demás si quieres")
+                grupo.copias.sortedByDescending { dupCalidad(it) }.forEach { copia ->
+                    val esRec = copia.uri == recomendada.uri
+                    val kbps = if (copia.bitrate > 0) " · ${copia.bitrate / 1000} kbps" else ""
+                    inner.item(if (esRec) "✅" else "📁",
+                        (if (esRec) "Conservar (recomendada) · " else "Borrar copia · ") +
+                            copia.folder.ifBlank { "Sin carpeta" },
+                        "${copia.formatLabel}$kbps · ${mb(copia.sizeBytes)} · ${formatTime(copia.durationMs)}" +
+                            if (copia.fileName.isNotBlank()) " · ${copia.fileName}" else "",
+                        danger = !esRec) {
+                        if (esRec) toast("Esta es la de mejor calidad; borra las otras copias")
+                        else askDeleteFile(copia)
                     }
                 }
                 inner.show()
             }
         }
+        if (grupos.size > 60) sh.item("ℹ", "Y ${grupos.size - 60} grupos más",
+            "Borra algunos y vuelve a abrir Duplicados") {}
         sh.show()
     }
 
-    private var lastGenreEqUri: String? = null
-    private fun applyGenreEq(track: Track?) {
-        if (track == null || track.uri == lastGenreEqUri) return
-        lastGenreEqUri = track.uri
-        if (!prefs.getBoolean("eq_genero_on", false) || track.genre.isBlank()) return
-        val preset = prefs.getString("eq_gen_" + track.genre.lowercase(), null) ?: return
-        val curve = eqPresetsPropios.firstOrNull { it.first == preset }?.second ?: return
-        saveEq10(true, prefs.getFloat("eq10_pre", 0f), curve.copyOf(), preset)
-        toast("Ecualizador $preset para ${track.genre} 🎚")
+    // ---------- EQ por canción (prioridad: canción > género > tu EQ base) ----------
+    private fun eqPorCancion(): org.json.JSONObject =
+        runCatching { org.json.JSONObject(prefs.getString("eq_por_cancion", "{}")) }
+            .getOrDefault(org.json.JSONObject())
+
+    private fun eqCancionLabel(track: Track): String {
+        val v = eqPorCancion().optString(track.uri, "")
+        return when {
+            v.isBlank() -> "Sin EQ propio (usa género o tu EQ)"
+            v.startsWith("custom:") -> "Curva propia guardada"
+            else -> "Preset: $v"
+        }
+    }
+
+    private fun showSongEq(track: Track) {
+        val actual = eqPorCancion().optString(track.uri, "")
+        val opciones = listOf("Sin EQ propio", "Usar mi curva actual") + eqPresetsPropios.map { it.first }
+        val indice = when {
+            actual.isBlank() -> 0
+            actual.startsWith("custom:") -> 1
+            else -> opciones.indexOf(actual).coerceAtLeast(0)
+        }
+        showChoiceSheet("🎚 EQ para «${track.title}»",
+            "Al sonar esta canción se aplica solo; al pasar a otra vuelve tu EQ base. " +
+                "«Usar mi curva actual» guarda las bandas y el preamp de ahora.",
+            opciones, indice) { i ->
+            val mapa = eqPorCancion()
+            when (i) {
+                0 -> mapa.remove(track.uri)
+                1 -> {
+                    val gains = eq10Gains().joinToString(",") { "%.1f".format(java.util.Locale.US, it) }
+                    mapa.put(track.uri, "custom:$gains;${"%.1f".format(java.util.Locale.US, prefs.getFloat("eq10_pre", 0f))}")
+                }
+                else -> mapa.put(track.uri, opciones[i])
+            }
+            // Tope sano: máximo 2000 canciones con EQ propio.
+            while (mapa.length() > 2000) mapa.remove(mapa.keys().next())
+            prefs.edit().putString("eq_por_cancion", mapa.toString())
+                .putBoolean("eq_cancion_on", true).apply()
+            toast(when (i) {
+                0 -> "EQ propio quitado de «${track.title}»"
+                1 -> "Curva actual guardada para «${track.title}» 🎚"
+                else -> "Preset ${opciones[i]} para «${track.title}» 🎚"
+            })
+            // Si es la que suena, aplícalo ya.
+            if (PlayerController.current?.uri == track.uri) {
+                lastTrackEqUri = null; applyTrackEq(track, force = true)
+            }
+        }
+    }
+
+    private fun showSongEqList() {
+        val mapa = eqPorCancion()
+        val asignadas = library.filter { mapa.has(it.uri) }
+        val sh = sheet().title("🎵 Ecualizador por canción",
+            "Manten presionada una canción → «EQ para esta canción». Prioridad: canción, luego género, luego tu EQ base.")
+            .toggle("🎵", "Activar EQ por canción", null,
+                checked = prefs.getBoolean("eq_cancion_on", true)) { on ->
+                prefs.edit().putBoolean("eq_cancion_on", on).apply()
+                if (!on && prefs.getBoolean("eq_override_on", false)) restoreEqBase()
+            }
+        if (asignadas.isEmpty()) {
+            sh.item("ℹ", "Ninguna canción con EQ propio todavía",
+                "Manten presionada una canción y elige preset o tu curva actual") {}
+        }
+        asignadas.take(60).forEach { t ->
+            sh.item("🎵", t.title, "${t.artist} · ${eqCancionLabel(t)}") { showSongEq(t) }
+        }
+        if (mapa.length() > asignadas.size) {
+            sh.item("ℹ", "${mapa.length() - asignadas.size} asignaciones de canciones que ya no están",
+                "Se quedan guardadas por si vuelven; no ocupan casi nada") {}
+        }
+        sh.show()
+    }
+
+    private fun snapshotEqBase() {
+        prefs.edit()
+            .putBoolean("eq_base_on", prefs.getBoolean("eq10_on", false))
+            .putFloat("eq_base_pre", prefs.getFloat("eq10_pre", 0f))
+            .putString("eq_base_gains", prefs.getString("eq10_gains", null))
+            .putString("eq_base_preset", prefs.getString("eq10_preset", null))
+            .apply()
+    }
+
+    private fun restoreEqBase() {
+        val on = prefs.getBoolean("eq_base_on", false)
+        val pre = prefs.getFloat("eq_base_pre", 0f)
+        val gains = FloatArray(10)
+        prefs.getString("eq_base_gains", null)?.split(",")?.forEachIndexed { i, v ->
+            if (i < 10) { val f = v.toFloatOrNull() ?: 0f; gains[i] = if (f.isFinite()) f.coerceIn(-12f, 12f) else 0f }
+        }
+        val preset = prefs.getString("eq_base_preset", null)
+        prefs.edit().putBoolean("eq_override_on", false).remove("eq_override_uri")
+            .putBoolean("eq10_on", on).putFloat("eq10_pre", pre)
+            .putString("eq10_gains", gains.joinToString(",") { "%.1f".format(java.util.Locale.US, it) })
+            .apply { if (preset != null) putString("eq10_preset", preset) else remove("eq10_preset") }
+            .apply()
+        Eq10.set(on, pre, gains)
+    }
+
+    private var lastTrackEqUri: String? = null
+    private fun applyTrackEq(track: Track?, force: Boolean = false) {
+        if (track == null) return
+        if (!force && track.uri == lastTrackEqUri) return
+        lastTrackEqUri = track.uri
+        // ¿Qué EQ toca? Canción > género > ninguno (volver a la base).
+        var presetNombre: String? = null
+        var curva: FloatArray? = null
+        var pre = prefs.getFloat("eq10_pre", 0f)
+        var origen = ""
+        if (prefs.getBoolean("eq_cancion_on", true) && !track.isRadio) {
+            val v = eqPorCancion().optString(track.uri, "")
+            when {
+                v.startsWith("custom:") -> {
+                    val partes = v.removePrefix("custom:").split(";")
+                    val g = FloatArray(10)
+                    partes.getOrNull(0)?.split(",")?.forEachIndexed { i, x ->
+                        if (i < 10) { val f = x.toFloatOrNull() ?: 0f; g[i] = if (f.isFinite()) f.coerceIn(-12f, 12f) else 0f }
+                    }
+                    curva = g; presetNombre = "🎵 ${track.title}"
+                    pre = (partes.getOrNull(1)?.toFloatOrNull() ?: pre).let { if (it.isFinite()) it.coerceIn(-12f, 12f) else 0f }
+                    origen = "canción"
+                }
+                v.isNotBlank() -> {
+                    curva = eqPresetsPropios.firstOrNull { it.first == v }?.second
+                    presetNombre = v; origen = "canción"
+                }
+            }
+        }
+        if (curva == null && prefs.getBoolean("eq_genero_on", false) && track.genre.isNotBlank()) {
+            val preset = prefs.getString("eq_gen_" + track.genre.lowercase(), null)
+            curva = preset?.let { name -> eqPresetsPropios.firstOrNull { it.first == name }?.second }
+            if (curva != null) { presetNombre = preset; origen = "género ${track.genre}" }
+        }
+        if (curva == null) {
+            if (prefs.getBoolean("eq_override_on", false)) restoreEqBase()
+            return
+        }
+        if (!prefs.getBoolean("eq_override_on", false)) snapshotEqBase()
+        prefs.edit().putBoolean("eq_override_on", true).putString("eq_override_uri", track.uri)
+            .putBoolean("eq10_on", true).putFloat("eq10_pre", pre)
+            .putString("eq10_gains", curva.joinToString(",") { "%.1f".format(java.util.Locale.US, it) })
+            .apply { if (presetNombre != null) putString("eq10_preset", presetNombre) else remove("eq10_preset") }
+            .apply()
+        Eq10.set(true, pre, curva.copyOf())
+        if (origen.isNotBlank()) toast("Ecualizador $presetNombre ($origen) 🎚")
     }
 
     private fun showGenreEq() {
         val generos = library.map { it.genre }.filter { it.isNotBlank() }
             .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(30)
         val sh = sheet().title("🎚 Ecualizador por género",
-            "Al sonar ese género se aplica su preset solo")
+            "Al sonar ese género se aplica su preset solo (el EQ por canción manda más)")
             .toggle("🎸", "Activar ecualizador por género", null,
                 checked = prefs.getBoolean("eq_genero_on", false)) { on ->
                 prefs.edit().putBoolean("eq_genero_on", on).apply()
             }
+            .item("🎵", "Ecualizador por canción", "Preset o curva propia por canción") { showSongEqList() }
         if (generos.isEmpty()) sh.item("ℹ", "Sin géneros en tus archivos", null) {}
         generos.forEach { (genero, n) ->
             val actual = prefs.getString("eq_gen_" + genero.lowercase(), null)

@@ -324,3 +324,23 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
   DLNA. Necesita el mismo Wi-Fi y DLNA activado en el equipo.
 - Sin Spotify. Letras solo offline/manual (.lrc local). Radios incluidas
   intactas (23). Misma firma: instala encima, sin desinstalar ni borrar datos.
+
+## v1.21.0
+- **EQ por canción**: manten presionada una canción → «EQ para esta canción»
+  y elige un preset o guarda tu curva actual (bandas + preamp) solo para esa
+  canción. Al sonar se aplica solo; al pasar a otra vuelve tu EQ base.
+  Prioridad: canción > género > tu EQ base. Lista y apagado en menú Sonido /
+  Ajustes → Ecualizador por canción. Se guarda en la copia/sync.
+- **Scrobble Last.fm** (opcional, apagado de fábrica): Last.fm pide una API
+  key propia gratis (last.fm/api/account/create, sin tarjeta); pegas key y
+  shared secret, autorizas en tu navegador de last.fm y la app guarda solo la
+  sesión en el teléfono (fuera de copia/sync, tu contraseña nunca entra).
+  Envía «ahora suena» y scrobble al oír la mitad o 4 minutos, con cola de
+  pendientes sin internet. Convive con ListenBrainz; puedes usar uno o ambos.
+- **Duplicados mejorado**: grupos exactos (mismo tamaño/duración) y parecidos
+  (título/artista normalizados, feat./remaster no cuentan, duración ±3 s),
+  espacio recuperable total y por grupo, y copia recomendada para conservar
+  por calidad (FLAC/bitrate/tamaño). Nada se borra solo: cada copia pide tu
+  confirmación y la de Android.
+- Sin Spotify. Letras solo offline/manual (.lrc local). Radios incluidas
+  intactas (23). Misma firma: instala encima, sin desinstalar ni borrar datos.
