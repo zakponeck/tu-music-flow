@@ -80,11 +80,11 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:1.5.1") // IPTV DASH .mpd (Apache-2.0)
     implementation("androidx.media3:media3-extractor:1.5.1") // MKV/WebM/AVI/MP4/MOV y subtítulos SRT/VTT (Apache-2.0)
     // Chromecast Cast SDK (gratis, receptor por defecto) + botón Cast
-    normalImplementation("com.google.android.gms:play-services-cast-framework:21.5.0")
+    "normalImplementation"("com.google.android.gms:play-services-cast-framework:21.5.0")
     implementation("androidx.mediarouter:mediarouter:1.7.0")
     implementation("androidx.media3:media3-datasource:1.5.1") // cabeceras OAuth solo al proveedor (Apache-2.0)
     // Google Identity Services: autorización oficial Drive sin contraseña en la app
-    normalImplementation("com.google.android.gms:play-services-auth:21.2.0")
+    "normalImplementation"("com.google.android.gms:play-services-auth:21.2.0")
 }
 
 // El CI actual (sin scope workflow para actualizarlo) verifica y sube
