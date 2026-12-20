@@ -102,6 +102,7 @@ tasks.configureEach {
 
 // Diagnóstico CI: el log completo no es accesible sin admin; emitir la
 // causa del fallo como anotación de GitHub para poder leerla por API.
+val tmfBuildDir = layout.buildDirectory.get().asFile
 gradle.buildFinished {
     var f: Throwable? = failure
     var nivel = 0
@@ -112,7 +113,7 @@ gradle.buildFinished {
         nivel++
     }
     if (failure != null) {
-        val bd = layout.buildDirectory.get().asFile
+        val bd = tmfBuildDir
         listOf(bd, java.io.File(System.getProperty("user.home"), ".kotlin"),
             java.io.File(System.getProperty("user.home"), ".gradle/kotlin"))
             .filter { it.exists() }.forEach { root -> root.walkTopDown().maxDepth(6)
