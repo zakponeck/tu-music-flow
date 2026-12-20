@@ -294,3 +294,8 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
 - PiP en video al salir con Home, saltar intro/final en podcast/audiolibros, pausar al terminar la canción.
 - Alarma musical (no sobrevive a reiniciar el teléfono), resumen compartible, importar listas .pls y recarga automática de biblioteca con la app abierta.
 - Fusionado encima de v1.13.1 sin perder sus correcciones. Sin Spotify. Letras solo offline/manual.
+
+## v1.16.1
+- PR #11: repetir tramo A–B, ahorro de batería (apaga visualizador/animaciones con 20% o menos sin cargar) y bloqueo con PIN para Ajustes y borrar/renombrar/mover archivos.
+- PR #12 sin letras por internet: solo buscar datos y carátula en MusicBrainz/Cover Art Archive tocando el botón en el menú de la canción. Letras en línea (LRCLIB) y traducción de letras (MyMemory) quedaron fuera a propósito.
+- Fusionado encima de v1.14.0. Sin Spotify. Letras solo offline/manual (.lrc local). Misma firma: instala encima.

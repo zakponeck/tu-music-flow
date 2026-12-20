@@ -4034,25 +4034,16 @@ class MainActivity : AppCompatActivity() {
         if (track.isRadio || track.isVideo) { toast("La letra local es para canciones del teléfono"); return }
         val saved = prefs.getString(lyricsKey(track), null)
         if (!saved.isNullOrBlank()) { showLyricsDialog(track, saved, "guardada offline en la app"); return }
-        sheet().title("🎤 Letra", "Esta canción no tiene letra guardada")
-            .item("🌐", "Buscar en internet (LRCLIB)", "Solo envía artista, título y duración; la letra queda guardada offline") { buscarLetraOnline(track) }
-            .item("📥", "Importar .lrc", "Un archivo de tu teléfono") { pendienteLetra = track; importLyrics.launch(arrayOf("*/*")) }
-            .item("🔎", "Buscar .lrc en teléfono", "Junto al archivo de la canción") { buscarLrcManual(track) }
-            .show()
-    }
-
-    private fun buscarLetraOnline(track: Track) {
-        toast("Buscando letra en internet…")
-        Thread {
-            val letra = OnlineApi.lrclib(track.artist, track.title, track.album, (track.durationMs / 1000L).toInt())
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                if (letra.isNullOrBlank()) { toast("No encontré letra para esta canción"); return@runOnUiThread }
-                prefs.edit().putString(lyricsKey(track), letra.take(200_000)).apply()
-                if (overlayUri == track.uri) { overlayUri = null; overlayLines = emptyList(); overlayLastText = "" }
-                showLyricsDialog(track, letra, "LRCLIB, guardada offline")
-            }
-        }.start()
+        dlg().setTitle("🎤 Letra offline")
+            .setMessage("Esta canción no tiene letra guardada.\n\n" +
+                "Tu Music Flow no busca letras solo ni en internet. Puedes importar un .lrc " +
+                "o buscar manualmente un .lrc ya guardado en tu teléfono.")
+            .setNegativeButton("Cerrar", null)
+            .setNeutralButton("Buscar .lrc en teléfono") { _, _ -> buscarLrcManual(track) }
+            .setPositiveButton("Importar .lrc") { _, _ ->
+                pendienteLetra = track
+                importLyrics.launch(arrayOf("*/*"))
+            }.show()
     }
 
     private fun buscarDatosOnline(track: Track) {
@@ -4075,7 +4066,7 @@ class MainActivity : AppCompatActivity() {
         val sh = sheet().title(r.title, listOf(r.artist, r.album).filter { it.isNotBlank() }.joinToString(" · "))
         if (!track.isCloud) sh.item("🏷", "Aplicar etiquetas", "Título, artista, álbum y año (Android pedirá permiso)") {
             val sep = "\u001f"
-            requestWrite(track, "etiquetas", listOf(r.title, r.artist, r.album.ifBlank { track.album },
+            requestWrite(track, "etiquetas", listOf(r.title, r.artist.ifBlank { track.artist }, r.album.ifBlank { track.album },
                 if (r.year > 0) r.year.toString() else (if (track.year > 0) track.year.toString() else ""), track.genre).joinToString(sep))
         }
         if (r.releaseId.isNotBlank()) sh.item("🖼", "Descargar carátula", "Cover Art Archive; queda como carátula personalizada") {
@@ -4085,7 +4076,8 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     if (bytes == null || bytes.size < 1000) { toast("Ese disco no tiene carátula disponible"); return@runOnUiThread }
-                    runCatching { ArtworkLoader.overrideFile(this, track).writeBytes(bytes) }
+                    val ok = runCatching { ArtworkLoader.overrideFile(this, track).writeBytes(bytes) }.isSuccess
+                    if (!ok) { toast("No pude guardar la carátula"); return@runOnUiThread }
                     ArtworkLoader.clearFor(track); ultimoUriPortada = null; refresh(); updatePlayerUi()
                     toast("Carátula guardada 🖼")
                 }
@@ -4141,11 +4133,9 @@ class MainActivity : AppCompatActivity() {
             setLineSpacing(0f, prefs.getFloat("lyrics_spacing", 1.35f))
         }
         val scroll = ScrollView(this).apply { addView(textView) }
-        var trad: List<String>? = null
-        fun conTrad(i: Int, t: String) = t + (trad?.getOrNull(i)?.takeIf { it.isNotBlank() && it != t }?.let { "\n      ↳ $it" } ?: "")
         fun render() {
             if (!synced) {
-                textView.text = lines.mapIndexed { i, l -> conTrad(i, l.text) }.joinToString("\n")
+                textView.text = lines.joinToString("\n") { it.text }
                 return
             }
             val pos = if (PlayerController.current?.uri == track.uri) {
@@ -4154,7 +4144,7 @@ class MainActivity : AppCompatActivity() {
             val current = lines.indexOfLast { it.timeMs <= pos }
             val marker = prefs.getString("lyrics_marker", "▶") ?: "▶"
             textView.text = lines.mapIndexed { i, line ->
-                if (i == current) "$marker ${conTrad(i, line.text)}" else "   ${conTrad(i, line.text)}"
+                if (i == current) "$marker ${line.text}" else "   ${line.text}"
             }.joinToString("\n")
             if (current >= 0) {
                 val y = (current * dp(28) - dp(120)).coerceAtLeast(0)
@@ -4166,7 +4156,6 @@ class MainActivity : AppCompatActivity() {
             .setMessage(if (synced) "Letra sincronizada · $source" else "Letra completa · $source")
             .setView(scroll)
             .setNegativeButton("Cerrar", null)
-            .setPositiveButton("🌐 Traducir", null)
             .setNeutralButton("Cambiar .lrc") { _, _ ->
                 pendienteLetra = track
                 importLyrics.launch(arrayOf("*/*"))
@@ -4179,21 +4168,7 @@ class MainActivity : AppCompatActivity() {
                 handler.postDelayed(this, 500)
             }
         }
-        dialog.setOnShowListener {
-            if (synced) handler.post(updater)
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setOnClickListener { btn ->
-                if (trad != null) { trad = null; render(); return@setOnClickListener }
-                toast("Traduciendo… (se envía el texto de la letra a MyMemory)")
-                val destino = if (com.zakponeck.tumusicflow.ui.Idioma.en) "en" else "es"
-                Thread {
-                    val r = OnlineApi.translate(lines.map { it.text }, destino)
-                    runOnUiThread {
-                        if (!dialog.isShowing) return@runOnUiThread
-                        if (r == null) toast("No se pudo traducir ahora") else { trad = r; render() }
-                    }
-                }.start()
-            }
-        }
+        dialog.setOnShowListener { if (synced) handler.post(updater) }
         dialog.setOnDismissListener { handler.removeCallbacks(updater) }
         dialog.show()
     }
@@ -4223,10 +4198,15 @@ class MainActivity : AppCompatActivity() {
             abA >= 0 -> "A en ${formatTime(abA.toLong())}; falta marcar B"
             else -> "Marca el inicio (A) y el final (B)"
         })
-        sh.item("🅰", "Marcar A aquí", formatTime(pos.toLong())) { abA = pos; if (abB <= abA) abB = -1; toast("A marcado"); showAB() }
-        sh.item("🅱", "Marcar B aquí", formatTime(pos.toLong())) {
-            if (abA < 0 || pos <= abA + 500) toast("Marca A antes y deja pasar unos segundos")
-            else { abB = pos; PlayerController.seekTo(abA); toast("Repitiendo el tramo 🔁") }
+        sh.item("🅰", "Marcar A aquí", "ahora va en ${formatTime(pos.toLong())}") {
+            if (PlayerController.current?.uri != t.uri) { toast("La canción cambió; abre el tramo otra vez"); return@item }
+            abA = PlayerController.positionMs; if (abB <= abA) abB = -1; toast("A marcado"); showAB()
+        }
+        sh.item("🅱", "Marcar B aquí", "ahora va en ${formatTime(pos.toLong())}") {
+            val ahora = PlayerController.positionMs
+            if (PlayerController.current?.uri != t.uri) toast("La canción cambió; abre el tramo otra vez")
+            else if (abA < 0 || ahora <= abA + 500) toast("Marca A antes y deja pasar unos segundos")
+            else { abB = ahora; PlayerController.seekTo(abA); toast("Repitiendo el tramo 🔁") }
         }
         if (abA >= 0) sh.item("🧹", "Quitar tramo", danger = true) { abA = -1; abB = -1; toast("Tramo quitado") }
         sh.show()
@@ -4246,9 +4226,33 @@ class MainActivity : AppCompatActivity() {
         return bateriaBaja
     }
 
-    private fun hashPin(pin: String): String =
-        java.security.MessageDigest.getInstance("SHA-256").digest(("tmf:$pin").toByteArray())
-            .joinToString("") { "%02x".format(it) }
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+    private fun unhex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+
+    /** PIN con sal y PBKDF2; el formato viejo (SHA-256 pelón de la rama) se acepta y se migra al entrar. */
+    private fun hashPin(pin: String): String {
+        val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+        val spec = javax.crypto.spec.PBEKeySpec(pin.toCharArray(), salt, 120_000, 256)
+        val hash = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        return "pbkdf2:${hex(salt)}:${hex(hash)}"
+    }
+
+    private fun pinCorrecto(pin: String): Boolean {
+        val guardado = prefs.getString("pin_hash", null) ?: return false
+        if (!guardado.startsWith("pbkdf2:")) {
+            val viejo = hex(java.security.MessageDigest.getInstance("SHA-256").digest(("tmf:$pin").toByteArray()))
+            val ok = java.security.MessageDigest.isEqual(viejo.toByteArray(), guardado.toByteArray())
+            if (ok) prefs.edit().putString("pin_hash", hashPin(pin)).apply()
+            return ok
+        }
+        val partes = guardado.split(":")
+        if (partes.size != 3) return false
+        return runCatching {
+            val spec = javax.crypto.spec.PBEKeySpec(pin.toCharArray(), unhex(partes[1]), 120_000, 256)
+            val hash = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            java.security.MessageDigest.isEqual(hash, unhex(partes[2]))
+        }.getOrDefault(false)
+    }
 
     private fun necesitaPin() =
         prefs.getString("pin_hash", null) != null && System.currentTimeMillis() > pinHasta
@@ -4264,7 +4268,7 @@ class MainActivity : AppCompatActivity() {
         dlg().setTitle("🔒 PIN").setMessage("Escribe tu PIN para continuar").setView(campo)
             .setNegativeButton("Cancelar", null)
             .setPositiveButton("Entrar") { _, _ ->
-                if (hashPin(campo.text.toString()) == prefs.getString("pin_hash", null)) {
+                if (pinCorrecto(campo.text.toString())) {
                     pinHasta = System.currentTimeMillis() + 5 * 60_000L; luego()
                 } else toast("PIN incorrecto")
             }.show()
@@ -4274,7 +4278,7 @@ class MainActivity : AppCompatActivity() {
         if (prefs.getString("pin_hash", null) != null) {
             dlg().setTitle("🔒 Bloqueo con PIN").setMessage("El PIN está activo. Es una protección dentro de la app: no impide desinstalarla ni borrar archivos desde otras apps.")
                 .setNegativeButton("Cancelar", null)
-                .setPositiveButton("Quitar PIN") { _, _ -> prefs.edit().remove("pin_hash").apply(); toast("PIN quitado") }.show()
+                .setPositiveButton("Quitar PIN") { _, _ -> pedirPin { prefs.edit().remove("pin_hash").apply(); pinHasta = 0L; toast("PIN quitado") } }.show()
             return
         }
         val campo = campoPin("Nuevo PIN (4 a 8 números)")
@@ -4282,7 +4286,7 @@ class MainActivity : AppCompatActivity() {
             .setView(campo).setNegativeButton("Cancelar", null)
             .setPositiveButton("Guardar") { _, _ ->
                 val pin = campo.text.toString()
-                if (pin.length in 4..8) { prefs.edit().putString("pin_hash", hashPin(pin)).apply(); pinHasta = System.currentTimeMillis() + 5 * 60_000L; toast("PIN guardado 🔒") }
+                if (pin.length in 4..8 && pin.all { it.isDigit() }) { prefs.edit().putString("pin_hash", hashPin(pin)).apply(); pinHasta = System.currentTimeMillis() + 5 * 60_000L; toast("PIN guardado 🔒") }
                 else toast("Usa de 4 a 8 números")
             }.show()
     }
