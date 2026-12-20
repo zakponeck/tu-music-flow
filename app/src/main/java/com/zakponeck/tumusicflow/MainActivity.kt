@@ -2766,7 +2766,7 @@ class MainActivity : AppCompatActivity() {
     private fun displayNameOf(uri: Uri): String = runCatching {
         contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { c -> if (c.moveToFirst()) c.getString(0).orEmpty() else "" }
-    }.getOrDefault("").ifBlank { uri.lastPathSegment.orEmpty().substringAfterLast('/') }
+    }.getOrNull().orEmpty().ifBlank { uri.lastPathSegment.orEmpty().substringAfterLast('/') }
 
     private fun readPlaylistText(uri: Uri): String? = runCatching {
         val bytes = contentResolver.openInputStream(uri)?.use { input ->
