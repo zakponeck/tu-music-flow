@@ -206,6 +206,7 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             if (PlayerController.isPlaying && PlayerController.current?.isVideo != true) {
                 escuchaPendienteMs += 500L
+                scrobbleTick()
                 val ahora = System.currentTimeMillis()
                 if (ahora - ultimaEscuchaGuardadaMs >= 30_000L && ::store.isInitialized) {
                     store.addListenMs(escuchaPendienteMs)
@@ -380,6 +381,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        com.zakponeck.tumusicflow.ui.Idioma.en = getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE).getString("idioma", "es") == "en"
         // Si algo tumba la app, guardar el error para mostrarlo al volver (diagnóstico real).
         val previo = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { hilo, error ->
@@ -641,6 +643,7 @@ class MainActivity : AppCompatActivity() {
         PlayerController.onError = null
         PlayerController.sleepFadeSec = prefs.getInt("sleep_fade_sec", 10)
         PlayerController.onSleepEnd = null
+        runCatching { (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).unregisterAudioDeviceCallback(audioCb) }
         showSystemBars()
         super.onDestroy()
     }
@@ -3067,7 +3070,8 @@ class MainActivity : AppCompatActivity() {
         items.forEach { (id, pair) ->
             val b = findViewById<Button>(id) ?: return@forEach
             val icon = packedNavIcon(pair.first)
-            b.text = when (mode) { "icono" -> icon; "texto" -> pair.second; else -> "$icon\n${pair.second}" }
+            val etiqueta = com.zakponeck.tumusicflow.ui.Idioma.t(pair.second)
+            b.text = when (mode) { "icono" -> icon; "texto" -> etiqueta; else -> "$icon\n$etiqueta" }
             b.textSize = 11f * prefs.getFloat("text_scale", 1f)
             b.typeface = appTypeface(prefs.getBoolean("bold_titles", false))
             b.contentDescription = pair.second
@@ -3565,6 +3569,16 @@ class MainActivity : AppCompatActivity() {
             .item("🧩", "Packs de iconos", "Clásico, neón, minimal o retro", trailing = prefs.getString("icon_pack", "clasico") ?: "clasico") { showIconTextCustomize() }
             .item("🔠", "Iconos y textos", "Forma, tamaño, etiquetas, fuente y negrita") { showIconTextCustomize() }
             .item("🎤", "Estilo de letras", "Tamaño, color, alineación y fondo") { showLyricsCustomize() }
+            .item("🌐", "Idioma / Language", "Español · English", trailing = if (com.zakponeck.tumusicflow.ui.Idioma.en) "English" else "Español") {
+                showChoiceSheet("Idioma / Language", "Los menús y avisos principales cambian; algunas pantallas siguen en español.",
+                    listOf("Español", "English"), if (com.zakponeck.tumusicflow.ui.Idioma.en) 1 else 0) { i ->
+                    prefs.edit().putString("idioma", if (i == 1) "en" else "es").apply()
+                    com.zakponeck.tumusicflow.ui.Idioma.en = i == 1
+                    recreate()
+                }
+            }
+            .item("📡", "Scrobble (ListenBrainz)", "Envía lo que escuchas a tu cuenta, si quieres",
+                trailing = if (prefs.getBoolean("lb_on", false)) "Activo" else "Apagado") { showListenBrainz() }
             .toggle("🖼", "Portadas en la lista", null, checked = prefs.getBoolean("portadas", true)) { on ->
                 prefs.edit().putBoolean("portadas", on).apply(); refresh()
             }
@@ -3691,7 +3705,114 @@ class MainActivity : AppCompatActivity() {
                 applyHeadphoneProfile(perfil)
             }
         }
+        menu.section("Automático")
+        menu.toggle("🔄", "Cambiar solo al conectar", "Aplica el perfil que asociaste a esos audífonos",
+            checked = prefs.getBoolean("perfil_auto", true)) { on -> prefs.edit().putBoolean("perfil_auto", on).apply() }
+        val disp = audifonoActual
+        if (disp != null && actual != null) {
+            menu.item("🔗", "Usar “$actual” con “$disp”", "Se aplicará cada vez que se conecten") {
+                if (Build.VERSION.SDK_INT >= 31 && ContextCompat.checkSelfPermission(this, "android.permission.BLUETOOTH_CONNECT") != PackageManager.PERMISSION_GRANTED)
+                    pedirBluetooth.launch("android.permission.BLUETOOTH_CONNECT")
+                val m = perfilesPorDispositivo(); m.put(disp, actual)
+                prefs.edit().putString("perfil_dispositivo", m.toString()).apply()
+                toast("Listo: $disp usará $actual")
+            }
+        } else {
+            menu.item("🔗", "Asociar perfil a unos audífonos", "Conéctalos, elige un perfil arriba y vuelve aquí") { }
+        }
+        if (perfilesPorDispositivo().length() > 0) menu.item("🧹", "Quitar asociaciones", "Olvida los audífonos guardados", danger = true) {
+            prefs.edit().remove("perfil_dispositivo").apply(); toast("Asociaciones borradas")
+        }
         menu.show()
+    }
+
+    // ---------- audífonos: perfil automático por dispositivo ----------
+    private var audifonoActual: String? = null
+    private val pedirBluetooth = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private fun perfilesPorDispositivo(): org.json.JSONObject =
+        runCatching { org.json.JSONObject(prefs.getString("perfil_dispositivo", "{}") ?: "{}") }.getOrDefault(org.json.JSONObject())
+
+    private fun nombreDispositivo(d: android.media.AudioDeviceInfo): String =
+        d.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Audífonos"
+
+    private val tiposAudifono = setOf(
+        android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 26 /* BLE headset */,
+        android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        android.media.AudioDeviceInfo.TYPE_USB_HEADSET)
+
+    private val audioCb = object : android.media.AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>) {
+            val d = added.firstOrNull { it.isSink && it.type in tiposAudifono } ?: return
+            val nombre = nombreDispositivo(d)
+            audifonoActual = nombre
+            if (!prefs.getBoolean("perfil_auto", true)) return
+            val perfil = perfilesPorDispositivo().optString(nombre, "").let { n -> headphoneProfiles.firstOrNull { it.name == n } } ?: return
+            applyHeadphoneProfile(perfil)
+        }
+        override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) {
+            if (removed.any { it.isSink && nombreDispositivo(it) == audifonoActual }) audifonoActual = null
+        }
+    }
+
+    // ---------- scrobble a ListenBrainz (opcional, solo con tu token) ----------
+    private var scrobUri: String? = null
+    private var scrobMs = 0L
+    private var scrobSent = false
+    private var scrobStart = 0L
+
+    private fun scrobbleTick() {
+        if (!prefs.getBoolean("lb_on", false)) return
+        val t = PlayerController.current ?: return
+        if (t.isRadio || t.isVideo || t.artist.isBlank()) return
+        if (t.uri != scrobUri) { scrobUri = t.uri; scrobMs = 0L; scrobSent = false; scrobStart = System.currentTimeMillis() / 1000 }
+        scrobMs += 500L
+        val need = if (t.durationMs > 0) minOf(t.durationMs / 2, 240_000L).coerceAtLeast(30_000L) else 60_000L
+        if (!scrobSent && scrobMs >= need) { scrobSent = true; enviarListen(t, scrobStart) }
+    }
+
+    private fun enviarListen(t: Track, ts: Long) {
+        val token = prefs.getString("lb_token", "")?.trim().orEmpty()
+        if (token.isBlank()) return
+        val meta = org.json.JSONObject().put("artist_name", t.artist).put("track_name", t.title)
+        if (t.album.isNotBlank()) meta.put("release_name", t.album)
+        val nuevo = org.json.JSONObject().put("listened_at", ts).put("track_metadata", meta)
+        Thread {
+            val lista = org.json.JSONArray()
+            runCatching { org.json.JSONArray(prefs.getString("lb_pendientes", "[]")) }.getOrNull()?.let { a ->
+                for (i in 0 until a.length()) lista.put(a.get(i))
+            }
+            lista.put(nuevo)
+            val ok = runCatching {
+                val c = java.net.URL("https://api.listenbrainz.org/1/submit-listens").openConnection() as java.net.HttpURLConnection
+                c.requestMethod = "POST"; c.connectTimeout = 10000; c.readTimeout = 10000; c.doOutput = true
+                c.setRequestProperty("Authorization", "Token $token"); c.setRequestProperty("Content-Type", "application/json")
+                val body = org.json.JSONObject().put("listen_type", if (lista.length() > 1) "import" else "single").put("payload", lista)
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                val code = c.responseCode; c.disconnect(); code in 200..299
+            }.getOrDefault(false)
+            val guardar = if (ok) org.json.JSONArray() else org.json.JSONArray().also { out ->
+                val desde = maxOf(0, lista.length() - 200); for (i in desde until lista.length()) out.put(lista.get(i))
+            }
+            prefs.edit().putString("lb_pendientes", guardar.toString()).apply()
+        }.start()
+    }
+
+    private fun showListenBrainz() {
+        val campo = android.widget.EditText(this).apply {
+            hint = "Token de usuario"; setSingleLine(); setText(prefs.getString("lb_token", ""))
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        dlg().setTitle("📡 Scrobble a ListenBrainz")
+            .setMessage("Pega tu token de usuario (listenbrainz.org → Ajustes). Se guarda solo en este teléfono y solo se envía a api.listenbrainz.org: artista, título y álbum de lo que escuchas. Cuenta cuando oyes la mitad de la canción.")
+            .setView(campo)
+            .setPositiveButton("Guardar y activar") { _, _ ->
+                val tk = campo.text.toString().trim()
+                prefs.edit().putString("lb_token", tk).putBoolean("lb_on", tk.isNotBlank()).apply()
+                toast(if (tk.isNotBlank()) "Scrobble activado" else "Pega un token para activarlo")
+            }
+            .setNeutralButton("Desactivar") { _, _ -> prefs.edit().putBoolean("lb_on", false).apply(); toast("Scrobble apagado") }
+            .setNegativeButton("Cancelar", null).show()
     }
 
     private fun applyHeadphoneProfile(perfil: HeadphoneProfile) {
@@ -4767,7 +4888,7 @@ class MainActivity : AppCompatActivity() {
         val total = ms / 1000; val h = total / 3600; val m = (total % 3600) / 60; val s = total % 60
         return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
     }
-    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    private fun toast(msg: String) = Toast.makeText(this, com.zakponeck.tumusicflow.ui.Idioma.t(msg), Toast.LENGTH_SHORT).show()
 
     private class RowHolder(view: View) {
         val titulo: TextView = view.findViewById(R.id.itemTitulo)

@@ -93,11 +93,11 @@ class SheetMenu(
             setPadding(dp(20), dp(2), dp(20), dp(8))
         }
         col.addView(TextView(context).apply {
-            text = title; setTextColor(cText); textSize = 20f * textScale
+            text = Idioma.t(title); setTextColor(cText); textSize = 20f * textScale
             typeface = typeface(true)
         })
         if (!subtitle.isNullOrBlank()) col.addView(TextView(context).apply {
-            text = subtitle; setTextColor(cSoft); textSize = 13f * textScale; typeface = typeface()
+            text = Idioma.t(subtitle); setTextColor(cSoft); textSize = 13f * textScale; typeface = typeface()
         })
         body.addView(col); animated += col
         return this
@@ -143,7 +143,7 @@ class SheetMenu(
 
     fun section(label: String): SheetMenu {
         body.addView(TextView(context).apply {
-            text = label.uppercase(); setTextColor(cAccent); textSize = 11f
+            text = Idioma.t(label).uppercase(); setTextColor(cAccent); textSize = 11f
             letterSpacing = 0.08f
             setTypeface(null, Typeface.BOLD)
             setPadding(dp(20), dp(14), dp(20), dp(4))
@@ -200,12 +200,12 @@ class SheetMenu(
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         col.addView(TextView(context).apply {
-            text = title; textSize = (if (style == 1) 14f else 16f) * textScale
+            text = Idioma.t(title); textSize = (if (style == 1) 14f else 16f) * textScale
             typeface = typeface(boldTitles)
             setTextColor(if (danger) Color.parseColor("#EF5350") else cText)
         })
         if (!subtitle.isNullOrBlank()) col.addView(TextView(context).apply {
-            text = subtitle; setTextColor(cSoft); textSize = 12f * textScale; typeface = typeface()
+            text = Idioma.t(subtitle); setTextColor(cSoft); textSize = 12f * textScale; typeface = typeface()
         })
         if (labelMode != "icono") row.addView(col)
         return row
