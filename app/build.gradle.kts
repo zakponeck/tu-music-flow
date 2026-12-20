@@ -11,8 +11,8 @@ android {
         applicationId = "com.zakponeck.tumusicflow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "1.13.0"
+        versionCode = 36
+        versionName = "1.14.0"
     }
 
     // Firma consistente: en Actions llega por secretos (TMF_KEYSTORE_*); sin eso, debug efímero local.

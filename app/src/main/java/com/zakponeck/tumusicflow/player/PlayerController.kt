@@ -170,6 +170,17 @@ object PlayerController {
         if (crossfadeSec == 0) cancelCrossfade(restoreVolume = true)
     }
 
+    private var sleepAtEndFlag = false
+    val sleepAtEnd: Boolean get() = sleepAtEndFlag
+
+    /** Pausa justo cuando termina la canción actual. */
+    fun sleepAtTrackEnd(on: Boolean) {
+        sleepAtEndFlag = on
+        if (on) cancelCrossfade(restoreVolume = true)
+        runCatching { player?.pauseAtEndOfMediaItems = on }
+        onChanged?.invoke()
+    }
+
     fun setSleepTimer(minutes: Int) {
         sleepEndsAtMs = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
         // Si se cancela durante el fundido final, devolver el volumen (antes se quedaba bajo).
@@ -301,6 +312,7 @@ object PlayerController {
             index = exo.currentMediaItemIndex
             replayGainDb = null; replayGainPeak = null
             crossfadeForIndex = -1
+            if (sleepAtEndFlag) { sleepAtEndFlag = false; runCatching { exo.pauseAtEndOfMediaItems = false } }
             radioRetries = 0
             applyWakeMode()
             current?.let { appContext?.let { ctx -> PlaybackService.start(ctx, it) } }
@@ -610,6 +622,7 @@ object PlayerController {
     }
 
     private fun checkCrossfade() {
+        if (sleepAtEndFlag) return
         val exo = player ?: return
         val track = current ?: return
         if (crossfadeSec <= 0 || crossfading || !exo.isPlaying) return
