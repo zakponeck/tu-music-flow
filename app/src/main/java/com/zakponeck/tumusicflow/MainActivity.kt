@@ -161,6 +161,10 @@ class MainActivity : AppCompatActivity() {
     // texto de busqueda normalizado en cada refresh frenaba menus y busqueda.
     private var libraryRowsKey: String? = null
     private var libraryRowsCache: List<Row> = emptyList()
+    // Filas IPTV reutilizadas: con miles de canales, reordenar y recrear Row
+    // (subtítulo + EPG + texto de búsqueda) en cada refresh trababa la lista.
+    private var iptvRowsKey: String? = null
+    private var iptvRowsCache: List<Row> = emptyList()
     private val categoryTracksCache = mutableMapOf<String, List<Track>>()
     private val categorySummaryCache = mutableMapOf<Category, List<Triple<String, Int, Track?>>>()
     private var resumenCacheKey: String? = null
@@ -353,8 +357,8 @@ class MainActivity : AppCompatActivity() {
                 val seguro = nombre.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim().ifBlank { "Mi lista IPTV" }
                 runCatching { java.io.File(dir, "$seguro.m3u").writeText(texto) }
                     .onSuccess {
-                        iptv = loadIptv(); tab = Tab.IPTV; openPlaylist = null; refresh()
-                        toast("IPTV guardada: ${canales.size} canales de «$nombre» 📺")
+                        tab = Tab.IPTV; openPlaylist = null
+                        loadIptvAsync { refresh(); toast("IPTV guardada: ${canales.size} canales de «$nombre» 📺") }
                     }.onFailure { toast("No se pudo guardar la lista IPTV") }
             }
         }.start()
@@ -367,6 +371,17 @@ class MainActivity : AppCompatActivity() {
     private fun loadIptv(): List<Track> = iptvFiles().flatMap { f ->
         runCatching { M3uParser.parseIptv(f.readText(), f.nameWithoutExtension) }.getOrDefault(emptyList())
     }
+
+    /** Recarga canales fuera del hilo principal: re-parsear miles en UI trababa. */
+    private fun loadIptvAsync(despues: () -> Unit) {
+        Thread {
+            val canales = runCatching { loadIptv() }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                iptv = canales; despues()
+            }
+        }.start()
+    }
     private var epg: Map<String, List<com.zakponeck.tumusicflow.data.EpgParser.Prog>> = emptyMap()
     private fun loadEpg() {
         val f = java.io.File(filesDir, "iptv/epg.xml")
@@ -378,17 +393,19 @@ class MainActivity : AppCompatActivity() {
         if (uri == null) return@registerForActivityResult
         Thread {
             val texto = leerTextoLimitado(uri, 20_000_000)
+            val valido = !texto.isNullOrBlank() && texto.contains("<programme", true)
+            // Guardar y parsear la guía fuera del hilo principal.
+            val parsed = if (!valido) null else runCatching {
+                val dir = java.io.File(filesDir, "iptv").apply { mkdirs() }
+                java.io.File(dir, "epg.xml").writeText(texto!!)
+                com.zakponeck.tumusicflow.data.EpgParser.parse(texto)
+            }.getOrNull()
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                if (texto.isNullOrBlank() || !texto.contains("<programme", true)) {
-                    toast("Ese archivo no es EPG XMLTV válido (máx. 20 MB)"); return@runOnUiThread
-                }
-                runCatching {
-                    val dir = java.io.File(filesDir, "iptv").apply { mkdirs() }
-                    java.io.File(dir, "epg.xml").writeText(texto)
-                    loadEpg(); refresh()
-                    toast("EPG guardada: ${epg.values.sumOf { it.size }} programas 📺")
-                }.onFailure { toast("No se pudo guardar la EPG") }
+                if (!valido) { toast("Ese archivo no es EPG XMLTV válido (máx. 20 MB)"); return@runOnUiThread }
+                if (parsed == null) { toast("No se pudo guardar la EPG"); return@runOnUiThread }
+                epg = parsed; refresh()
+                toast("EPG guardada: ${epg.values.sumOf { it.size }} programas 📺")
             }
         }.start()
     }
@@ -465,8 +482,8 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 resultado.onSuccess { n ->
-                    saveIptvUrlSource(nombre, url); iptv = loadIptv(); tab = Tab.IPTV; openPlaylist = null; refresh()
-                    toast("IPTV por URL guardada: $n canales de «$nombre» 📺")
+                    saveIptvUrlSource(nombre, url); tab = Tab.IPTV; openPlaylist = null
+                    loadIptvAsync { refresh(); toast("IPTV por URL guardada: $n canales de «$nombre» 📺") }
                 }.onFailure { toast("No se pudo cargar la URL IPTV: ${it.message ?: "revisa el enlace"}") }
             }
         }.start()
@@ -511,11 +528,14 @@ class MainActivity : AppCompatActivity() {
         if (files.isEmpty()) {
             sh.item("ℹ", "Aún no importas ninguna lista", "Importa tu M3U y aquí verás tus canales") {}
         }
+        val conteoPorLista = iptv.groupingBy { it.folder }.eachCount()
         files.forEach { f ->
-            val n = runCatching { M3uParser.parseIptv(f.readText(), f.nameWithoutExtension).size }.getOrDefault(0)
+            // Conteo desde los canales ya cargados: no re-parsear cada archivo en UI.
+            val n = conteoPorLista[f.nameWithoutExtension.take(80)] ?: 0
             val fuenteUrl = iptvUrlSources()[f.nameWithoutExtension]
-            sh.item("▶", f.nameWithoutExtension, "$n canales · toca para ver y reproducir") {
-                iptv = loadIptv(); go(Tab.IPTV)
+            sh.item("▶", f.nameWithoutExtension,
+                if (n > 0) "$n canales · toca para ver y reproducir" else "Toca para ver y reproducir") {
+                loadIptvAsync { go(Tab.IPTV) }
             }
             if (!fuenteUrl.isNullOrBlank()) sh.item("🔄", "Actualizar «${f.nameWithoutExtension}»", "Vuelve a descargar su URL guardada") {
                 descargarIptvUrl(f.nameWithoutExtension, fuenteUrl)
@@ -525,7 +545,8 @@ class MainActivity : AppCompatActivity() {
                     .setMessage("¿Borrar «${f.nameWithoutExtension}» de Tu Music Flow? El archivo original no se toca.")
                     .setNegativeButton("Cancelar", null)
                     .setPositiveButton("Borrar") { _, _ ->
-                        f.delete(); saveIptvUrlSource(f.nameWithoutExtension, null); iptv = loadIptv(); toast("Lista IPTV borrada"); refresh()
+                        f.delete(); saveIptvUrlSource(f.nameWithoutExtension, null)
+                        loadIptvAsync { toast("Lista IPTV borrada"); refresh() }
                     }.show()
             }
         }
@@ -2009,6 +2030,29 @@ class MainActivity : AppCompatActivity() {
         return libraryRowsCache
     }
 
+    /** Canales IPTV con favoritos primero, filas cacheadas entre refrescos. */
+    private fun iptvRows(): List<Row> {
+        val soloFavs = prefs.getBoolean("iptv_solo_favs", false)
+        val favs = refreshIptvFavs
+        // Con EPG, la guía actual/siguiente se renueva al cambiar el minuto.
+        val minuto = if (epg.isEmpty()) 0L else System.currentTimeMillis() / 60_000L
+        val key = System.identityHashCode(iptv).toString() + "|" + iptv.size + "|" +
+            favs.hashCode() + "|" + soloFavs + "|" + System.identityHashCode(epg) + "|" + minuto
+        if (key == iptvRowsKey) return iptvRowsCache
+        val canales = when {
+            soloFavs -> iptv.filter { it.uri in favs }
+            favs.isEmpty() -> iptv
+            else -> {
+                // Partición estable O(n): favoritos primero sin ordenar miles.
+                val (fav, resto) = iptv.partition { it.uri in favs }
+                fav + resto
+            }
+        }
+        iptvRowsCache = canales.map { trackRow(it) }
+        iptvRowsKey = key
+        return iptvRowsCache
+    }
+
     private fun trackRow(t: Track): Row {
         val extra = when {
             tab == Tab.CATEGORIAS && category == Category.MAS ->
@@ -2017,7 +2061,8 @@ class MainActivity : AppCompatActivity() {
                 " · 📁 ${t.folder}"
             t.isIptv -> {
                 val fav = if (t.uri in refreshIptvFavs) " · ⭐" else ""
-                val guia = com.zakponeck.tumusicflow.data.EpgParser.nowNext(epg, t.genre, t.title)
+                val guia = if (epg.isEmpty()) "" else
+                    com.zakponeck.tumusicflow.data.EpgParser.nowNext(epg, t.genre, t.title)
                 fav + if (guia.isNotBlank()) " · $guia" else ""
             }
             else -> ""
@@ -2124,13 +2169,11 @@ class MainActivity : AppCompatActivity() {
                 videos.map { trackRow(it) }
             }
             tab == Tab.IPTV -> {
-                val favs = refreshIptvFavs
-                val canales = if (prefs.getBoolean("iptv_solo_favs", false))
-                    iptv.filter { it.uri in favs } else iptv.sortedByDescending { it.uri in favs }
-                rutaText = "📺 IPTV · ${canales.size} canales" +
+                val filas = iptvRows()
+                rutaText = "📺 IPTV · ${filas.size} canales" +
                     if (prefs.getBoolean("iptv_solo_favs", false)) " ⭐ favoritos" else " de tus listas"
                 emptyText = "Sin canales IPTV todavía.\nToca 🔗 Agregar por URL y pega tu enlace M3U/M3U8, o importa el archivo desde Mis listas.\nLa app no incluye fuentes: solo reproduce tu lista."
-                canales.map { trackRow(it) }
+                filas
             }
             tab == Tab.LISTAS -> {
                 emptyText = getString(R.string.sin_listas)
@@ -2254,8 +2297,16 @@ class MainActivity : AppCompatActivity() {
     private fun playRow(row: Row, queueVisible: List<Track>) {
         val track = row.track ?: return
         val index = queueVisible.indexOfFirst { it.uri == track.uri }
-        if (index >= 0) playAndOpen(queueVisible, index)
-        else playAndOpen(listOf(track), 0)
+        if (index < 0) { playAndOpen(listOf(track), 0); return }
+        if (track.isIptv && queueVisible.size > 301) {
+            // Lista IPTV enorme: cola en ventana ±150 canales. Meter miles de
+            // MediaItems a ExoPlayer al tocar un canal trababa el reproductor;
+            // siguiente/anterior (zapping) sigue funcionando en la ventana.
+            val desde = (index - 150).coerceAtLeast(0)
+            val hasta = minOf(queueVisible.size, desde + 301)
+            val inicio = (hasta - 301).coerceAtLeast(0)
+            playAndOpen(queueVisible.subList(inicio, hasta), index - inicio)
+        } else playAndOpen(queueVisible, index)
     }
 
     private fun onRowLongClicked(row: Row, state: RowState): Boolean {

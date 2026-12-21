@@ -33,6 +33,22 @@ class ParsersYReglasTest {
         assertEquals("Noticias, mundo", out[0].artist); assertEquals("canal1", out[0].genre)
     }
 
+    @Test fun iptvListaGrandeTopeYAtributos() {
+        // Lista tipo iptv-org: miles de canales con atributos en cada línea.
+        val txt = buildString {
+            append("#EXTM3U\n")
+            for (i in 1..6000) {
+                append("#EXTINF:-1 tvg-id=\"c$i\" tvg-logo=\"https://example.com/$i.png\" group-title=\"Grupo ${i % 50}\",Canal $i\n")
+                append("https://example.com/$i.m3u8\n")
+            }
+        }
+        val out = M3uParser.parseIptv(txt, "Grande")
+        assertEquals(5000, out.size)
+        assertEquals("Canal 1", out[0].title); assertEquals("c1", out[0].genre)
+        assertEquals("Grupo 1", out[0].artist); assertEquals("Grande", out[0].folder)
+        assertTrue(out.all { it.isIptv })
+    }
+
     @Test fun epgAtributosEnOtroOrdenYEntidades() {
         val xml = """<tv><programme channel="Canal1" stop="20261221120000 +0000" start="20261221110000 +0000"><title>Noticias &amp; deporte</title></programme></tv>"""
         val map = EpgParser.parse(xml)

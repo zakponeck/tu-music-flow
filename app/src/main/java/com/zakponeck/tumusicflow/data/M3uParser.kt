@@ -5,6 +5,11 @@ package com.zakponeck.tumusicflow.data
  * Soporta #EXTINF:-1,Nombre  seguido de la URL en la línea siguiente.
  */
 object M3uParser {
+    // Regex de atributos IPTV compiladas una vez: antes se compilaban 3 por
+    // cada línea #EXTINF y una lista de miles de canales trababa al importar.
+    private val reGroupTitle = Regex("(?<![-\\w])group-title\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE)
+    private val reTvgLogo = Regex("(?<![-\\w])tvg-logo\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE)
+    private val reTvgId = Regex("(?<![-\\w])tvg-id\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE)
 
     /** Clave de duplicado: esquema/host sin mayúsculas, ruta y token exactos. */
     private fun claveUri(uri: String): String {
@@ -87,17 +92,16 @@ object M3uParser {
     fun parseIptv(text: String, lista: String): List<Track> {
         val out = mutableListOf<Track>()
         var title = ""; var group = ""; var logo = ""; var tvgId = ""
-        fun attr(line: String, name: String): String =
-            Regex("(?<![-\\w])$name\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE)
-                .find(line)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }?.trim().orEmpty()
+        fun attr(line: String, re: Regex): String =
+            re.find(line)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }?.trim().orEmpty()
         for (raw in text.removePrefix("\uFEFF").lineSequence()) {
             if (out.size >= 5000) break
             val line = raw.trim()
             when {
                 line.startsWith("#EXTINF", true) -> {
-                    group = attr(line, "group-title").take(80)
-                    logo = attr(line, "tvg-logo").take(500)
-                    tvgId = attr(line, "tvg-id").take(120)
+                    group = attr(line, reGroupTitle).take(80)
+                    logo = attr(line, reTvgLogo).take(500)
+                    tvgId = attr(line, reTvgId).take(120)
                     title = extinfTitle(line).take(200)
                 }
                 line.startsWith("#") || line.isEmpty() -> Unit
