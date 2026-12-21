@@ -263,9 +263,11 @@ class MainActivity : AppCompatActivity() {
                 val dur = PlayerController.durationMs
                 if (dur > 0) {
                     seek.max = dur; seek.progress = PlayerController.positionMs
+                    seek.secondaryProgress = PlayerController.bufferedMs.coerceIn(0, dur)
                     if (::grandeSeek.isInitialized && ::panelGrande.isInitialized &&
                         panelGrande.visibility == View.VISIBLE) {
                         grandeSeek.max = dur; grandeSeek.progress = PlayerController.positionMs
+                        grandeSeek.secondaryProgress = PlayerController.bufferedMs.coerceIn(0, dur)
                     }
                 }
                 saveLastQueue()
@@ -724,6 +726,9 @@ class MainActivity : AppCompatActivity() {
             PlayerController.current?.let { showLyrics(it) }
         }
         grandeSeek = findViewById(R.id.grandeProgreso)
+        // Buffer visible: tramo ya cargado en gris claro tras el progreso.
+        val bufferTint = ColorStateList.valueOf(0xFF8FA3B8.toInt())
+        seek.secondaryProgressTintList = bufferTint; grandeSeek.secondaryProgressTintList = bufferTint
         grandeTiempoActual = findViewById(R.id.grandeTiempoActual); grandeTiempoTotal = findViewById(R.id.grandeTiempoTotal)
         btnPlayGrande = findViewById(R.id.btnPlayGrande); btnShuffleGrande = findViewById(R.id.btnAleatorioGrande)
         btnRepeatGrande = findViewById(R.id.btnRepetirGrande); btnFavoritoGrande = findViewById(R.id.btnFavoritoGrande); grandeVideo = findViewById(R.id.grandeVideo)
@@ -798,9 +803,8 @@ class MainActivity : AppCompatActivity() {
         }
         panelReproductor.setOnClickListener { openFullPlayer() }
         findViewById<Button>(R.id.btnCerrarGrande).setOnClickListener { closeFullPlayer() }
-        findViewById<Button>(R.id.btnPantallaCompleta).setOnClickListener {
-            if (PlayerController.current?.isVideo == true) showVideoScreenOptions() else toggleFullscreen()
-        }
+        // ⛶ directo a pantalla completa (video o música); opciones en btnVideoPantalla.
+        findViewById<Button>(R.id.btnPantallaCompleta).setOnClickListener { toggleFullscreen() }
         findViewById<Button>(R.id.btnVideoPantalla).setOnClickListener { showVideoScreenOptions() }
         findViewById<Button>(R.id.btnVideoPistas).setOnClickListener { showVideoTracksMenu() }
         findViewById<Button>(R.id.btnEcualizadorGrande).setOnClickListener { showEqualizer() }

@@ -161,6 +161,8 @@ object PlayerController {
     val exoPlayer: ExoPlayer? get() = player
     val isPlaying: Boolean get() = player?.isPlaying == true
     val positionMs: Int get() = (player?.currentPosition ?: 0L).coerceAtLeast(0L).toInt()
+    /** Hasta dónde ya cargó (buffer visible en la barra como progreso secundario). */
+    val bufferedMs: Int get() = (player?.bufferedPosition ?: 0L).coerceAtLeast(0L).toInt()
     val durationMs: Int get() {
         val d = player?.duration ?: C.TIME_UNSET
         return if (d == C.TIME_UNSET || d < 0) 0 else d.toInt()
