@@ -7,6 +7,7 @@
         <item name="colorAccent">@color/acento</item>
         <item name="android:textColorPrimary">@color/texto</item>
         <item name="android:textColorSecondary">@color/texto_suave</item>
+        <item name="android:textAllCaps">false</item>
         <item name="alertDialogTheme">@style/Theme.TuMusicFlow.Dialog</item>
     </style>
     <!-- Diálogos propios Tu Music Flow: oscuros, redondeados, no el gris del sistema -->

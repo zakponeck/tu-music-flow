@@ -220,9 +220,17 @@ class SheetMenu(
     /** Fila tocable. [trailing] es un texto corto a la derecha (valor o ›). */
     fun item(
         icon: String, title: String, subtitle: String? = null, danger: Boolean = false,
-        trailing: String? = null, onClick: () -> Unit
+        trailing: String? = null, selected: Boolean = false, onClick: () -> Unit
     ): SheetMenu {
         val row = rowBase(icon, title, subtitle, danger)
+        if (selected) {
+            row.background = GradientDrawable().apply {
+                cornerRadius = dp(Diseno.RADIO_CHIP).toFloat()
+                setColor(withAlpha(cAccent, 0x2B)); setStroke(dp(1), withAlpha(cAccent, 0x88))
+            }
+            (row.layoutParams as? LinearLayout.LayoutParams)?.setMargins(dp(12), dp(3), dp(12), dp(3))
+                ?: run { row.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), dp(3), dp(12), dp(3)) } }
+        }
         if (trailing != null) row.addView(TextView(context).apply {
             text = trailing; setTextColor(cSoft); textSize = Diseno.TEXTO_CUERPO * textScale
             typeface = typeface()
@@ -239,6 +247,53 @@ class SheetMenu(
             Handler(Looper.getMainLooper()).post { onClick() }
         }
         body.addView(row); animated += row
+        return this
+    }
+
+
+    /** Cuadrícula de acceso directo: dos tarjetas grandes por fila, sin esconder opciones tras grupos. */
+    fun grid(entries: List<Triple<String, String, () -> Unit>>): SheetMenu {
+        entries.chunked(2).forEach { pair ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(16), dp(4), dp(16), dp(4))
+            }
+            pair.forEach { (icon, label, action) ->
+                var clicked = false
+                val card = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                    minimumHeight = dp(76); isClickable = true; isFocusable = true
+                    contentDescription = label
+                    setPadding(dp(8), dp(10), dp(8), dp(10))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(Diseno.RADIO_CHIP).toFloat()
+                        setColor(withAlpha(cAccent, 0x16)); setStroke(dp(1), withAlpha(cAccent, 0x45))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        marginStart = dp(4); marginEnd = dp(4)
+                    }
+                    setOnClickListener {
+                        if (clicked) return@setOnClickListener
+                        clicked = true; dialog.dismiss()
+                        Handler(Looper.getMainLooper()).post { action() }
+                    }
+                }
+                card.addView(TextView(context).apply {
+                    text = packedIcon(icon); textSize = 22f * textScale; gravity = Gravity.CENTER
+                    typeface = typeface(true)
+                })
+                card.addView(TextView(context).apply {
+                    text = Idioma.t(label); textSize = 13f * textScale; gravity = Gravity.CENTER
+                    setTextColor(cText); typeface = typeface(boldTitles); maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                row.addView(card)
+            }
+            if (pair.size == 1) row.addView(View(context).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+            })
+            body.addView(row); animated += row
+        }
         return this
     }
 

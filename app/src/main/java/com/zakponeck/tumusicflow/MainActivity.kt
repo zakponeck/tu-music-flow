@@ -354,9 +354,93 @@ class MainActivity : AppCompatActivity() {
     }
     private fun iptvFavs(): Set<String> = prefs.getStringSet("iptv_favs", emptySet()) ?: emptySet()
 
+
+    private fun iptvUrlSources(): MutableMap<String, String> {
+        val raw = prefs.getString("iptv_url_fuentes", "").orEmpty()
+        return raw.lineSequence().mapNotNull {
+            val i = it.indexOf('\t'); if (i <= 0) null else it.substring(0, i) to it.substring(i + 1)
+        }.toMap().toMutableMap()
+    }
+    private fun saveIptvUrlSource(nombre: String, url: String?) {
+        val map = iptvUrlSources()
+        if (url.isNullOrBlank()) map.remove(nombre) else map[nombre] = url
+        prefs.edit().putString("iptv_url_fuentes", map.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
+    }
+    private fun descargarIptvUrl(nombre0: String, url0: String) {
+        val url = url0.trim()
+        if (!(url.startsWith("https://", true) || url.startsWith("http://", true)) || url.length > 4000) {
+            toast("Pega una URL IPTV válida http:// o https://"); return
+        }
+        val nombre = nombre0.trim().take(60).ifBlank { "Mi lista IPTV" }
+        toast("Descargando tu lista IPTV… 📺")
+        Thread {
+            val resultado = runCatching {
+                var actual = url; var texto: String? = null
+                repeat(5) {
+                    if (texto != null) return@repeat
+                    val c = java.net.URL(actual).openConnection() as java.net.HttpURLConnection
+                    c.connectTimeout = 15000; c.readTimeout = 30000; c.instanceFollowRedirects = false
+                    c.setRequestProperty("User-Agent", "TuMusicFlow/1.32")
+                    val code = c.responseCode
+                    if (code in 300..399) {
+                        val loc = c.getHeaderField("Location") ?: error("redirección sin destino")
+                        actual = java.net.URL(java.net.URL(actual), loc).toString()
+                        if (!(actual.startsWith("https://", true) || actual.startsWith("http://", true))) error("redirección no válida")
+                    } else if (code in 200..299) {
+                        val bytes = c.inputStream.use { input ->
+                            val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384)
+                            while (true) { val n = input.read(buf); if (n < 0) break
+                                if (out.size() + n > 10_000_000) error("lista mayor de 10 MB")
+                                out.write(buf, 0, n) }
+                            out.toByteArray()
+                        }
+                        texto = String(bytes, Charsets.UTF_8)
+                    } else error("servidor respondió $code")
+                    c.disconnect()
+                }
+                val t = texto ?: error("demasiadas redirecciones")
+                val canales = M3uParser.parseIptv(t, nombre)
+                if (canales.isEmpty()) error("la URL no traía canales IPTV válidos")
+                val dir = java.io.File(filesDir, "iptv").apply { mkdirs() }
+                val seguro = nombre.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim().ifBlank { "Mi lista IPTV" }
+                java.io.File(dir, "$seguro.m3u").writeText(t)
+                canales.size
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                resultado.onSuccess { n ->
+                    saveIptvUrlSource(nombre, url); iptv = loadIptv(); tab = Tab.IPTV; openPlaylist = null; refresh()
+                    toast("IPTV por URL guardada: $n canales de «$nombre» 📺")
+                }.onFailure { toast("No se pudo cargar la URL IPTV: ${it.message ?: "revisa el enlace"}") }
+            }
+        }.start()
+    }
+    private fun showIptvUrlDialog(nombrePrevio: String = "", urlPrevia: String = "") {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val nombre = EditText(this).apply {
+            hint = "Nombre (opcional), ej. Mi proveedor"; setText(nombrePrevio); isSingleLine = true
+        }
+        val url = EditText(this).apply {
+            hint = "Pega aquí la URL M3U/M3U8"; setText(urlPrevia)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setSelection(text.length)
+        }
+        box.addView(nombre); box.addView(url)
+        dlg().setTitle("📺 IPTV por URL")
+            .setMessage("Pega el enlace de tu lista legal .m3u/.m3u8. Se descarga y queda guardada para reproducir y actualizar.")
+            .setView(box)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar y ver canales") { _, _ ->
+                descargarIptvUrl(nombre.text.toString(), url.text.toString())
+            }.show()
+    }
+
     private fun showIptvLists() {
         val files = iptvFiles()
         val sh = sheet().title("📺 Listas IPTV", "Solo tus listas importadas · la app no incluye fuentes")
+        sh.item("🔗", "Agregar IPTV por URL", "Pega el enlace M3U/M3U8: más fácil, sin buscar archivo") { showIptvUrlDialog() }
         sh.item("📥", "Importar lista M3U IPTV", "Archivo .m3u/.m3u8 de tu proveedor o lista legal") {
             importIptv.launch(arrayOf("*/*"))
         }
@@ -373,15 +457,19 @@ class MainActivity : AppCompatActivity() {
         }
         files.forEach { f ->
             val n = runCatching { M3uParser.parseIptv(f.readText(), f.nameWithoutExtension).size }.getOrDefault(0)
+            val fuenteUrl = iptvUrlSources()[f.nameWithoutExtension]
             sh.item("▶", f.nameWithoutExtension, "$n canales · toca para ver y reproducir") {
                 iptv = loadIptv(); go(Tab.IPTV)
+            }
+            if (!fuenteUrl.isNullOrBlank()) sh.item("🔄", "Actualizar «${f.nameWithoutExtension}»", "Vuelve a descargar su URL guardada") {
+                descargarIptvUrl(f.nameWithoutExtension, fuenteUrl)
             }
             sh.item("🗑", "Borrar «${f.nameWithoutExtension}»", "Quita esta lista de la app", danger = true) {
                 dlg().setTitle("Borrar lista IPTV")
                     .setMessage("¿Borrar «${f.nameWithoutExtension}» de Tu Music Flow? El archivo original no se toca.")
                     .setNegativeButton("Cancelar", null)
                     .setPositiveButton("Borrar") { _, _ ->
-                        f.delete(); iptv = loadIptv(); toast("Lista IPTV borrada"); refresh()
+                        f.delete(); saveIptvUrlSource(f.nameWithoutExtension, null); iptv = loadIptv(); toast("Lista IPTV borrada"); refresh()
                     }.show()
             }
         }
@@ -1444,7 +1532,7 @@ class MainActivity : AppCompatActivity() {
             Tab.LISTAS -> askNewPlaylist()
             Tab.RADIO -> importM3u.launch(arrayOf("*/*"))
             Tab.VIDEOS -> importIptv.launch(arrayOf("*/*"))
-            Tab.IPTV -> importIptv.launch(arrayOf("*/*"))
+            Tab.IPTV -> showIptvUrlDialog()
             Tab.COLA -> {
                 val n = PlayerController.clearUpcoming()
                 toast(if (n > 0) "Se quitaron $n siguientes de la cola" else "No hay siguientes que quitar")
@@ -1892,7 +1980,7 @@ class MainActivity : AppCompatActivity() {
             Tab.LISTAS -> { btnAccion1.text = "➕ Nueva lista"; btnAccion2.text = "📥 Importar listas" }
             Tab.RADIO -> { btnAccion1.text = "📥 Importar M3U"; btnAccion2.text = "📻 Quitar importadas" }
             Tab.VIDEOS -> { btnAccion1.text = "📥 Importar IPTV"; btnAccion2.text = "📺 Canales IPTV (${iptv.size})" }
-            Tab.IPTV -> { btnAccion1.text = "📥 Importar M3U IPTV"; btnAccion2.text = "📺 Mis listas IPTV" }
+            Tab.IPTV -> { btnAccion1.text = "🔗 Agregar por URL"; btnAccion2.text = "📺 Mis listas IPTV" }
             Tab.COLA -> { btnAccion1.text = "🧹 Quitar siguientes"; btnAccion2.text = "💾 Cola: guardar / mezclar" }
             Tab.NUBES -> { btnAccion1.text = "☁ Cambiar nube"; btnAccion2.text = "🔄 Actualizar" }
             Tab.INICIO, Tab.BUSCAR, Tab.AJUSTES -> {}
@@ -1923,7 +2011,7 @@ class MainActivity : AppCompatActivity() {
                     iptv.filter { it.uri in favs } else iptv.sortedByDescending { it.uri in favs }
                 rutaText = "📺 IPTV · ${canales.size} canales" +
                     if (prefs.getBoolean("iptv_solo_favs", false)) " ⭐ favoritos" else " de tus listas"
-                emptyText = "Sin canales IPTV todavía.\nToca 📥 Importar M3U IPTV y elige tu lista .m3u/.m3u8.\nLa app no incluye fuentes: solo reproduce tu lista."
+                emptyText = "Sin canales IPTV todavía.\nToca 🔗 Agregar por URL y pega tu enlace M3U/M3U8, o importa el archivo desde Mis listas.\nLa app no incluye fuentes: solo reproduce tu lista."
                 canales.map { trackRow(it) }
             }
             tab == Tab.LISTAS -> {
@@ -3506,7 +3594,28 @@ class MainActivity : AppCompatActivity() {
     )
 
     private fun showMainMenu() {
-        if (prefs.getString("menu_principal", "grupos") == "lista") { showMainMenuLista(); return }
+        when (prefs.getString("menu_principal", "cuadricula")) {
+            "lista" -> { showMainMenuLista(); return }
+            "grupos" -> { showMainMenuGrupos(); return }
+        }
+        val sh = sheet().title("Menú", "Todo a la vista: toca una tarjeta")
+        val cur = PlayerController.current
+        if (cur != null) sh.item(if (PlayerController.isPlaying) "⏸" else "▶", cur.title.take(40), "Toca para ${if (PlayerController.isPlaying) "pausar" else "seguir"}") { PlayerController.toggle() }
+        sh.grid(listOf(
+            Triple("🏠", "Inicio") { go(Tab.INICIO) }, Triple("🎵", "Música") { go(Tab.BIBLIOTECA) },
+            Triple("📺", "IPTV por URL") { showIptvUrlDialog() }, Triple("📻", "Radio") { go(Tab.RADIO) },
+            Triple("🎬", "Videos") { go(Tab.VIDEOS) }, Triple("⭐", "Listas") { go(Tab.LISTAS) },
+            Triple("🎚", "Ecualizador") { showEqualizer() }, Triple("⚙", "Ajustes") { go(Tab.AJUSTES) }
+        ))
+        gruposMenu().forEach { (_, nombre, entradas) ->
+            sh.section(nombre)
+            sh.grid(entradas.map { Triple(it.icon, it.title, it.action) })
+        }
+        sh.item("☰", "Ver todo en una lista", "Si prefieres filas en vez de tarjetas") { showMainMenuLista() }
+        sh.show()
+    }
+
+    private fun showMainMenuGrupos() {
         val sh = sheet().title("Tu Music Flow", "${library.size} canciones · ${videos.size} videos · ${radio.size} radios")
         val cur = PlayerController.current
         if (cur != null) sh.item(if (PlayerController.isPlaying) "⏸" else "▶", cur.title.take(40), "Toca para ${if (PlayerController.isPlaying) "pausar" else "seguir"}") { PlayerController.toggle() }
@@ -3604,7 +3713,7 @@ class MainActivity : AppCompatActivity() {
     ) {
         val sh = sheet().title(title, subtitle)
         labels.forEachIndexed { i, label ->
-            sh.item(if (i == selected) "✓" else "○", label) { onPick(i) }
+            sh.item(if (i == selected) "✓" else "○", label, selected = i == selected, trailing = if (i == selected) "✓" else null) { onPick(i) }
         }
         sh.show()
     }
@@ -3796,6 +3905,13 @@ class MainActivity : AppCompatActivity() {
                 homeCardsSignature = null; refresh(); toast("Estilo ${estilosInicio[i]} aplicado 🎨")
             }
         }
+        sh.item("☰", "Menú principal", "Cuadrícula, grupos o lista", trailing = when (prefs.getString("menu_principal", "cuadricula")) { "lista" -> "Lista"; "grupos" -> "Grupos"; else -> "Cuadrícula" }) {
+            val ids = listOf("cuadricula", "grupos", "lista")
+            showChoiceSheet("Menú principal", "Elige cómo se ven todas las opciones", listOf("Cuadrícula directa", "Por grupos", "Lista completa"), ids.indexOf(prefs.getString("menu_principal", "cuadricula")).coerceAtLeast(0)) { i ->
+                prefs.edit().putString("menu_principal", ids[i]).apply(); toast("Menú ${listOf("en cuadrícula", "por grupos", "en lista")[i]} aplicado")
+            }
+        }
+        sh.item("🔗", "IPTV por URL", "Pega tu enlace M3U/M3U8 sin buscar archivo") { showIptvUrlDialog() }
         sh.section("Secciones del inicio")
         keys.forEach { (key, iconLabel) ->
             sh.toggle(iconLabel.first, iconLabel.second, null, checked = prefs.getBoolean(key, true)) { on ->
@@ -4507,11 +4623,11 @@ class MainActivity : AppCompatActivity() {
             .item("🧩", "Packs de iconos", "Clásico, neón, minimal o retro", trailing = prefs.getString("icon_pack", "clasico") ?: "clasico") { showIconTextCustomize() }
             .item("🔠", "Iconos y textos", "Forma, tamaño, etiquetas, fuente y negrita") { showIconTextCustomize() }
             .item("🎤", "Estilo de letras", "Tamaño, color, alineación y fondo") { showLyricsCustomize() }
-            .item("🗂", "Menú principal", "Por grupos (limpio) o lista completa",
-                trailing = if (prefs.getString("menu_principal", "grupos") == "lista") "Lista" else "Grupos") {
-                val ids = listOf("grupos", "lista")
-                showChoiceSheet("Menú principal", null, listOf("Por grupos (minimalista)", "Lista completa"),
-                    ids.indexOf(prefs.getString("menu_principal", "grupos")).coerceAtLeast(0)) { i ->
+            .item("🗂", "Menú principal", "Cuadrícula directa, grupos o lista completa",
+                trailing = when (prefs.getString("menu_principal", "cuadricula")) { "lista" -> "Lista"; "grupos" -> "Grupos"; else -> "Cuadrícula" }) {
+                val ids = listOf("cuadricula", "grupos", "lista")
+                showChoiceSheet("Menú principal", "Cuadrícula muestra todas las opciones en tarjetas grandes", listOf("Cuadrícula directa (recomendada)", "Por grupos", "Lista completa"),
+                    ids.indexOf(prefs.getString("menu_principal", "cuadricula")).coerceAtLeast(0)) { i ->
                     prefs.edit().putString("menu_principal", ids[i]).apply(); showSettings()
                 }
             }
