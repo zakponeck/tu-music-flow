@@ -100,14 +100,6 @@ tasks.configureEach {
     if (name == "assembleDebug") finalizedBy("copiarApkNormalDebug")
 }
 
-// CI compila assembleDebug (ambos flavors); el libre aun no compila en CI
-// y el APK que se publica es el normal. Deshabilitar solo libre-debug.
-androidComponents {
-    beforeVariants(selector().withFlavor("distribucion" to "libre").withBuildType("debug")) {
-        enable = false
-    }
-}
-
 gradle.buildFinished {
     var f: Throwable? = failure
     var nivel = 0
