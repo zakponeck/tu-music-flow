@@ -339,7 +339,10 @@ class MainActivity : AppCompatActivity() {
         }
         files.forEach { f ->
             val n = runCatching { M3uParser.parseIptv(f.readText(), f.nameWithoutExtension).size }.getOrDefault(0)
-            sh.item("📺", f.nameWithoutExtension, "$n canales · toca para borrar esta lista", danger = true) {
+            sh.item("▶", f.nameWithoutExtension, "$n canales · toca para ver y reproducir") {
+                iptv = loadIptv(); go(Tab.IPTV)
+            }
+            sh.item("🗑", "Borrar «${f.nameWithoutExtension}»", "Quita esta lista de la app", danger = true) {
                 dlg().setTitle("Borrar lista IPTV")
                     .setMessage("¿Borrar «${f.nameWithoutExtension}» de Tu Music Flow? El archivo original no se toca.")
                     .setNegativeButton("Cancelar", null)
@@ -569,6 +572,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.ajBuscarAjustes)?.setOnClickListener { showSettingsSearch() }
         findViewById<Button>(R.id.ajInterfaz).setOnClickListener { showSettings() }
         findViewById<Button>(R.id.ajReproduccion).setOnClickListener { showPlaybackSettings() }
+        findViewById<Button>(R.id.ajIptv)?.setOnClickListener { showIptvLists() }
         findViewById<Button>(R.id.ajCache).setOnClickListener { askClearCache() }
         findViewById<Button>(R.id.ajAlmacenamiento).setOnClickListener { showStorage() }
         findViewById<Button>(R.id.ajCopia).setOnClickListener { showBackup() }
@@ -2049,6 +2053,7 @@ class MainActivity : AppCompatActivity() {
             sh.item("📻", "Canción que suena", "Nombre anunciado por la estación") { showRadioSong() }
         }
         if (track.isVideo) {
+            sh.item("📺", "IPTV: listas y canales", "Importa tu M3U y reproduce canales") { showIptvLists() }
             sh.item("⛶", "Pantalla y zoom", "Ajustar, llenar, estirar, PiP…") { showVideoScreenOptions() }
             sh.item("🎧", "Audio y subtítulos", "Pistas del video/IPTV") { showVideoTracksMenu() }
         }
@@ -3879,7 +3884,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.30.1")
+        dlg().setTitle("Tu Music Flow v1.30.2")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\n👑 Creador: Brandon Alberto Mendoza Morales (zakponeck)\n✉ vargvikernes05@gmail.com\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo público: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
