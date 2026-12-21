@@ -195,7 +195,7 @@ object M3uParser {
         }
         s = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
             .replace("&apos;", "'").replace("&amp;", "&")
-        cdata.forEachIndexed { i, v -> s = s.replace("\u0000$i\u0000", v) }
+        cdata.forEachIndexed { i, v -> s = s.replace("\u0000$i\u0000", v.replace("&#38;", "&").replace("&amp;", "&")) }
         return s.trim()
     }
 

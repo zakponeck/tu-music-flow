@@ -99,7 +99,7 @@ class ParsersYReglasTest {
 
     @Test fun pulidoEpgCdataLiteralYLetras() {
         val xml = """<tv><programme start="20261221110000 +0000" stop="20261221120000 +0000" xchannel="mal" channel="ok"><title><![CDATA[A <b> &amp; B]]></title></programme></tv>"""
-        assertEquals("A <b> &amp; B", EpgParser.parse(xml)["ok"]!!.single().title)
+        assertEquals("A <b> & B", EpgParser.parse(xml)["ok"]!!.single().title)
         val lines = Lyrics.parse("[offset:+999999999]\n[00:75.00]Mal\n[00:10.00]Bien")
         assertEquals(listOf("Bien"), lines.map { it.text })
         assertTrue(lines.single().timeMs <= 3_610_000L)
