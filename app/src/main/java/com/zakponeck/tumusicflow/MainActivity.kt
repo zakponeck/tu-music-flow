@@ -261,7 +261,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             // En pausa sin reproductor grande no hace falta medio segundo.
-            mainHandler.postDelayed(this, if (PlayerController.isPlaying) 500L else 1000L)
+            mainHandler.postDelayed(this, if (PlayerController.isPlaying) 500L else 2000L)
         }
     }
 
@@ -281,8 +281,6 @@ class MainActivity : AppCompatActivity() {
                     val mergedText = (saved + "\n" + text).trim()
                     prefs.edit().putString("radio_importada_m3u", mergedText).apply()
                     radio = mergedRadio()
-        iptv = loadIptv(); loadEpg()
-        CloudStore.warmUp(this)
                     tab = Tab.RADIO; openPlaylist = null; refresh()
                     toast("Radio importada y guardada: ${parsed.size} estaciones, ${radio.size} en total 📻")
                 } else toast("Ese archivo no traía estaciones válidas")
@@ -784,8 +782,10 @@ class MainActivity : AppCompatActivity() {
 
         applyTheme()
         Thread {
+            // IPTV/EPG fuera del hilo principal: arranque y scroll sin tirones.
             val canales = runCatching { loadIptv() }.getOrDefault(emptyList())
-            if (canales.isNotEmpty()) runOnUiThread {
+            loadEpg()
+            runOnUiThread {
                 if (!isFinishing && !isDestroyed) { iptv = canales; if (tab == Tab.IPTV) refresh() }
             }
         }.start()
@@ -3958,7 +3958,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.31.0")
+        dlg().setTitle("Tu Music Flow v1.31.1")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\n👑 Creador: Brandon Alberto Mendoza Morales (zakponeck)\n✉ vargvikernes05@gmail.com\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo público: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
@@ -8086,6 +8086,7 @@ class MainActivity : AppCompatActivity() {
         // Typeface una vez por actualizacion, no por fila al hacer scroll.
         private var cachedTypefaceTitulo: Typeface = appTypeface(cachedBold)
         private var cachedTypefaceSub: Typeface = appTypeface(false)
+        private var padH = dp(10); private var padV = dp(8); private var padVCompacto = dp(4)
 
         fun update(newRows: List<Row>, newState: RowState) {
             items = newRows
@@ -8135,7 +8136,7 @@ class MainActivity : AppCompatActivity() {
             val escala = cachedEscala
             holder.titulo.textSize = when (estiloBib) { 1 -> 13f; 2 -> 17f; else -> 15f } * escala
             holder.subtitulo.textSize = (if (estiloBib == 1) 11f else 12f) * escala
-            view.setPadding(dp(10), dp(if (estiloBib == 1) 4 else 8), dp(10), dp(if (estiloBib == 1) 4 else 8))
+            view.setPadding(padH, if (estiloBib == 1) padVCompacto else padV, padH, if (estiloBib == 1) padVCompacto else padV)
             if (holder.portada.visibility == View.VISIBLE) {
                 ArtworkLoader.load(this@MainActivity, track, holder.portada, if (estiloBib == 2) 288 else 144)
             }
