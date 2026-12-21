@@ -6,6 +6,15 @@ package com.zakponeck.tumusicflow.data
  */
 object M3uParser {
 
+    /** Clave de duplicado: esquema/host sin mayúsculas, ruta y token exactos. */
+    private fun claveUri(uri: String): String {
+        val i = uri.indexOf("://"); if (i < 0) return uri
+        val resto = uri.substring(i + 3); val corte = resto.indexOfFirst { it == '/' || it == '?' || it == '#' }
+        val host = if (corte < 0) resto else resto.substring(0, corte)
+        val cola = if (corte < 0) "" else resto.substring(corte)
+        return uri.substring(0, i).lowercase() + "://" + host.lowercase() + cola
+    }
+
     /** Título tras la primera coma fuera de comillas (group-title="a, b" no lo corta). */
     private fun extinfTitle(line: String): String {
         var enComillas = false
@@ -67,7 +76,7 @@ object M3uParser {
                 }
             }
         }
-        return tracks.distinctBy { it.uri.lowercase() }
+        return tracks.distinctBy { claveUri(it.uri) }
     }
 
     /**
@@ -107,7 +116,7 @@ object M3uParser {
                 }
             }
         }
-        return out.distinctBy { it.uri.lowercase() }
+        return out.distinctBy { claveUri(it.uri) }
     }
 
     /** Una entrada de lista importada: ruta/URL tal cual + título/duración si el archivo los trae. */

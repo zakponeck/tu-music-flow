@@ -79,6 +79,7 @@ import java.util.Calendar
 import kotlin.random.Random
 
 class MainActivity : AppCompatActivity() {
+    private companion object { @Volatile var crashHandlerInstalado = false }
     private enum class Tab { INICIO, BIBLIOTECA, CATEGORIAS, LISTAS, RADIO, VIDEOS, IPTV, BUSCAR, AJUSTES, COLA, NUBES }
     private enum class Category(val label: String, val icon: String, val grouped: Boolean) {
         TODAS("Todas las canciones", "🎵", false),
@@ -165,6 +166,8 @@ class MainActivity : AppCompatActivity() {
     private val scrollGuardado = mutableMapOf<String, Pair<Int, Int>>()
     private var scrollKeyActual: String? = null
     private var ultimaQueryScroll: String = ""
+    private var focoRunnable: Runnable? = null
+    private var focoPrev: Pair<Int, Int>? = null
     private lateinit var panelReproductor: View
     private lateinit var saludo: TextView
     private lateinit var resumen: TextView
@@ -284,20 +287,28 @@ class MainActivity : AppCompatActivity() {
     }
     private val importM3u = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }
-            .getOrNull()?.let { text0 ->
-                val text = if (text0.contains("[playlist]", true)) M3uParser.fromPls(text0) else text0
-                val parsed = M3uParser.parse(text)
-                if (parsed.isNotEmpty()) {
-                    // Se guarda y se fusiona: no reemplaza las incluidas ni se pierde al cerrar.
-                    val saved = prefs.getString("radio_importada_m3u", "").orEmpty()
-                    val mergedText = (saved + "\n" + text).trim()
-                    prefs.edit().putString("radio_importada_m3u", mergedText).apply()
-                    radio = mergedRadio()
-                    tab = Tab.RADIO; openPlaylist = null; refresh()
-                    toast("Radio importada y guardada: ${parsed.size} estaciones, ${radio.size} en total 📻")
-                } else toast("Ese archivo no traía estaciones válidas")
-            } ?: toast("No se pudo leer el archivo")
+        Thread {
+            val text0 = leerTextoLimitado(uri, 2_000_000)
+            val parsed = text0?.let {
+                M3uParser.parse(if (it.contains("[playlist]", true)) M3uParser.fromPls(it) else it)
+            }.orEmpty()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (text0 == null) { toast("No se pudo leer el archivo (máx. 2 MB)"); return@runOnUiThread }
+                if (parsed.isEmpty()) { toast("Ese archivo no traía estaciones válidas"); return@runOnUiThread }
+                // Solo estaciones parseadas y deduplicadas: reimportar no infla las prefs.
+                val previas = M3uParser.parse(prefs.getString("radio_importada_m3u", "").orEmpty())
+                val todas = (previas + parsed).distinctBy { it.uri }.take(2000)
+                val guardado = buildString {
+                    append("#EXTM3U\n")
+                    todas.forEach { append("#EXTINF:-1,").append(it.title.replace('\n', ' ')).append('\n').append(it.uri).append('\n') }
+                }
+                prefs.edit().putString("radio_importada_m3u", guardado).apply()
+                radio = mergedRadio()
+                tab = Tab.RADIO; openPlaylist = null; refresh()
+                toast("Radio importada y guardada: ${parsed.size} estaciones, ${radio.size} en total 📻")
+            }
+        }.start()
     }
 
     /** IPTV: listas M3U del usuario guardadas en archivos propios; sin fuentes incluidas. */
@@ -308,13 +319,7 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                     ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
             }.getOrNull()?.substringBeforeLast('.')?.take(60)?.ifBlank { null } ?: "Mi lista IPTV"
-            val texto = runCatching {
-                contentResolver.openInputStream(uri)?.use { input ->
-                    val bytes = input.readBytes()
-                    if (bytes.size > 10_000_000) error("grande")
-                    String(bytes, Charsets.UTF_8)
-                }
-            }.getOrNull()
+            val texto = leerTextoLimitado(uri, 10_000_000)
             val canales = texto?.let { M3uParser.parseIptv(it, nombre) }.orEmpty()
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -348,13 +353,11 @@ class MainActivity : AppCompatActivity() {
     private val importEpg = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         Thread {
-            val texto = runCatching {
-                contentResolver.openInputStream(uri)?.use { it.readBytes().take(20_000_000).toByteArray() }
-                    ?.toString(Charsets.UTF_8)
-            }.getOrNull()
+            val texto = leerTextoLimitado(uri, 20_000_000)
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (texto.isNullOrBlank() || !texto.contains("<programme", true)) {
-                    toast("Ese archivo no es EPG XMLTV válido"); return@runOnUiThread
+                    toast("Ese archivo no es EPG XMLTV válido (máx. 20 MB)"); return@runOnUiThread
                 }
                 runCatching {
                     val dir = java.io.File(filesDir, "iptv").apply { mkdirs() }
@@ -366,6 +369,22 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
     private fun iptvFavs(): Set<String> = prefs.getStringSet("iptv_favs", emptySet()) ?: emptySet()
+
+    /** Lee con tope real durante la lectura: un archivo enorme no entra entero a memoria. */
+    private fun leerBytesLimitado(uri: Uri, maxBytes: Int): ByteArray? = runCatching {
+        contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024); var total = 0
+            while (true) {
+                val n = input.read(buf); if (n < 0) break
+                total += n; if (total > maxBytes) return@use null
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        }
+    }.getOrNull()
+    private fun leerTextoLimitado(uri: Uri, maxBytes: Int): String? =
+        leerBytesLimitado(uri, maxBytes)?.toString(Charsets.UTF_8)
 
 
     private fun iptvUrlSources(): MutableMap<String, String> {
@@ -510,34 +529,46 @@ class MainActivity : AppCompatActivity() {
     private val importLyrics = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         val track = pendienteLetra; pendienteLetra = null
         if (uri == null || track == null) return@registerForActivityResult
-        val text = runCatching {
-            contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-        }.getOrNull()
-        if (text.isNullOrBlank() || Lyrics.parse(text).isEmpty()) {
-            toast("Ese archivo no traía letra válida")
-        } else {
-            prefs.edit().putString(lyricsKey(track), text.take(200_000)).apply()
-            if (overlayUri == track.uri) { overlayUri = null; overlayLines = emptyList(); overlayLastText = "" }
-            toast("Letra guardada offline para esta canción 🎤")
-            showLyrics(track)
-        }
+        Thread {
+            val text = leerTextoLimitado(uri, 200_000)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (text.isNullOrBlank() || Lyrics.parse(text).isEmpty()) {
+                    toast("Ese archivo no traía letra válida (máx. 200 KB)")
+                } else {
+                    prefs.edit().putString(lyricsKey(track), text).apply()
+                    if (overlayUri == track.uri) { overlayUri = null; overlayLines = emptyList(); overlayLastText = "" }
+                    toast("Letra guardada offline para esta canción 🎤")
+                    showLyrics(track)
+                }
+            }
+        }.start()
     }
 
     private val pickArtwork = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         val track = pendientePortada; pendientePortada = null
         if (uri == null || track == null) return@registerForActivityResult
-        val ok = runCatching {
-            val dest = ArtworkLoader.overrideFile(this, track)
-            contentResolver.openInputStream(uri)?.use { input ->
-                dest.outputStream().use { output -> input.copyTo(output) }
-            } ?: error("sin imagen")
-            android.graphics.BitmapFactory.decodeFile(dest.absolutePath) ?: error("no es imagen")
-            true
-        }.getOrDefault(false)
-        if (ok) {
-            ArtworkLoader.clearFor(track); ultimoUriPortada = null
-            toast("Carátula actualizada 🖼"); refresh(); updatePlayerUi()
-        } else toast("No se pudo usar esa imagen")
+        Thread {
+            val ok = runCatching {
+                val dest = ArtworkLoader.overrideFile(this, track)
+                val bytes = leerBytesLimitado(uri, 20_000_000) ?: error("grande")
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("no es imagen")
+                // Temporal + renombrar: si falla, la carátula anterior se conserva.
+                val tmp = java.io.File(dest.parentFile, dest.name + ".tmp")
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = true); tmp.delete() }
+                true
+            }.getOrDefault(false)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (ok) {
+                    ArtworkLoader.clearFor(track); ultimoUriPortada = null
+                    toast("Carátula actualizada 🖼"); refresh(); updatePlayerUi()
+                } else toast("No se pudo usar esa imagen (máx. 20 MB)")
+            }
+        }.start()
     }
 
     private val importSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -578,7 +609,10 @@ class MainActivity : AppCompatActivity() {
     }
     private val importBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        val text = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+        Thread {
+            val text = leerTextoLimitado(uri, 10_000_000)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
         if (text != null && store.importJson(text)) {
             // Los ids de MediaStore pueden no coincidir (otro teléfono / reinstalación):
             // se re-vinculan con tus archivos al recargar la biblioteca, y se descarta la
@@ -587,7 +621,9 @@ class MainActivity : AppCompatActivity() {
                 .remove("ultima_cola_uris").remove("ultima_cola_indice").remove("ultima_cola_posicion").apply()
             toast("Copia restaurada: listas, favoritos y ajustes ☁"); applyTheme(); refresh(); loadLibrary()
         }
-        else toast("Esa copia no es válida de Tu Music Flow")
+        else toast("Esa copia no es válida de Tu Music Flow (máx. 10 MB)")
+            }
+        }.start()
     }
 
     // Borrar con permiso del sistema (Android 11+): el usuario confirma en el diálogo de Android.
@@ -630,10 +666,14 @@ class MainActivity : AppCompatActivity() {
             getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE).getString("idioma", "es") ?: "es"
         com.zakponeck.tumusicflow.ui.Idioma.en = com.zakponeck.tumusicflow.ui.Idioma.codigo == "en"
         // Si algo tumba la app, guardar el error para mostrarlo al volver (diagnóstico real).
-        val previo = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { hilo, error ->
+        // Una sola vez por proceso y con applicationContext: no apilar handlers ni fugar Activities.
+        if (!crashHandlerInstalado) {
+            crashHandlerInstalado = true
+            val appCtx = applicationContext
+            val previo = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { hilo, error ->
             runCatching {
-                val sp = getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
+                val sp = appCtx.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
                 val texto = error.stackTraceToString().take(3000)
                 val hist = (sp.getString("errores_historial", "") ?: "")
                 sp.edit().putString("ultimo_crash", texto)
@@ -641,6 +681,7 @@ class MainActivity : AppCompatActivity() {
                     .commit()
             }
             previo?.uncaughtException(hilo, error)
+            }
         }
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -908,7 +949,7 @@ class MainActivity : AppCompatActivity() {
         setupSwipeTabs()
         runCatching {
             ContextCompat.registerReceiver(this, volumenReceiver,
-                android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"), ContextCompat.RECEIVER_EXPORTED)
+                android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"), ContextCompat.RECEIVER_NOT_EXPORTED)
         }
         mainHandler.postDelayed({ sincronizarAlAbrir() }, 10_000)
         requestAudioIfNeeded()
@@ -989,6 +1030,8 @@ class MainActivity : AppCompatActivity() {
         if (PlayerController.current != null) openFullPlayer()
     }
     override fun onDestroy() {
+        focoRunnable?.let { mainHandler.removeCallbacks(it) }
+        restaurarFoco()
         fundidoAlarma?.let { mainHandler.removeCallbacks(it) }
         runCatching { PlayerController.exoPlayer?.volume = 1f }
         runCatching { unregisterReceiver(volumenReceiver) }
@@ -1040,7 +1083,7 @@ class MainActivity : AppCompatActivity() {
         val importedText = prefs.getString("radio_importada_m3u", "").orEmpty()
         val imported = if (importedText.isBlank()) emptyList()
             else runCatching { M3uParser.parse(importedText) }.getOrDefault(emptyList())
-        return (bundled + imported).distinctBy { it.uri.lowercase() }
+        return (bundled + imported).distinctBy { it.uri }
     }
 
     /** Búsqueda sin acentos: "cancion" encuentra "Canción", "nino" encuentra "niño". */
@@ -6319,21 +6362,27 @@ class MainActivity : AppCompatActivity() {
                 " en aleatorio, con volumen máximo al 50 %, sin crossfade brusco y temporizador de 60 min.")
             .setNegativeButton("Cancelar", null)
             .setPositiveButton("Empezar") { _, _ ->
-                val prevLimite = prefs.getInt("vol_limite", 0)
-                val prevCross = prefs.getInt("crossfade_sec", 0)
+                focoRunnable?.let { mainHandler.removeCallbacks(it) }
+                if (focoPrev == null) focoPrev = prefs.getInt("vol_limite", 0) to prefs.getInt("crossfade_sec", 0)
                 prefs.edit().putInt("vol_limite", 50).putInt("crossfade_sec", 8).apply()
                 applyPlaybackSettings(); aplicarLimiteVolumen()
                 PlayerController.setSleepTimer(60)
                 playAndOpen(base.shuffled().take(200), 0)
-                // Al terminar la hora se restauran tus ajustes (si la app sigue abierta).
-                mainHandler.postDelayed({
-                    if (!isFinishing && !isDestroyed) {
-                        prefs.edit().putInt("vol_limite", prevLimite).putInt("crossfade_sec", prevCross).apply()
-                        applyPlaybackSettings()
-                    }
-                }, 60 * 60_000L)
+                val r = Runnable { restaurarFoco() }
+                focoRunnable = r
+                mainHandler.postDelayed(r, 60 * 60_000L)
                 toast("🎯 Modo foco: 60 min")
             }.show()
+    }
+
+    /** Restaura ajustes del modo foco solo si siguen siendo los que puso el foco. */
+    private fun restaurarFoco() {
+        val prev = focoPrev ?: return
+        focoPrev = null; focoRunnable = null
+        if (prefs.getInt("vol_limite", 0) == 50 && prefs.getInt("crossfade_sec", 0) == 8) {
+            prefs.edit().putInt("vol_limite", prev.first).putInt("crossfade_sec", prev.second).apply()
+            if (!isFinishing && !isDestroyed) applyPlaybackSettings()
+        }
     }
 
     // ---------- listas con reglas (se arman al abrirlas) ----------
@@ -8155,7 +8204,7 @@ class MainActivity : AppCompatActivity() {
         Thread {
             var nuevas = 0; var ya = 0; var fallos = 0
             runCatching {
-                val todas = pistasConocidas ?: CloudApi.list(this, prov)
+                val todas = pistasConocidas ?: CloudApi.list(applicationContext, prov)
                 val objetivo = todas.filter { (it.folder.ifBlank { "(raíz)" }) in carpetas &&
                     (CloudApi.isAudio(it.fileName.ifBlank { it.title }) || it.mimeType.startsWith("audio")) }
                 objetivo.forEachIndexed { i, t ->
@@ -8164,13 +8213,14 @@ class MainActivity : AppCompatActivity() {
                         (t.sizeBytes <= 0L || dest.length() >= t.sizeBytes)
                     if (completa) { ya++; return@forEachIndexed }
                     java.io.File(dest.parentFile, dest.name + ".part").delete()
-                    runCatching { CloudApi.downloadTrack(this, t, dest) }.onSuccess { nuevas++ }.onFailure { fallos++ }
-                    if (!silencioso && (i % 5 == 0)) runOnUiThread { toast("Sincronizando ${i + 1}/${objetivo.size}…") }
+                    runCatching { CloudApi.downloadTrack(applicationContext, t, dest) }.onSuccess { nuevas++ }.onFailure { fallos++ }
+                    if (!silencioso && (i % 5 == 0)) runOnUiThread { if (!isFinishing && !isDestroyed) toast("Sincronizando ${i + 1}/${objetivo.size}…") }
                 }
             }.onFailure { fallos++ }
             if (fallos == 0) prefs.edit().putLong("sync_ultima", System.currentTimeMillis()).apply()
             syncEnCurso = false
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (!silencioso || nuevas > 0) toast("Sync lista: $nuevas nuevas, $ya ya estaban" + if (fallos > 0) ", $fallos fallaron" else "")
             }
         }.start()
@@ -8179,9 +8229,18 @@ class MainActivity : AppCompatActivity() {
     private fun sincronizarAlAbrir() {
         if (!prefs.getBoolean("sync_auto", false)) return
         if (System.currentTimeMillis() - prefs.getLong("sync_ultima", 0L) < 12 * 3600_000L) return
-        CloudProvider.values().forEach { prov ->
-            if (carpetasSync(prov).isNotEmpty() && CloudStore.isConnected(this, prov)) sincronizarNube(prov, null, silencioso = true)
+        val provs = CloudProvider.values().filter {
+            carpetasSync(it).isNotEmpty() && CloudStore.isConnected(this, it)
         }
+        if (provs.isEmpty()) return
+        // En serie: antes el primero marcaba syncEnCurso y los demás se perdían.
+        Thread {
+            provs.forEach { prov ->
+                while (syncEnCurso) Thread.sleep(1000)
+                runOnUiThread { if (!isFinishing && !isDestroyed) sincronizarNube(prov, null, silencioso = true) }
+                Thread.sleep(1500)
+            }
+        }.start()
     }
 
     private fun downloadCloudTrack(track: Track, quiet: Boolean = false) {

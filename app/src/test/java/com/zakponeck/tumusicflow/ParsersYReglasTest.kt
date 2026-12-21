@@ -43,6 +43,11 @@ class ParsersYReglasTest {
         assertEquals(1, out.size); assertEquals("Radio Uno", out[0].title)
     }
 
+    @Test fun iptvTokenDistintoNoEsDuplicado() {
+        val txt = "#EXTM3U\n#EXTINF:-1,Uno\nhttps://example.com/1.m3u8?token=AbC\n#EXTINF:-1,Dos\nhttps://example.com/1.m3u8?token=aBc\n"
+        assertEquals(2, M3uParser.parseIptv(txt, "x").size)
+    }
+
     @Test fun playlistDuracionDecimalYTituloConComa() {
         val out = M3uParser.parsePlaylists("#EXTM3U\n#EXTINF:123.9,Artista, Tema\nMusic/tema.mp3\n", "x")
         assertEquals(123L, out.single().entries.single().durationSec)

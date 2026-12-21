@@ -35,7 +35,7 @@ Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra
   - Toca una canción para reproducirla.
   - Mantén presionada una canción para agregarla a Favoritos.
   - Botón **＋ Lista** para crear una lista; al abrirla puedes reproducirla completa.
-- **Radio por internet**: trae incluidas **22 estaciones** (Puebla, Atlixco, Texmelucan, Polonia y CDMX) en
+- **Radio por internet**: trae incluidas **23 estaciones** (Puebla, Atlixco, Texmelucan, Polonia y CDMX) en
   `app/src/main/assets/radios-puebla.m3u`, el mismo M3U que ya usaba Brandon en Symfonium.
   - También importa cualquier archivo **.m3u / .m3u8** desde el teléfono (botón **Importar M3U**).
   - Ojo: la radio sí usa datos/Wi-Fi; la música local no.
@@ -75,7 +75,7 @@ En Android Studio: **Open** → carpeta `tu-music-flow` → Run ▶ en el teléf
 tu-music-flow/
 ├── app/src/main/
 │   ├── AndroidManifest.xml
-│   ├── assets/radios-puebla.m3u        # 22 estaciones incluidas
+│   ├── assets/radios-puebla.m3u        # 23 estaciones incluidas
 │   ├── java/com/zakponeck/tumusicflow/
 │   │   ├── MainActivity.kt             # pantalla principal (Biblioteca/Listas/Radio)
 │   │   ├── data/

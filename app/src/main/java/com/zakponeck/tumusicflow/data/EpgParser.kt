@@ -2,6 +2,7 @@ package com.zakponeck.tumusicflow.data
 
 /** EPG XMLTV del usuario: programa actual/siguiente por canal (tvg-id o nombre). */
 object EpgParser {
+    private val fmtHora = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
     data class Prog(val startMs: Long, val stopMs: Long, val title: String)
     private fun parseTime(s: String): Long {
         // XMLTV: yyyyMMddHHmmss +zzzz (zona opcional)
@@ -58,9 +59,14 @@ object EpgParser {
     fun nowNext(map: Map<String, List<Prog>>, tvgId: String, name: String, nowMs: Long = System.currentTimeMillis()): String {
         val list = map[tvgId.trim().lowercase()] ?: map[name.trim().lowercase()] ?: return ""
         val now = nowMs
-        val cur = list.firstOrNull { now in it.startMs until it.stopMs }
-        val next = list.firstOrNull { it.startMs > now }
-        val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+        // Lista ordenada por inicio: búsqueda binaria, no escaneo por fila.
+        var idx = list.binarySearchBy(now) { it.startMs }
+        if (idx < 0) idx = -idx - 2
+        val cur = list.getOrNull(idx)?.takeIf { now in it.startMs until it.stopMs }
+            ?: list.getOrNull(idx - 1)?.takeIf { now in it.startMs until it.stopMs }
+        val next = list.getOrNull(idx + 1)?.takeIf { it.startMs > now }
+            ?: list.firstOrNull { it.startMs > now }
+        val fmt = fmtHora
         return listOfNotNull(
             cur?.let { "▶ ${it.title}" },
             next?.let { "⏭ ${fmt.format(java.util.Date(it.startMs))} ${it.title}" }

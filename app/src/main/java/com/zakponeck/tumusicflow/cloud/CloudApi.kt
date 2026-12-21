@@ -470,12 +470,15 @@ object CloudApi {
         dest.parentFile?.mkdirs()
         val tmp = File(dest.parentFile, dest.name + ".part")
         var done = 0L
-        conn.inputStream.use { input -> tmp.outputStream().use { out ->
-            val buf = ByteArray(64 * 1024)
-            while (true) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n); done += n; onProgress(done, total) }
-        } }
-        conn.disconnect()
-        if (done == 0L) { tmp.delete(); throw IllegalStateException("La nube devolvió un archivo vacío") }
+        try {
+            conn.inputStream.use { input -> tmp.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n); done += n; onProgress(done, total) }
+            } }
+        } finally { conn.disconnect() }
+        if (done == 0L || (total > 0L && done != total)) {
+            tmp.delete(); throw IllegalStateException("Descarga incompleta de la nube ($done/$total)")
+        }
         if (dest.exists()) dest.delete()
         if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = true); tmp.delete() }
         return dest

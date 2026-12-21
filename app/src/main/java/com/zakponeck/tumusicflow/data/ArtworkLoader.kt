@@ -56,6 +56,9 @@ object ArtworkLoader {
     fun clearFor(track: Track) {
         cache.snapshot().keys.filter { it.startsWith(track.uri + "@") }.forEach { cache.remove(it) }
         misses.snapshot().keys.filter { it.startsWith(track.uri + "@") }.forEach { misses.remove(it) }
+        if (track.albumId > 0) albumCache.snapshot().keys
+            .filter { it.startsWith(track.albumId.toString() + "@") }.forEach { albumCache.remove(it) }
+        synchronized(waiters) { waiters.keys.filter { it.startsWith(track.uri + "@") }.forEach { waiters.remove(it) } }
     }
 
     fun load(context: Context, track: Track?, view: ImageView, sizePx: Int = 192) {
@@ -91,7 +94,8 @@ object ArtworkLoader {
                 return@execute
             }
             val albumKey = if (track.albumId > 0) track.albumId.toString() + "@" + bucket else null
-            val bmp = albumKey?.let { albumCache.get(it) }
+            // Con carátula personalizada no manda la del álbum cacheada.
+            val bmp = (if (overrideFile(app, track).exists()) null else albumKey?.let { albumCache.get(it) })
                 ?: runCatching { decode(app, track, bucket) }.getOrNull()?.also { decoded ->
                     // No poblar album con portada personalizada de una pista.
                     if (albumKey != null && !overrideFile(app, track).exists())

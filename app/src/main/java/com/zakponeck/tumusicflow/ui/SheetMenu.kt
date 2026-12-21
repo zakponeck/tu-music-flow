@@ -273,7 +273,7 @@ class SheetMenu(
             // No usar row.post: al cerrar el diálogo la fila se desprende de la
             // ventana y Android puede no ejecutar nunca ese runnable, por lo que
             // la navegación se perdía. El Handler principal siempre lo entrega.
-            Handler(Looper.getMainLooper()).post { onClick() }
+            Handler(Looper.getMainLooper()).post { val a = context as? Activity; if (a == null || (!a.isFinishing && !a.isDestroyed)) onClick() }
         }
         body.addView(row); animated += row
         return this
@@ -304,7 +304,7 @@ class SheetMenu(
                     setOnClickListener {
                         if (clicked) return@setOnClickListener
                         clicked = true; dialog.dismiss()
-                        Handler(Looper.getMainLooper()).post { action() }
+                        Handler(Looper.getMainLooper()).post { val a = context as? Activity; if (a == null || (!a.isFinishing && !a.isDestroyed)) action() }
                     }
                 }
                 card.addView(TextView(context).apply {
