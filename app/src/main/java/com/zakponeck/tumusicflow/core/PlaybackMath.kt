@@ -1,5 +1,7 @@
 package com.zakponeck.tumusicflow.core
 
+import java.math.BigInteger
+
 /** Cálculos puros de reproducción, seguros ante valores externos extremos. */
 object PlaybackMath {
     fun seekTarget(requestedMs: Long, durationMs: Int): Int {
@@ -14,8 +16,8 @@ object PlaybackMath {
     fun notificationProgress(positionMs: Long, durationMs: Long): Int? {
         if (durationMs <= 0L) return null
         val safePosition = positionMs.coerceIn(0L, durationMs)
-        return ((safePosition.toDouble() / durationMs.toDouble()) * 1000.0)
-            .toInt().coerceIn(0, 1000)
+        return (BigInteger.valueOf(safePosition) * BigInteger.valueOf(1000L) /
+            BigInteger.valueOf(durationMs)).toInt().coerceIn(0, 1000)
     }
 
     fun finiteFloat(value: Float, fallback: Float, min: Float, max: Float): Float =
