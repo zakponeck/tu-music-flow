@@ -32,6 +32,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.CheckBox
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -3671,6 +3672,7 @@ class MainActivity : AppCompatActivity() {
             .item("⭐", "Calificaciones y etiquetas", "Tus estrellas y etiquetas propias (Gym, Coche…)") { showRatingsTags() }
             .item("⏰", "Alarma musical", "Despierta con tu música") { showAlarm() }
             .item("🎁", "Tu resumen", "Tus canciones y artistas top, para compartir") { showResumen() }
+            .item("🖼", "Compartir lo que suena", "Tarjeta con carátula para redes") { compartirTarjetaActual() }
             .item("📊", "Estadísticas de escucha") { showStats() }
             .item("🎙", "Podcast y audiolibros", "Marcadores y velocidad") { showPodcasts() }
             .item("🚗", "Modo coche", "Botones grandes") { showCarMode() }
@@ -5979,7 +5981,12 @@ class MainActivity : AppCompatActivity() {
                 prefs.edit().remove("alarma_ms").apply()
                 val favs = store.tracks(PlaylistStore.FAVORITES)
                 val l = (if (favs.size >= 5) favs else library.filter { !it.isVideo && !it.isRadio }).shuffled()
-                if (l.isNotEmpty()) playAndOpen(l, 0)
+                if (l.isNotEmpty()) {
+                    val fundido = prefs.getInt("alarma_fundido_s", 30)
+                    if (fundido > 0) PlayerController.exoPlayer?.volume = 0.05f
+                    playAndOpen(l, 0)
+                    if (fundido > 0) subirVolumenGradual(fundido)
+                }
             }
             "ALEATORIO" -> playAndOpen(library.filter { !it.isVideo }.shuffled(), 0)
             "FAVORITOS" -> store.tracks(PlaylistStore.FAVORITES).shuffled().let {
@@ -5994,6 +6001,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun musica() = library.filter { !it.isVideo && !it.isRadio }
+
+    /** Sube el volumen del reproductor poco a poco (alarma que despierta suave). */
+    private fun subirVolumenGradual(segundos: Int) {
+        val pasos = segundos.coerceAtLeast(1) * 4
+        for (i in 1..pasos) {
+            mainHandler.postDelayed({
+                PlayerController.exoPlayer?.volume = (0.05f + 0.95f * i / pasos).coerceAtMost(1f)
+            }, i * 250L)
+        }
+    }
 
     private fun listasInteligentes(): List<Triple<String, String, List<Track>>> {
         val counts = store.playCounts()
@@ -6015,9 +6032,103 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    // ---------- modo foco: solo música larga, tranquila y sin letra de radio ----------
+    private fun showModoFoco() {
+        val m = musica()
+        val calmas = m.filter { t ->
+            val g = t.genre.lowercase()
+            listOf("clasic", "classic", "ambient", "instrument", "jazz", "lofi", "lo-fi", "piano", "chill", "soundtrack", "score", "new age", "relax")
+                .any { g.contains(it) || t.folder.lowercase().contains(it) }
+        }
+        val base = if (calmas.size >= 10) calmas else m.filter { it.durationMs >= 4 * 60_000L }
+        if (base.isEmpty()) { toast("No encontré música para el modo foco"); return }
+        dlg().setTitle("🎯 Modo foco")
+            .setMessage("Reproduce ${minOf(base.size, 200)} canciones " +
+                (if (calmas.size >= 10) "instrumentales o tranquilas (por género o carpeta)" else "largas (4 min o más)") +
+                " en aleatorio, con volumen máximo al 50 %, sin crossfade brusco y temporizador de 60 min.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Empezar") { _, _ ->
+                prefs.edit().putInt("vol_limite_foco_prev", prefs.getInt("vol_limite", 0)).apply()
+                val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val tope = (audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 0.5f).toInt().coerceAtLeast(1)
+                if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) > tope) audio.setStreamVolume(AudioManager.STREAM_MUSIC, tope, 0)
+                PlayerController.setSleepTimer(60)
+                playAndOpen(base.shuffled().take(200), 0)
+                toast("🎯 Modo foco: 60 min")
+            }.show()
+    }
+
+    // ---------- listas con reglas (se arman al abrirlas) ----------
+    private fun reglasGuardadas(): org.json.JSONArray =
+        runCatching { org.json.JSONArray(prefs.getString("listas_reglas", "[]") ?: "[]") }.getOrDefault(org.json.JSONArray())
+
+    private fun aplicarReglas(r: org.json.JSONObject): List<Track> {
+        val califs = calificaciones(); val counts = store.playCounts()
+        val genero = r.optString("genero").lowercase(); val etiqueta = r.optString("etiqueta")
+        val minEstrellas = r.optInt("estrellas", 0); val sinEscuchar = r.optBoolean("nunca", false)
+        val urisEtiqueta = if (etiqueta.isBlank()) null else {
+            val a = etiquetasProp().optJSONArray(etiqueta); val set = mutableSetOf<String>()
+            if (a != null) for (i in 0 until a.length()) set += a.optString(i); set
+        }
+        val desde = r.optInt("anio_desde", 0)
+        return musica().filter { t ->
+            (genero.isBlank() || t.genre.lowercase().contains(genero)) &&
+                (minEstrellas == 0 || califs.optInt(t.uri, 0) >= minEstrellas) &&
+                (urisEtiqueta == null || t.uri in urisEtiqueta) &&
+                (!sinEscuchar || (counts[t.uri] ?: 0) == 0) &&
+                (desde == 0 || t.year >= desde)
+        }
+    }
+
+    private fun showListasReglas() {
+        val reglas = reglasGuardadas()
+        val sh = sheet().title("🧩 Listas con reglas", "Se actualizan solas cada vez que las abres")
+        for (i in 0 until reglas.length()) {
+            val r = reglas.optJSONObject(i) ?: continue
+            val l = aplicarReglas(r)
+            sh.item("🧩", r.optString("nombre", "Lista"), "${l.size} canciones · toca para reproducir") {
+                if (l.isEmpty()) toast("Ninguna canción cumple las reglas") else playAndOpen(l.shuffled(), 0)
+            }
+        }
+        sh.item("➕", "Nueva lista con reglas") { crearListaReglas() }
+        if (reglas.length() > 0) sh.item("🗑", "Borrar todas las reglas", danger = true) {
+            prefs.edit().remove("listas_reglas").apply(); showListasReglas()
+        }
+        sh.show()
+    }
+
+    private fun crearListaReglas() {
+        val ctx = this
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        fun campo(h: String, numero: Boolean = false) = EditText(ctx).apply {
+            hint = h; if (numero) inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            col.addView(this)
+        }
+        val nombre = campo("Nombre (ej. Rock bueno)")
+        val genero = campo("Género contiene (opcional)")
+        val etiqueta = campo("Etiqueta propia (opcional, ej. Gym)")
+        val estrellas = campo("Mínimo de estrellas 1-5 (opcional)", true)
+        val anio = campo("Año desde (opcional)", true)
+        val nunca = CheckBox(ctx).apply { text = "Solo las que nunca he escuchado"; col.addView(this) }
+        dlg().setTitle("🧩 Nueva lista con reglas").setView(col)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar") { _, _ ->
+                val n = nombre.text.toString().trim().ifBlank { "Mi lista" }
+                val r = org.json.JSONObject().put("nombre", n)
+                    .put("genero", genero.text.toString().trim()).put("etiqueta", etiqueta.text.toString().trim())
+                    .put("estrellas", estrellas.text.toString().toIntOrNull()?.coerceIn(0, 5) ?: 0)
+                    .put("anio_desde", anio.text.toString().toIntOrNull() ?: 0).put("nunca", nunca.isChecked)
+                val arr = reglasGuardadas(); arr.put(r)
+                prefs.edit().putString("listas_reglas", arr.toString()).apply()
+                showListasReglas()
+            }.show()
+    }
+
     private fun showSmartLists() {
         if (library.isEmpty()) { toast("Tu biblioteca todavía está cargando"); return }
         val sh = sheet().title("🧠 Listas inteligentes", "Se arman solas con tu biblioteca y tus escuchas")
+        sh.item("🧩", "Listas con reglas", "Género, estrellas, etiqueta, año… las haces tú") { showListasReglas() }
+        sh.item("🎯", "Modo foco", "Música tranquila, volumen al 50 % y 60 min") { showModoFoco() }
         listasInteligentes().forEach { (icono, nombre, lista) ->
             sh.item(icono, nombre, if (lista.isEmpty()) "Sin canciones por ahora" else "${lista.size} canciones · toca para reproducir") {
                 if (lista.isEmpty()) toast("Todavía no hay canciones para esta lista") else playAndOpen(lista, 0)
@@ -6260,6 +6371,15 @@ class MainActivity : AppCompatActivity() {
             sh.item("🔔", "Programada", java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(prog))) {}
             sh.item("🛑", "Cancelar alarma", danger = true) { cancelarAlarma(); toast("Alarma cancelada") }
         }
+        val fundido = prefs.getInt("alarma_fundido_s", 30)
+        sh.item("🌅", "Despertar con fundido", "El volumen sube poco a poco",
+            trailing = if (fundido == 0) "Apagado" else "$fundido s") {
+            val v = listOf(0, 15, 30, 60, 120)
+            showChoiceSheet("Fundido de la alarma", "Tiempo que tarda en llegar al volumen normal",
+                v.map { if (it == 0) "Apagado (suena directo)" else "$it segundos" }, v.indexOf(fundido).coerceAtLeast(0)) { i ->
+                prefs.edit().putInt("alarma_fundido_s", v[i]).apply(); showAlarm()
+            }
+        }
         sh.item("➕", "Elegir hora…", "Usa tus favoritos si tienes 5 o más; si no, todo en aleatorio") {
             val ahora = java.util.Calendar.getInstance()
             android.app.TimePickerDialog(this, { _, h, m -> programarAlarma(h, m) },
@@ -6292,6 +6412,50 @@ class MainActivity : AppCompatActivity() {
     private fun cancelarAlarma() {
         runCatching { (getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).cancel(alarmaPendingIntent()) }
         prefs.edit().remove("alarma_ms").apply()
+    }
+
+    /** Dibuja una tarjeta con la carátula, el título y los colores de tu tema, y la comparte como imagen. */
+    private fun compartirTarjetaActual() {
+        val t = PlayerController.current ?: run { toast("Pon una canción primero"); return }
+        val grande = (grandePortada.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            ?: (nowArt.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+        val p = palette()
+        val w = 1080; val h = 1350
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val acento = playerAccent()
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.shader = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(),
+            intArrayOf((acento and 0x00FFFFFF) or 0xFF000000.toInt(), p.bg), null, android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint); paint.shader = null
+        if (grande != null) {
+            val lado = 760; val x = (w - lado) / 2f; val y = 120f
+            val dst = android.graphics.RectF(x, y, x + lado, y + lado)
+            val path = android.graphics.Path().apply { addRoundRect(dst, 48f, 48f, android.graphics.Path.Direction.CW) }
+            c.save(); c.clipPath(path); c.drawBitmap(grande, null, dst, paint); c.restore()
+        } else {
+            paint.color = (acento and 0x00FFFFFF) or 0x55000000
+            c.drawRoundRect(android.graphics.RectF(160f, 120f, 920f, 880f), 48f, 48f, paint)
+            paint.color = Color.WHITE; paint.textSize = 300f; paint.textAlign = android.graphics.Paint.Align.CENTER
+            c.drawText("♪", w / 2f, 600f, paint)
+        }
+        paint.textAlign = android.graphics.Paint.Align.CENTER
+        paint.color = Color.WHITE; paint.isFakeBoldText = true; paint.textSize = 64f
+        c.drawText(t.title.take(34) + if (t.title.length > 34) "…" else "", w / 2f, 1030f, paint)
+        paint.isFakeBoldText = false; paint.textSize = 46f; paint.color = Color.argb(210, 255, 255, 255)
+        c.drawText(t.subtitle.take(40), w / 2f, 1100f, paint)
+        paint.textSize = 34f; paint.color = Color.argb(150, 255, 255, 255)
+        c.drawText("♪ Tu Music Flow", w / 2f, 1270f, paint)
+        runCatching {
+            val dir = java.io.File(cacheDir, "compartir").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val f = java.io.File(dir, "ahora-suena.png")
+            f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.compartir", f)
+            val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
+                .putExtra(Intent.EXTRA_TEXT, "🎵 ${t.title} — ${t.subtitle}").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(i, "Compartir lo que suena"))
+        }.onFailure { toast("No pude crear la imagen: ${it.message}") }
     }
 
     private fun showResumen() {
