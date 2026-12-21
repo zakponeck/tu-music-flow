@@ -354,7 +354,7 @@ class MainActivity : AppCompatActivity() {
             }
         }.start()
     }
-    private fun iptvFavs(): Set<String> = prefs.getStringSet("iptv_favs", emptySet()) ?: emptySet().distinctBy { it.uri.lowercase() }.take(5000)
+    private fun iptvFavs(): Set<String> = prefs.getStringSet("iptv_favs", emptySet()) ?: emptySet()
 
     private fun showIptvLists() {
         val files = iptvFiles()
