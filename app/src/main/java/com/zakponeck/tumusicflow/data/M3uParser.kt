@@ -88,7 +88,8 @@ object M3uParser {
         val out = mutableListOf<Track>()
         var title = ""; var group = ""; var logo = ""; var tvgId = ""
         fun attr(line: String, name: String): String =
-            Regex("$name=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1)?.trim().orEmpty()
+            Regex("(?<![-\\w])$name\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE)
+                .find(line)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }?.trim().orEmpty()
         for (raw in text.removePrefix("\uFEFF").lineSequence()) {
             if (out.size >= 5000) break
             val line = raw.trim()
@@ -165,7 +166,8 @@ object M3uParser {
                     description = line.substringAfter(':').trim().take(500)
                 line.startsWith("#EXTINF", true) -> {
                     val resto = line.substringAfter(':', "")
-                    pendingDuration = resto.substringBefore(',').trim().toDoubleOrNull()?.toLong() ?: -1L
+                    pendingDuration = resto.substringBefore(',').trim().toDoubleOrNull()
+                        ?.takeIf { it.isFinite() && it >= 0.0 }?.toLong()?.coerceAtMost(86_400L) ?: -1L
                     pendingTitle = extinfTitle(line).take(300)
                 }
                 line.startsWith("#") -> Unit
@@ -180,9 +182,22 @@ object M3uParser {
         return out
     }
 
-    private fun xmlUnescape(s: String): String = s
-        .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
-        .replace("&apos;", "'").replace("&#39;", "'").replace("&amp;", "&").trim()
+    private fun xmlUnescape(s0: String): String {
+        val cdata = mutableListOf<String>()
+        var s = Regex("<!\\[CDATA\\[(.*?)\\]\\]>", RegexOption.DOT_MATCHES_ALL).replace(s0) {
+            cdata += it.groupValues[1]; "\u0000${cdata.lastIndex}\u0000"
+        }
+        s = Regex("&#(x[0-9a-fA-F]+|\\d+);").replace(s) { m ->
+            val v = m.groupValues[1]
+            val code = if (v.startsWith("x", true)) v.drop(1).toIntOrNull(16) else v.toIntOrNull()
+            code?.takeIf { it in 1..0x10FFFF && it !in 0xD800..0xDFFF }
+                ?.let { String(Character.toChars(it)) } ?: m.value
+        }
+        s = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+            .replace("&apos;", "'").replace("&amp;", "&")
+        cdata.forEachIndexed { i, v -> s = s.replace("\u0000$i\u0000", v) }
+        return s.trim()
+    }
 
     /** XSPF mínimo sin parser XML del sistema: título de lista y location/title/creator/duration por pista. */
     private fun parseXspf(text: String, fallbackName: String): List<Imported> {

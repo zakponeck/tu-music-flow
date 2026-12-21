@@ -3,6 +3,7 @@ package com.zakponeck.tumusicflow
 import com.zakponeck.tumusicflow.core.ReglasYEstadisticas
 import com.zakponeck.tumusicflow.core.VideoLayout
 import com.zakponeck.tumusicflow.data.EpgParser
+import com.zakponeck.tumusicflow.data.Lyrics
 import com.zakponeck.tumusicflow.data.M3uParser
 import com.zakponeck.tumusicflow.data.Track
 import org.junit.Assert.assertEquals
@@ -87,5 +88,20 @@ class ParsersYReglasTest {
         assertEquals(listOf("2", "1"), ReglasYEstadisticas.masEscuchadas(tracks, mapOf("1" to 3, "2" to 9, "3" to 0)).map { it.uri })
         val top = ReglasYEstadisticas.topPor(tracks, mapOf("1" to 2, "2" to 3)) { "Artista" }
         assertEquals(listOf("Artista" to 5), top)
+    }
+
+    @Test fun pulidoDuracionesYAtributosInvalidos() {
+        val out = M3uParser.parsePlaylists("#EXTM3U\n#EXTINF:Infinity,Mal\na.mp3\n#EXTINF:NaN,Mal2\nb.mp3\n", "x")
+        assertEquals(listOf(-1L, -1L), out.single().entries.map { it.durationSec })
+        val iptv = M3uParser.parseIptv("#EXTM3U\n#EXTINF:-1 xgroup-title=\"Mal\" group-title='Bien',Canal\nhttps://example.com/1.m3u8\n", "x")
+        assertEquals("Bien", iptv.single().artist)
+    }
+
+    @Test fun pulidoEpgCdataLiteralYLetras() {
+        val xml = """<tv><programme start="20261221110000 +0000" stop="20261221120000 +0000" xchannel="mal" channel="ok"><title><![CDATA[A <b> &amp; B]]></title></programme></tv>"""
+        assertEquals("A <b> &amp; B", EpgParser.parse(xml)["ok"]!!.single().title)
+        val lines = Lyrics.parse("[offset:+999999999]\n[00:75.00]Mal\n[00:10.00]Bien")
+        assertEquals(listOf("Bien"), lines.map { it.text })
+        assertTrue(lines.single().timeMs <= 3_610_000L)
     }
 }

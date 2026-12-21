@@ -17,7 +17,7 @@ object Lyrics {
 
     fun parse(raw: String): List<LyricLine> {
         val clean = raw.removePrefix("\uFEFF")
-        val offset = offsetTag.find(clean)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val offset = (offsetTag.find(clean)?.groupValues?.get(1)?.toLongOrNull() ?: 0L).coerceIn(-3_600_000L, 3_600_000L)
         val out = mutableListOf<LyricLine>()
         clean.lineSequence().forEach { line ->
             val matches = stamp.findAll(line).toList()
@@ -31,13 +31,13 @@ object Lyrics {
                 val start = w.range.last + 1
                 val end = wm.getOrNull(wi + 1)?.range?.first ?: rawText.length
                 val word = rawText.substring(start, end).trim()
-                if (word.isNotBlank()) {
+                if (word.isNotBlank() && w.groupValues[2].toLong() < 60L) {
                     val fracRaw = w.groupValues[3]
                     val frac = when (fracRaw.length) { 0 -> 0L; 1 -> fracRaw.toLong()*100L; 2 -> fracRaw.toLong()*10L; else -> fracRaw.take(3).toLong() }
                     words += LyricWord(((w.groupValues[1].toLong()*60L + w.groupValues[2].toLong())*1000L + frac + offset).coerceAtLeast(0L), word)
                 }
             }
-            matches.forEach { m ->
+            matches.filter { it.groupValues[2].toLong() < 60L }.forEach { m ->
                 val min = m.groupValues[1].toLongOrNull() ?: 0L
                 val sec = m.groupValues[2].toLongOrNull() ?: 0L
                 val fracRaw = m.groupValues[3]

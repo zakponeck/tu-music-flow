@@ -24,18 +24,23 @@ object EpgParser {
     fun parse(xml: String): Map<String, List<Prog>> {
         val out = mutableMapOf<String, MutableList<Prog>>()
         fun attr(attrs: String, name: String): String =
-            Regex("$name\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
+            Regex("(?<![-\\w])$name\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
                 .find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
         fun decode(s0: String): String {
-            var s = s0.replace(Regex("<!\\[CDATA\\[(.*?)\\]\\]>", RegexOption.DOT_MATCHES_ALL), "$1")
+            val cdata = mutableListOf<String>()
+            var s = Regex("<!\\[CDATA\\[(.*?)\\]\\]>", RegexOption.DOT_MATCHES_ALL).replace(s0) {
+                cdata += it.groupValues[1]; "\u0000${cdata.lastIndex}\u0000"
+            }
             s = Regex("&#(x[0-9a-fA-F]+|\\d+);").replace(s) { m ->
                 val v = m.groupValues[1]
                 val code = if (v.startsWith("x", true)) v.drop(1).toIntOrNull(16) else v.toIntOrNull()
-                code?.takeIf { it in 1..0x10FFFF }?.let { String(Character.toChars(it)) } ?: m.value
+                code?.takeIf { it in 1..0x10FFFF && it !in 0xD800..0xDFFF }?.let { String(Character.toChars(it)) } ?: m.value
             }
             s = s.replace(Regex("<[^>]+>"), "")
-            return s.replace("&lt;", "<").replace("&gt;", ">")
+            s = s.replace("&lt;", "<").replace("&gt;", ">")
                 .replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+            cdata.forEachIndexed { i, v -> s = s.replace("\u0000$i\u0000", v) }
+            return s
         }
         val re = Regex("<programme\\b([^>]*)>(.*?)</programme>",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))

@@ -262,11 +262,11 @@ class MainActivity : AppCompatActivity() {
             if (!seeking) {
                 val dur = PlayerController.durationMs
                 if (dur > 0) {
-                    seek.max = dur; seek.progress = PlayerController.positionMs
+                    seek.max = dur; seek.progress = PlayerController.positionMs.coerceIn(0, dur)
                     seek.secondaryProgress = PlayerController.bufferedMs.coerceIn(0, dur)
                     if (::grandeSeek.isInitialized && ::panelGrande.isInitialized &&
                         panelGrande.visibility == View.VISIBLE) {
-                        grandeSeek.max = dur; grandeSeek.progress = PlayerController.positionMs
+                        grandeSeek.max = dur; grandeSeek.progress = PlayerController.positionMs.coerceIn(0, dur)
                         grandeSeek.secondaryProgress = PlayerController.bufferedMs.coerceIn(0, dur)
                     }
                 }
