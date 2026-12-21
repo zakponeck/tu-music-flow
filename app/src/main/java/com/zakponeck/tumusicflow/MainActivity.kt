@@ -156,6 +156,14 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var root: View
     private lateinit var panelInicio: View
+    private lateinit var panelBiblioteca: View
+    private lateinit var panelBuscar: View
+    private lateinit var panelAjustes: View
+    private lateinit var filaAcciones: View
+    private var refreshCounts: Map<String, Int> = emptyMap()
+    private var refreshIptvFavs: Set<String> = emptySet()
+    private val scrollGuardado = mutableMapOf<String, Pair<Int, Int>>()
+    private var scrollKeyActual: String? = null
     private lateinit var panelReproductor: View
     private lateinit var saludo: TextView
     private lateinit var resumen: TextView
@@ -258,8 +266,10 @@ class MainActivity : AppCompatActivity() {
                 saveLastQueue()
                 if (::grandeTiempoActual.isInitialized && ::panelGrande.isInitialized &&
                     panelGrande.visibility == View.VISIBLE) {
-                    grandeTiempoActual.text = formatTime(PlayerController.positionMs.toLong())
-                    grandeTiempoTotal.text = if (PlayerController.current?.isRadio == true) "EN VIVO" else formatTime(dur.toLong())
+                    val tActual = formatTime(PlayerController.positionMs.toLong())
+                    if (grandeTiempoActual.text.toString() != tActual) grandeTiempoActual.text = tActual
+                    val tTotal = if (PlayerController.current?.isRadio == true) "EN VIVO" else formatTime(dur.toLong())
+                    if (grandeTiempoTotal.text.toString() != tTotal) grandeTiempoTotal.text = tTotal
                 }
             }
             // En pausa sin reproductor grande no hace falta medio segundo.
@@ -640,6 +650,11 @@ class MainActivity : AppCompatActivity() {
             "LISTAS" -> Tab.LISTAS; "RADIO" -> Tab.RADIO; "VIDEOS" -> Tab.VIDEOS; "BUSCAR" -> Tab.BUSCAR; "AJUSTES" -> Tab.AJUSTES; else -> Tab.INICIO
         }
         root = findViewById(R.id.raiz); panelInicio = findViewById(R.id.panelInicio)
+        panelBiblioteca = findViewById(R.id.panelBiblioteca); panelBuscar = findViewById(R.id.panelBuscar)
+        panelAjustes = findViewById(R.id.panelAjustes); filaAcciones = findViewById(R.id.filaAcciones)
+        listView = findViewById(R.id.lista)
+        listView.isFastScrollEnabled = true; listView.isScrollbarFadingEnabled = true
+        listView.isSmoothScrollbarEnabled = true
         panelReproductor = findViewById(R.id.panelReproductor)
         saludo = findViewById(R.id.saludo); resumen = findViewById(R.id.resumen)
         seccionInicio = findViewById(R.id.seccionInicio)
@@ -827,6 +842,9 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         searchBox.setOnEditorActionListener { _, _, _ -> saveRecentSearch(); false }
+        searchBox.setOnLongClickListener {
+            if (searchBox.text.isNullOrEmpty()) false else { searchBox.setText(""); true }
+        }
         listView.setOnItemClickListener { parent, _, position, _ ->
             val adapter = parent.adapter as? RowAdapter
             val row = adapter?.rowAt(position)
@@ -1922,11 +1940,11 @@ class MainActivity : AppCompatActivity() {
     private fun trackRow(t: Track): Row {
         val extra = when {
             tab == Tab.CATEGORIAS && category == Category.MAS ->
-                " · 🔥 ${store.playCounts()[t.uri] ?: 0} veces"
+                " · 🔥 ${refreshCounts[t.uri] ?: 0} veces"
             tab == Tab.CATEGORIAS && category == Category.CARPETAS && t.folder.isNotBlank() ->
                 " · 📁 ${t.folder}"
             t.isIptv -> {
-                val fav = if (t.uri in iptvFavs()) " · ⭐" else ""
+                val fav = if (t.uri in refreshIptvFavs) " · ⭐" else ""
                 val guia = com.zakponeck.tumusicflow.data.EpgParser.nowNext(epg, t.genre, t.title)
                 fav + if (guia.isNotBlank()) " · $guia" else ""
             }
@@ -1955,13 +1973,22 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshInternal() {
         if (!::listView.isInitialized) return
+        // Una sola lectura por refresco: trackRow ya no consulta conteos/favoritos por fila.
+        refreshCounts = if (::store.isInitialized) store.playCounts() else emptyMap()
+        refreshIptvFavs = iptvFavs()
+        // Guardar dónde ibas en la pantalla anterior para volver ahí (como Musicolet).
+        scrollKeyActual?.let { k ->
+            val pos = listView.firstVisiblePosition
+            val top = listView.getChildAt(0)?.top ?: 0
+            if (pos > 0 || top < 0) scrollGuardado[k] = pos to top
+        }
         updateTabUi()
         panelInicio.visibility = if (tab == Tab.INICIO && openPlaylist == null) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.panelBiblioteca).visibility =
+        panelBiblioteca.visibility =
             if (tab == Tab.CATEGORIAS && category == null && openPlaylist == null) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.panelBuscar).visibility = if (tab == Tab.BUSCAR) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.panelAjustes).visibility = if (tab == Tab.AJUSTES) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.filaAcciones).visibility =
+        panelBuscar.visibility = if (tab == Tab.BUSCAR) View.VISIBLE else View.GONE
+        panelAjustes.visibility = if (tab == Tab.AJUSTES) View.VISIBLE else View.GONE
+        filaAcciones.visibility =
             if (tab == Tab.INICIO || tab == Tab.BUSCAR || tab == Tab.AJUSTES ||
                 (tab == Tab.CATEGORIAS && category == null)) View.GONE else View.VISIBLE
         searchBox.visibility = if (tab == Tab.AJUSTES) View.GONE else View.VISIBLE
@@ -2108,6 +2135,17 @@ class MainActivity : AppCompatActivity() {
         } else {
             existing.update(rows, state)
         }
+        val nuevaKey = listOf(tab.name, category?.name.orEmpty(), categoryValue.orEmpty(),
+            openPlaylist.orEmpty(), query).joinToString("|")
+        if (nuevaKey != scrollKeyActual) {
+            val guardado = scrollGuardado[nuevaKey]
+            if (guardado != null && rows.isNotEmpty()) {
+                listView.setSelectionFromTop(guardado.first.coerceAtMost(rows.size - 1), guardado.second)
+            } else if (rows.isNotEmpty()) {
+                listView.setSelection(0)
+            }
+        }
+        scrollKeyActual = nuevaKey
         emptyView.text = emptyText
         emptyView.visibility = if (rows.isEmpty() && tab != Tab.AJUSTES && !(tab == Tab.CATEGORIAS && category == null)) View.VISIBLE else View.GONE
     }
@@ -8683,6 +8721,8 @@ class MainActivity : AppCompatActivity() {
     private fun toast(msg: String) = Toast.makeText(this, com.zakponeck.tumusicflow.ui.Idioma.t(msg), Toast.LENGTH_SHORT).show()
 
     private class RowHolder(view: View) {
+        var estiloAplicado: Int = -1
+        var escalaAplicada: Float = -1f
         val titulo: TextView = view.findViewById(R.id.itemTitulo)
         val subtitulo: TextView = view.findViewById(R.id.itemSubtitulo)
         val dato: TextView = view.findViewById(R.id.itemDato)
@@ -8763,9 +8803,12 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             val escala = cachedEscala
-            holder.titulo.textSize = when (estiloBib) { 1 -> 13f; 2 -> 17f; else -> 15f } * escala
-            holder.subtitulo.textSize = (if (estiloBib == 1) 11f else 12f) * escala
-            view.setPadding(padH, if (estiloBib == 1) padVCompacto else padV, padH, if (estiloBib == 1) padVCompacto else padV)
+            if (holder.estiloAplicado != estiloBib || holder.escalaAplicada != escala) {
+                holder.estiloAplicado = estiloBib; holder.escalaAplicada = escala
+                holder.titulo.textSize = when (estiloBib) { 1 -> 13f; 2 -> 17f; else -> 15f } * escala
+                holder.subtitulo.textSize = (if (estiloBib == 1) 11f else 12f) * escala
+                view.setPadding(padH, if (estiloBib == 1) padVCompacto else padV, padH, if (estiloBib == 1) padVCompacto else padV)
+            }
             if (holder.portada.visibility == View.VISIBLE) {
                 ArtworkLoader.load(this@MainActivity, track, holder.portada, if (estiloBib == 2) 288 else 144)
             }
