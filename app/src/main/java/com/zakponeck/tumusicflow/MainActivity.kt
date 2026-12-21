@@ -3252,8 +3252,6 @@ class MainActivity : AppCompatActivity() {
         // Divisor de lista y botón Cast siguen la paleta (antes fijos).
         if (::listView.isInitialized) listView.divider =
             android.graphics.drawable.ColorDrawable(Diseno.conAlfa(p.soft, 0x33))
-        findViewById<androidx.mediarouter.app.MediaRouteButton>(R.id.btnCast)
-            ?.setRemoteIndicatorDrawableTintList(ColorStateList.valueOf(p.soft))
         // Botones de icono/transporte: sin fondo chip, solo glifo.
         val sinChip = setOf(R.id.btnPlay, R.id.btnPlayGrande, R.id.btnSiguiente,
             R.id.btnAnteriorGrande, R.id.btnSiguienteGrande, R.id.btnAleatorioGrande,
@@ -3567,8 +3565,9 @@ class MainActivity : AppCompatActivity() {
                 setColor(p.surface)
                 setStroke(dp(1), Diseno.conAlfa(p.soft, 0x40))
             })
-            listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE,
-                AlertDialog.BUTTON_NEUTRAL).forEach { cual ->
+            listOf(android.content.DialogInterface.BUTTON_POSITIVE,
+                android.content.DialogInterface.BUTTON_NEGATIVE,
+                android.content.DialogInterface.BUTTON_NEUTRAL).forEach { cual ->
                 d.getButton(cual)?.apply {
                     setTextColor(p.accent)
                     typeface = appTypeface(true)

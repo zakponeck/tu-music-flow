@@ -100,23 +100,6 @@ tasks.configureEach {
     if (name == "assembleDebug") finalizedBy("copiarApkNormalDebug")
 }
 
-val tmfErrores = StringBuilder()
-logging.addStandardErrorListener(org.gradle.api.logging.StandardOutputListener { tmfErrores.append(it) })
-logging.addStandardOutputListener(org.gradle.api.logging.StandardOutputListener { tmfErrores.append(it) })
-gradle.buildFinished {
-    var f: Throwable? = failure
-    var nivel = 0
-    while (f != null && nivel < 6) {
-        val msg = (f.message ?: f.javaClass.name).replace("\n", "%0A").take(1500)
-        println("::error::BUILDFAIL[$nivel] $msg")
-        f = f.cause
-        nivel++
-    }
-    tmfErrores.lineSequence()
-        .filter { it.contains("e: file:") || it.contains("error:") }
-        .take(12).forEach { println("::error::KOTLINERR " + it.take(1800)) }
-}
-
 // El flavor libre (F-Droid, no se envia) aun no compila en CI; el APK
 // publicado es el normal. Saltar tareas LibreDebug para no tumbar el CI.
 tasks.configureEach {
