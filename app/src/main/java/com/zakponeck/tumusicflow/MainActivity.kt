@@ -8681,7 +8681,7 @@ class MainActivity : AppCompatActivity() {
         btn(row2, "+0.5 s") { lines[idx].timeMs += 500; render() }
         btn(row2, "▶ Ir a la línea") {
             if (PlayerController.current?.uri == track.uri)
-                PlayerController.seekTo(lines[idx].timeMs.toInt())
+                PlayerController.seekTo(lines[idx].timeMs)
         }
         val col = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0)

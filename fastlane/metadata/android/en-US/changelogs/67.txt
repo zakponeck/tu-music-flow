@@ -1,0 +1,1 @@
+v1.38.4: pulido de controles externos, progreso y valores extremos de reproducción.

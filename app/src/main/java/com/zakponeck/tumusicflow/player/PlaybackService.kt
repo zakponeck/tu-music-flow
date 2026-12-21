@@ -86,12 +86,13 @@ class PlaybackService : Service() {
                 override fun onPause() { if (PlayerController.isPlaying) PlayerController.toggle() }
                 override fun onSkipToNext() = PlayerController.next()
                 override fun onSkipToPrevious() = PlayerController.previous()
-                override fun onSeekTo(pos: Long) = PlayerController.seekTo(pos.toInt())
+                override fun onSeekTo(pos: Long) = PlayerController.seekTo(pos)
                 override fun onStop() { if (PlayerController.isPlaying) PlayerController.toggle() }
                 override fun onSkipToQueueItem(id: Long) {
                     // Wear OS / Android Auto pueden saltar a un elemento de la cola.
-                    val pos = id.toInt()
-                    if (pos in PlayerController.queue.indices) PlayerController.playAt(pos)
+                    com.zakponeck.tumusicflow.core.PlaybackMath
+                        .queueIndex(id, PlayerController.queue.size)
+                        ?.let { PlayerController.playAt(it) }
                 }
                 override fun onSetRating(rating: android.support.v4.media.RatingCompat?) {
                     // Corazón en Wear OS / Auto: favorito sí/no.
@@ -353,9 +354,8 @@ class PlaybackService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         }
-        if (duration > 0) {
-            builder.setProgress(duration.toInt(), position.toInt().coerceIn(0, duration.toInt()), false)
-        }
+        com.zakponeck.tumusicflow.core.PlaybackMath.notificationProgress(position, duration)
+            ?.let { builder.setProgress(1000, it, false) }
         if (art != null) builder.setLargeIcon(art)
         return builder.build()
     }

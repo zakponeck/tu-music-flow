@@ -1,6 +1,7 @@
 package com.zakponeck.tumusicflow
 
 import com.zakponeck.tumusicflow.core.ReglasYEstadisticas
+import com.zakponeck.tumusicflow.core.PlaybackMath
 import com.zakponeck.tumusicflow.core.VideoLayout
 import com.zakponeck.tumusicflow.data.EpgParser
 import com.zakponeck.tumusicflow.data.Lyrics
@@ -103,5 +104,17 @@ class ParsersYReglasTest {
         val lines = Lyrics.parse("[offset:+999999999]\n[00:75.00]Mal\n[00:10.00]Bien")
         assertEquals(listOf("Bien"), lines.map { it.text })
         assertTrue(lines.single().timeMs <= 3_610_000L)
+    }
+
+    @Test fun pulidoControlesExternosSinDesbordar() {
+        assertEquals(0, PlaybackMath.seekTarget(-5L, 60_000))
+        assertEquals(60_000, PlaybackMath.seekTarget(Long.MAX_VALUE, 60_000))
+        assertEquals(Int.MAX_VALUE, PlaybackMath.seekTarget(Long.MAX_VALUE, 0))
+        assertEquals(null, PlaybackMath.queueIndex(Long.MAX_VALUE, 3))
+        assertEquals(2, PlaybackMath.queueIndex(2L, 3))
+        assertEquals(500, PlaybackMath.notificationProgress(Long.MAX_VALUE / 2, Long.MAX_VALUE))
+        assertEquals(null, PlaybackMath.notificationProgress(10L, 0L))
+        assertEquals(1f, PlaybackMath.finiteFloat(Float.NaN, 1f, 0.5f, 2f))
+        assertEquals(2f, PlaybackMath.finiteFloat(Float.POSITIVE_INFINITY, 1f, 0.5f, 2f))
     }
 }

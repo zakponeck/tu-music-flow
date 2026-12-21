@@ -30,7 +30,7 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                 override fun onPause() { if (PlayerController.isPlaying) PlayerController.toggle(); updateState() }
                 override fun onSkipToNext() { PlayerController.next(); updateState() }
                 override fun onSkipToPrevious() { PlayerController.previous(); updateState() }
-                override fun onSeekTo(pos: Long) { PlayerController.seekTo(pos.toInt()); updateState() }
+                override fun onSeekTo(pos: Long) { PlayerController.seekTo(pos); updateState() }
                 override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
                     if (mediaId != null) playMediaId(mediaId)
                 }
@@ -52,10 +52,9 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                 }
                 override fun onStop() { if (PlayerController.isPlaying) PlayerController.toggle(); updateState() }
                 override fun onSkipToQueueItem(id: Long) {
-                    val pos = id.toInt()
-                    if (pos in PlayerController.queue.indices) {
-                        PlayerController.playAt(pos); updateState()
-                    }
+                    com.zakponeck.tumusicflow.core.PlaybackMath
+                        .queueIndex(id, PlayerController.queue.size)
+                        ?.let { PlayerController.playAt(it); updateState() }
                 }
             })
             isActive = true

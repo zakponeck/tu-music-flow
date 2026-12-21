@@ -7,7 +7,7 @@ Reproductor de música **offline y ligero para Android**, creado desde cero.
 👑 **Creador: Brandon Alberto Mendoza Morales (zakponeck)** · ✉ vargvikernes05@gmail.com
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v1.38.3** — PR #15–#18 integrados (acento de carátula, límite de
+> Estado: **v1.38.4** — PR #15–#18 integrados (acento de carátula, límite de
 > volumen, perfiles, pestañas ordenables, sync de carpetas de nube, estilos de
 > menú, alarma con fundido, modo foco, listas con reglas, compartir tarjeta),
 > pantalla de errores con reporte copiable y pruebas automáticas de parsers,

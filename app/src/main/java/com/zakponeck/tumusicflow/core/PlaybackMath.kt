@@ -1,0 +1,23 @@
+package com.zakponeck.tumusicflow.core
+
+/** Cálculos puros de reproducción, seguros ante valores externos extremos. */
+object PlaybackMath {
+    fun seekTarget(requestedMs: Long, durationMs: Int): Int {
+        val max = if (durationMs > 0) durationMs.toLong() else Int.MAX_VALUE.toLong()
+        return requestedMs.coerceIn(0L, max).toInt()
+    }
+
+    fun queueIndex(id: Long, queueSize: Int): Int? =
+        if (queueSize > 0 && id in 0 until queueSize.toLong()) id.toInt() else null
+
+    /** Progreso 0..1000 para notificación, sin desbordar con archivos muy largos. */
+    fun notificationProgress(positionMs: Long, durationMs: Long): Int? {
+        if (durationMs <= 0L) return null
+        val safePosition = positionMs.coerceIn(0L, durationMs)
+        return ((safePosition.toDouble() / durationMs.toDouble()) * 1000.0)
+            .toInt().coerceIn(0, 1000)
+    }
+
+    fun finiteFloat(value: Float, fallback: Float, min: Float, max: Float): Float =
+        if (value.isFinite()) value.coerceIn(min, max) else fallback.coerceIn(min, max)
+}

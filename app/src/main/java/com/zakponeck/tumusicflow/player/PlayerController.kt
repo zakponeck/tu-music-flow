@@ -24,6 +24,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.ExoPlayer
+import com.zakponeck.tumusicflow.core.PlaybackMath
 import com.zakponeck.tumusicflow.data.Track
 import com.zakponeck.tumusicflow.cloud.CloudStore
 import androidx.media3.datasource.DataSpec
@@ -116,10 +117,10 @@ object PlayerController {
     var crossfadeSec: Int = 0
     var fadePlayPause: Boolean = true
     var speed: Float = 1f
-        set(value) { field = value.coerceIn(0.5f, 2f); applyPlaybackParameters() }
+        set(value) { field = PlaybackMath.finiteFloat(value, 1f, 0.5f, 2f); applyPlaybackParameters() }
     /** Tono (pitch) independiente de la velocidad, 0.5x–1.5x vía PlaybackParameters. */
     var pitch: Float = 1f
-        set(value) { field = value.coerceIn(0.5f, 1.5f); applyPlaybackParameters() }
+        set(value) { field = PlaybackMath.finiteFloat(value, 1f, 0.5f, 1.5f); applyPlaybackParameters() }
     /** Ganancia LoudnessEnhancer en milibeles (-1500..1500); 0 = sin efecto. */
     var loudnessGainMb: Int = 0
         set(value) { field = value.coerceIn(-1500, 1500); applyNormalize() }
@@ -855,18 +856,18 @@ object PlayerController {
         exo.volume = 1f
         exo.play()
     }
-    fun seekTo(ms: Int) {
+    fun seekTo(ms: Int) = seekTo(ms.toLong())
+
+    fun seekTo(ms: Long) {
         if (current?.isRadio == true) return
         cancelCrossfade(restoreVolume = true)
         crossfadeForIndex = -1
-        player?.seekTo(ms.toLong())
+        player?.seekTo(PlaybackMath.seekTarget(ms, durationMs).toLong())
     }
     /** Salto relativo para doble toque en video (-10 s / +10 s). */
     fun seekBy(deltaMs: Int) {
         if (current?.isRadio == true) return
-        val dur = durationMs
-        val target = (positionMs + deltaMs).coerceAtLeast(0)
-        seekTo(if (dur > 0) target.coerceAtMost(dur) else target)
+        seekTo(positionMs.toLong() + deltaMs.toLong())
     }
 
     /** Detiene y vacía la cola (p. ej. al borrar el archivo que sonaba). */
