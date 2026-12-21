@@ -1,0 +1,1 @@
+v1.38.1: pulido y correcciones de parsers, scroll de búsqueda y fugas de pantalla.

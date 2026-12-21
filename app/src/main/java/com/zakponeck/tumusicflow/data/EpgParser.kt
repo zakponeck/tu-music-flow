@@ -8,7 +8,7 @@ object EpgParser {
         val digits = s.takeWhile { it.isDigit() }
         if (digits.length < 14) return 0L
         val fmt = java.text.SimpleDateFormat("yyyyMMddHHmmss", java.util.Locale.US)
-        fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+        fmt.timeZone = java.util.TimeZone.getTimeZone("UTC"); fmt.isLenient = false
         var ms = runCatching { fmt.parse(digits.take(14))!!.time }.getOrDefault(0L)
         val tz = Regex("([+-])(\\d{2})(\\d{2})").find(s)
         if (tz != null) {
@@ -25,9 +25,16 @@ object EpgParser {
         fun attr(attrs: String, name: String): String =
             Regex("$name\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
                 .find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
-        fun decode(s: String): String = s.replace("&lt;", "<").replace("&gt;", ">")
-            .replace("&quot;", "\"").replace("&apos;", "'").replace("&#39;", "'")
-            .replace("&amp;", "&")
+        fun decode(s0: String): String {
+            var s = s0.replace(Regex("<!\\[CDATA\\[(.*?)\\]\\]>", RegexOption.DOT_MATCHES_ALL), "$1")
+            s = Regex("&#(x[0-9a-fA-F]+|\\d+);").replace(s) { m ->
+                val v = m.groupValues[1]
+                val code = if (v.startsWith("x", true)) v.drop(1).toIntOrNull(16) else v.toIntOrNull()
+                code?.takeIf { it in 1..0x10FFFF }?.let { String(Character.toChars(it)) } ?: m.value
+            }
+            return s.replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+        }
         val re = Regex("<programme\\b([^>]*)>(.*?)</programme>",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         var total = 0
@@ -40,7 +47,9 @@ object EpgParser {
                 .find(m.groupValues[2])?.groupValues?.get(1)
                 ?.replace(Regex("<[^>]+>"), "")?.let { decode(it) }?.trim()?.take(160).orEmpty()
             if (title.isBlank()) continue
-            out.getOrPut(key) { mutableListOf() } += Prog(parseTime(start), parseTime(stop), title)
+            val ini = parseTime(start); val fin = parseTime(stop)
+            if (ini <= 0L || fin <= ini) continue
+            out.getOrPut(key) { mutableListOf() } += Prog(ini, fin, title)
             total++
         }
         out.values.forEach { it.sortBy { p -> p.startMs } }

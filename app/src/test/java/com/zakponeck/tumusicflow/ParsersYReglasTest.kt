@@ -37,6 +37,29 @@ class ParsersYReglasTest {
         assertTrue(EpgParser.nowNext(map, "canal1", "", dentro).contains("Noticias"))
     }
 
+    @Test fun radioBomComaEnAtributosYDuplicados() {
+        val txt = "\uFEFF#EXTM3U\n#EXTINF:-1 group-title=\"Rock, pop\",Radio Uno\nhttps://example.com/uno.mp3\n#EXTINF:-1,Copia\nhttps://EXAMPLE.com/uno.mp3\n"
+        val out = M3uParser.parse(txt)
+        assertEquals(1, out.size); assertEquals("Radio Uno", out[0].title)
+    }
+
+    @Test fun playlistDuracionDecimalYTituloConComa() {
+        val out = M3uParser.parsePlaylists("#EXTM3U\n#EXTINF:123.9,Artista, Tema\nMusic/tema.mp3\n", "x")
+        assertEquals(123L, out.single().entries.single().durationSec)
+        assertEquals("Artista, Tema", out.single().entries.single().title)
+    }
+
+    @Test fun epgFechaInvalidaCdataYEntidadNumerica() {
+        val xml = """<tv>
+          <programme start="20261340110000 +0000" stop="20261340120000 +0000" channel="mal"><title>Mal</title></programme>
+          <programme start="20261221120000 +0000" stop="20261221110000 +0000" channel="mal2"><title>Mal2</title></programme>
+          <programme start="20261221110000 +0000" stop="20261221120000 +0000" channel="ok"><title><![CDATA[Cine &#38; series]]></title></programme>
+        </tv>"""
+        val map = EpgParser.parse(xml)
+        assertEquals(setOf("ok"), map.keys)
+        assertEquals("Cine & series", map["ok"]!!.single().title)
+    }
+
     @Test fun reglasGeneroSinAcentosEstrellasYNunca() {
         val tracks = listOf(track("1", "Clásica", 2024), track("2", "Rock", 2020), track("3", "Clasica", 2025))
         val out = ReglasYEstadisticas.aplicarRegla(tracks,

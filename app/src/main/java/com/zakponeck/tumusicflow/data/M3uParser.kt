@@ -6,6 +6,16 @@ package com.zakponeck.tumusicflow.data
  */
 object M3uParser {
 
+    /** Título tras la primera coma fuera de comillas (group-title="a, b" no lo corta). */
+    private fun extinfTitle(line: String): String {
+        var enComillas = false
+        for (i in line.indices) {
+            if (line[i] == '"') enComillas = !enComillas
+            else if (line[i] == ',' && !enComillas) return line.substring(i + 1).trim()
+        }
+        return ""
+    }
+
     /** Convierte una lista .pls ([playlist] File1=… Title1=…) a texto M3U para reutilizar el mismo importador. */
     fun fromPls(text: String): String {
         val files = sortedMapOf<Int, String>(); val titles = mutableMapOf<Int, String>()
@@ -33,13 +43,12 @@ object M3uParser {
         val tracks = mutableListOf<Track>()
         var pendingTitle: String? = null
 
-        for (raw in text.lineSequence()) {
+        for (raw in text.removePrefix("\uFEFF").lineSequence()) {
             val line = raw.trim()
             when {
                 line.isEmpty() -> Unit
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
-                    pendingTitle = line.substringAfter(',', "").trim()
-                        .ifBlank { null }
+                    pendingTitle = extinfTitle(line).ifBlank { null }
                 }
                 line.startsWith("#") -> Unit // otros metadatos: ignorar
                 else -> {
@@ -58,7 +67,7 @@ object M3uParser {
                 }
             }
         }
-        return tracks
+        return tracks.distinctBy { it.uri.lowercase() }
     }
 
     /**
@@ -79,13 +88,7 @@ object M3uParser {
                     group = attr(line, "group-title").take(80)
                     logo = attr(line, "tvg-logo").take(500)
                     tvgId = attr(line, "tvg-id").take(120)
-                    // Título tras la primera coma fuera de comillas.
-                    var enComillas = false; var corte = -1
-                    for (i in line.indices) {
-                        if (line[i] == '"') enComillas = !enComillas
-                        else if (line[i] == ',' && !enComillas) { corte = i; break }
-                    }
-                    title = if (corte >= 0) line.substring(corte + 1).trim().take(200) else ""
+                    title = extinfTitle(line).take(200)
                 }
                 line.startsWith("#") || line.isEmpty() -> Unit
                 else -> {
@@ -153,8 +156,8 @@ object M3uParser {
                     description = line.substringAfter(':').trim().take(500)
                 line.startsWith("#EXTINF", true) -> {
                     val resto = line.substringAfter(':', "")
-                    pendingDuration = resto.substringBefore(',').trim().toLongOrNull() ?: -1L
-                    pendingTitle = resto.substringAfter(',', "").trim().take(300)
+                    pendingDuration = resto.substringBefore(',').trim().toDoubleOrNull()?.toLong() ?: -1L
+                    pendingTitle = extinfTitle(line).take(300)
                 }
                 line.startsWith("#") -> Unit
                 line.length > 4000 -> { pendingTitle = ""; pendingDuration = -1L }

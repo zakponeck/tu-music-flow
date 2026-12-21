@@ -164,6 +164,7 @@ class MainActivity : AppCompatActivity() {
     private var refreshIptvFavs: Set<String> = emptySet()
     private val scrollGuardado = mutableMapOf<String, Pair<Int, Int>>()
     private var scrollKeyActual: String? = null
+    private var ultimaQueryScroll: String = ""
     private lateinit var panelReproductor: View
     private lateinit var saludo: TextView
     private lateinit var resumen: TextView
@@ -943,7 +944,7 @@ class MainActivity : AppCompatActivity() {
                 true
             }.getOrDefault(false)
         }
-        mainHandler.post(ticker); updatePlayerUi()
+        mainHandler.removeCallbacks(ticker); mainHandler.post(ticker); updatePlayerUi()
         if (prefs.getBoolean("agitar", false)) registrarAgitar()
         // Refresca biblioteca si lleva más de 5 min (canciones nuevas/borradas).
         if (lastLibraryLoadMs > 0 && System.currentTimeMillis() - lastLibraryLoadMs > 300_000 &&
@@ -992,7 +993,8 @@ class MainActivity : AppCompatActivity() {
         runCatching { PlayerController.exoPlayer?.volume = 1f }
         runCatching { unregisterReceiver(volumenReceiver) }
         saveLastQueue(force = true)
-        mainHandler.removeCallbacks(ticker)
+        // Ningún delayed (ticker, recarga, fundidos) debe retener la Activity muerta.
+        mainHandler.removeCallbacksAndMessages(null)
         if (::visualizador.isInitialized) visualizador.release()
         // No fugar la Activity: el controlador es objeto global.
         PlayerController.onChanged = null
@@ -2052,7 +2054,7 @@ class MainActivity : AppCompatActivity() {
                 videos.map { trackRow(it) }
             }
             tab == Tab.IPTV -> {
-                val favs = iptvFavs()
+                val favs = refreshIptvFavs
                 val canales = if (prefs.getBoolean("iptv_solo_favs", false))
                     iptv.filter { it.uri in favs } else iptv.sortedByDescending { it.uri in favs }
                 rutaText = "📺 IPTV · ${canales.size} canales" +
@@ -2136,8 +2138,11 @@ class MainActivity : AppCompatActivity() {
             existing.update(rows, state)
         }
         val nuevaKey = listOf(tab.name, category?.name.orEmpty(), categoryValue.orEmpty(),
-            openPlaylist.orEmpty(), query).joinToString("|")
-        if (nuevaKey != scrollKeyActual) {
+            openPlaylist.orEmpty()).joinToString("|")
+        if (query != ultimaQueryScroll) {
+            ultimaQueryScroll = query
+            if (rows.isNotEmpty()) listView.setSelection(0)
+        } else if (nuevaKey != scrollKeyActual) {
             val guardado = scrollGuardado[nuevaKey]
             if (guardado != null && rows.isNotEmpty()) {
                 listView.setSelectionFromTop(guardado.first.coerceAtMost(rows.size - 1), guardado.second)
@@ -8770,6 +8775,8 @@ class MainActivity : AppCompatActivity() {
             notifyDataSetChanged()
         }
         fun rowAt(position: Int): Row? = items.getOrNull(position)
+        override fun areAllItemsEnabled() = false
+        override fun isEnabled(position: Int) = items.getOrNull(position)?.key?.startsWith("seccion:") != true
         override fun getCount() = items.size
         override fun getItem(position: Int) = items.getOrNull(position)
         override fun getItemId(position: Int) = position.toLong()
