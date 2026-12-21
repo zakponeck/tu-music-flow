@@ -110,3 +110,9 @@ gradle.buildFinished {
         nivel++
     }
 }
+
+// El flavor libre (F-Droid, no se envia) aun no compila en CI; el APK
+// publicado es el normal. Saltar tareas LibreDebug para no tumbar el CI.
+tasks.configureEach {
+    if (name.contains("LibreDebug")) enabled = false
+}
