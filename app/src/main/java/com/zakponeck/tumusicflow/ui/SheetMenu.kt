@@ -36,7 +36,7 @@ class SheetMenu(
     private val cText: Int,
     private val cSoft: Int,
     private val cAccent: Int,
-    /** 0 hoja, 1 compacto, 2 tarjetas, 3 minimalista sin círculos. */
+    /** 0 hoja, 1 compacto, 2 tarjetas, 3 minimalista, 4 angular oscuro, 5 cristal, 6 tonal suave. */
     private val style: Int = 0,
     private val iconPack: String = "clasico",
     private val iconShape: String = "circulo",
@@ -166,17 +166,31 @@ class SheetMenu(
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(if (style == 2) 8 else 20), dp(if (style == 1) 5 else 10),
-                dp(if (style == 2) 8 else 20), dp(if (style == 1) 5 else 10))
-            if (style == 2) {
+            val tarjeta = style == 2 || style >= 4
+            setPadding(dp(if (tarjeta) 12 else 20), dp(if (style == 1) 5 else 10),
+                dp(if (tarjeta) 12 else 20), dp(if (style == 1) 5 else 10))
+            if (tarjeta) {
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(withAlpha(cAccent, 0x14))
+                    when (style) {
+                        // Angular: caja rectangular fina, sin relleno (estilo reproductor de audio clásico).
+                        4 -> { cornerRadius = dp(3).toFloat(); setColor(Color.TRANSPARENT)
+                               setStroke(dp(1), withAlpha(cSoft, 0x55)) }
+                        // Cristal: tarjeta grande translúcida con borde de acento.
+                        5 -> { cornerRadius = dp(20).toFloat(); setColor(withAlpha(cText, 0x12))
+                               setStroke(dp(1), withAlpha(cAccent, 0x44)) }
+                        // Tonal suave: píldora alargada con tinte del acento.
+                        6 -> { cornerRadius = dp(32).toFloat(); setColor(withAlpha(cAccent, 0x1C)) }
+                        else -> { cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(withAlpha(cAccent, 0x14)) }
+                    }
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(dp(12), dp(4), dp(12), dp(4)) }
+                ).apply {
+                    if (style == 4) setMargins(dp(10), dp(2), dp(10), dp(2))
+                    else setMargins(dp(12), dp(if (style == 6) 3 else 4), dp(12), dp(if (style == 6) 3 else 4))
+                }
             }
-            if (style != 2) {
+            if (!tarjeta) {
                 val tv = TypedValue()
                 if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
                     setBackgroundResource(tv.resourceId)
@@ -185,7 +199,7 @@ class SheetMenu(
             isClickable = true
             isFocusable = true
             contentDescription = listOf(title, subtitle).filter { !it.isNullOrBlank() }.joinToString(". ")
-            minimumHeight = dp(if (style == 1) 44 else 56)
+            minimumHeight = dp(when (style) { 1 -> 44; 4 -> 50; 5 -> 64; 6 -> 60; else -> 56 })
         }
         val tint = if (danger) Color.parseColor("#EF5350") else cAccent
         if (labelMode != "texto") row.addView(TextView(context).apply {
@@ -195,7 +209,22 @@ class SheetMenu(
             val side = if (style == 3) 30 else iconSizeDp.coerceIn(30, 54)
             layoutParams = LinearLayout.LayoutParams(dp(side), dp(side))
                 .apply { marginEnd = dp(if (style == 3) 8 else 14) }
-            if (style != 3 && iconShape != "sin_fondo") background = GradientDrawable().apply {
+            if (style == 4) {
+                // Angular: icono plano de acento, cuadrado fino.
+                setTextColor(tint)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE; cornerRadius = dp(2).toFloat()
+                    setColor(Color.TRANSPARENT); setStroke(dp(1), withAlpha(tint, 0x99))
+                }
+            } else if (style == 5) {
+                // Cristal: solo el símbolo con color de acento, sin fondo.
+                setTextColor(tint)
+            } else if (style == 6) {
+                // Tonal: círculo relleno suave sin borde.
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setColor(withAlpha(tint, 0x33))
+                }
+            } else if (style != 3 && iconShape != "sin_fondo") background = GradientDrawable().apply {
                 shape = if (iconShape == "circulo") GradientDrawable.OVAL else GradientDrawable.RECTANGLE
                 cornerRadius = when (iconShape) { "cuadrado" -> dp(4).toFloat(); "redondeado" -> dp(14).toFloat(); else -> 0f }
                 setColor(withAlpha(tint, 0x26)); setStroke(dp(1), withAlpha(tint, 0x55))

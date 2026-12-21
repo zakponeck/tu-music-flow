@@ -886,6 +886,7 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.registerReceiver(this, volumenReceiver,
                 android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"), ContextCompat.RECEIVER_EXPORTED)
         }
+        mainHandler.postDelayed({ sincronizarAlAbrir() }, 10_000)
         requestAudioIfNeeded()
         refresh(); updatePlayerUi()
         handleOAuthIntent(intent)
@@ -4053,7 +4054,7 @@ class MainActivity : AppCompatActivity() {
         }
         val estilos = listOf("Hoja clásica", "Compacto", "Tarjetas", "Minimalista")
         val temas = listOf("oscuro", "amoled", "claro", "morado", "azul", "turquesa")
-        var estiloSel = prefs.getInt("estilo_menu", 0).coerceIn(0, 3)
+        var estiloSel = prefs.getInt("estilo_menu", 0).coerceIn(0, 3)  // en el primer inicio solo los 4 básicos
         var temaSel = temas.indexOf(prefs.getString("tema", "oscuro")).coerceAtLeast(0)
         val info = TextView(this).apply {
             text = "🎵 Bienvenido a Tu Music Flow\n\nElige tu nombre, cómo quieres los menús y el tema. " +
@@ -4750,8 +4751,10 @@ class MainActivity : AppCompatActivity() {
             }
             .item("🧭", "Pestañas de abajo", "Ordenar u ocultar", trailing = "›") { showOrdenPestanas() }
             .item("☰", "Estilo de menú", null,
-                trailing = listOf("Hoja", "Compacto", "Tarjetas", "Minimalista")[prefs.getInt("estilo_menu", 0).coerceIn(0, 3)]) {
-                val estilos = listOf("Hoja clásica", "Compacto", "Tarjetas", "Minimalista")
+                trailing = listOf("Hoja", "Compacto", "Tarjetas", "Minimalista", "Angular", "Cristal", "Tonal")[prefs.getInt("estilo_menu", 0).coerceIn(0, 6)]) {
+                val estilos = listOf("Hoja clásica", "Compacto", "Tarjetas", "Minimalista",
+                    "Angular oscuro (inspirado en Poweramp)", "Cristal (inspirado en Stellio)",
+                    "Tonal suave (inspirado en Symfonium)")
                 showChoiceSheet("Estilo de menú", null, estilos, prefs.getInt("estilo_menu", 0)) { i ->
                     prefs.edit().putInt("estilo_menu", i).apply(); showSettings()
                 }
@@ -6819,6 +6822,7 @@ class MainActivity : AppCompatActivity() {
             sh.item("🔄", "Actualizar lista", "Vuelve a leer la nube (sin cache)") { loadCloud(prov, force = true) }
             sh.item("⬆", "Subir listas a esta nube", "Sync JSON: listas, favoritos y ajustes") { syncPlaylistsCloud(prov, true) }
             sh.item("⬇", "Bajar listas de esta nube", "Aplica la copia guardada en ${prov.label}") { syncPlaylistsCloud(prov, false) }
+            sh.item("📂", "Sincronizar carpetas", "Elige carpetas para tenerlas sin internet") { showSyncCarpetas(prov) }
             sh.item("💾", "Nube offline", "Descargar para escuchar sin internet") { showCloudOffline() }
             sh.item("🔌", "Desconectar", "Borra los tokens guardados en este teléfono", danger = true) {
                 CloudStore.disconnect(this, prov); cloudCache.remove(prov)
@@ -7806,6 +7810,96 @@ class MainActivity : AppCompatActivity() {
         }
         sh.show()
     }
+    // ---------- sincronizar carpetas de nube para escuchar sin internet ----------
+    private fun cloudDestFor(track: Track): java.io.File {
+        val safe = (track.artist + " - " + track.title).replace(Regex("[^A-Za-z0-9 _-]"), "").take(70).ifBlank { "cancion" }
+        val ext = track.fileName.substringAfterLast('.', "mp3").lowercase().takeIf { it.length in 2..5 } ?: "mp3"
+        return java.io.File(cloudOfflineDir(), "$safe-${Integer.toHexString(track.uri.hashCode())}.$ext")
+    }
+
+    private fun carpetasSync(prov: CloudProvider): Set<String> =
+        (prefs.getString("nube_sync_${prov.id}", "") ?: "").split("\u001f").filter { it.isNotEmpty() }.toSet()
+
+    private fun guardarCarpetasSync(prov: CloudProvider, set: Set<String>) {
+        prefs.edit().putString("nube_sync_${prov.id}", set.joinToString("\u001f")).apply()
+    }
+
+    private fun redMedida(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        return cm.isActiveNetworkMetered
+    }
+
+    private fun showSyncCarpetas(prov: CloudProvider) {
+        toast("Leyendo carpetas de ${prov.label}…")
+        Thread {
+            val r = runCatching { CloudApi.list(this, prov) }
+            runOnUiThread {
+                r.onFailure { toast("No pude leer ${prov.label}: ${it.message}"); return@runOnUiThread }
+                val pistas = r.getOrThrow().filter { CloudApi.isAudio(it.fileName.ifBlank { it.title }) || it.mimeType.startsWith("audio") }
+                val grupos = pistas.groupBy { it.folder.ifBlank { "(raíz)" } }.toSortedMap()
+                val marcadas = carpetasSync(prov)
+                val sh = sheet().title("📂 Sincronizar ${prov.label}", "Marca las carpetas que quieres tener sin internet")
+                if (grupos.isEmpty()) sh.item("ℹ", "No encontré música en la nube") {}
+                grupos.forEach { (carpeta, lista) ->
+                    val mb = lista.sumOf { it.sizeBytes } / 1_048_576
+                    val on = carpeta in marcadas
+                    sh.item(if (on) "✓" else "○", carpeta, "${lista.size} canciones" + if (mb > 0) " · ${mb} MB" else "") {
+                        guardarCarpetasSync(prov, if (on) marcadas - carpeta else marcadas + carpeta)
+                        showSyncCarpetas(prov)
+                    }
+                }
+                sh.section("Opciones")
+                sh.toggle("📶", "Solo con Wi‑Fi", "No gasta tus datos móviles",
+                    checked = prefs.getBoolean("sync_solo_wifi", true)) { prefs.edit().putBoolean("sync_solo_wifi", it).apply() }
+                sh.toggle("🔁", "Sincronizar al abrir la app", "Una vez cada 12 horas",
+                    checked = prefs.getBoolean("sync_auto", false)) { prefs.edit().putBoolean("sync_auto", it).apply() }
+                sh.item("⬇", "Sincronizar ahora", "${marcadas.size} carpetas marcadas") { sincronizarNube(prov, pistas) }
+                sh.show()
+            }
+        }.start()
+    }
+
+    private var syncEnCurso = false
+
+    /** Baja lo que falta de las carpetas marcadas; lo ya descargado se salta. Corre mientras la app esté abierta. */
+    private fun sincronizarNube(prov: CloudProvider, pistasConocidas: List<Track>? = null, silencioso: Boolean = false) {
+        if (syncEnCurso) { if (!silencioso) toast("Ya hay una sincronización en curso"); return }
+        val carpetas = carpetasSync(prov)
+        if (carpetas.isEmpty()) { if (!silencioso) toast("Marca al menos una carpeta"); return }
+        if (prefs.getBoolean("sync_solo_wifi", true) && redMedida()) {
+            if (!silencioso) toast("Sin Wi‑Fi: no sincronizo (puedes cambiarlo en las opciones)"); return
+        }
+        syncEnCurso = true
+        if (!silencioso) toast("Sincronizando…")
+        Thread {
+            var nuevas = 0; var ya = 0; var fallos = 0
+            runCatching {
+                val todas = pistasConocidas ?: CloudApi.list(this, prov)
+                val objetivo = todas.filter { (it.folder.ifBlank { "(raíz)" }) in carpetas &&
+                    (CloudApi.isAudio(it.fileName.ifBlank { it.title }) || it.mimeType.startsWith("audio")) }
+                objetivo.forEachIndexed { i, t ->
+                    val dest = cloudDestFor(t)
+                    if (dest.exists() && dest.length() > 0L) { ya++; return@forEachIndexed }
+                    runCatching { CloudApi.downloadTrack(this, t, dest) }.onSuccess { nuevas++ }.onFailure { fallos++ }
+                    if (!silencioso && (i % 5 == 0)) runOnUiThread { toast("Sincronizando ${i + 1}/${objetivo.size}…") }
+                }
+            }.onFailure { fallos++ }
+            prefs.edit().putLong("sync_ultima", System.currentTimeMillis()).apply()
+            syncEnCurso = false
+            runOnUiThread {
+                if (!silencioso || nuevas > 0) toast("Sync lista: $nuevas nuevas, $ya ya estaban" + if (fallos > 0) ", $fallos fallaron" else "")
+            }
+        }.start()
+    }
+
+    private fun sincronizarAlAbrir() {
+        if (!prefs.getBoolean("sync_auto", false)) return
+        if (System.currentTimeMillis() - prefs.getLong("sync_ultima", 0L) < 12 * 3600_000L) return
+        CloudProvider.values().forEach { prov ->
+            if (carpetasSync(prov).isNotEmpty() && CloudStore.isConnected(this, prov)) sincronizarNube(prov, null, silencioso = true)
+        }
+    }
+
     private fun downloadCloudTrack(track: Track, quiet: Boolean = false) {
         if (!quiet) toast("Descargando ${track.title}…")
         Thread {
@@ -7928,7 +8022,8 @@ class MainActivity : AppCompatActivity() {
             when (tipo) {
                 "b" -> editor.putBoolean(key, e.optBoolean("v"))
                 "i" -> editor.putInt(key, e.optInt("v").let { v -> when (key) {
-                    "estilo_menu", "estilo_biblioteca", "inicio_estilo" -> v.coerceIn(0, 3)
+                    "estilo_menu" -> v.coerceIn(0, 6)
+                    "estilo_biblioteca", "inicio_estilo" -> v.coerceIn(0, 3)
                     "vis_modo" -> v.coerceIn(0, 5)
                     "portada_overlay_intensidad" -> v.coerceIn(0, 2)
                     "icon_size" -> v.coerceIn(24, 96)
