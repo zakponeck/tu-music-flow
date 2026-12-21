@@ -881,6 +881,10 @@ class MainActivity : AppCompatActivity() {
         setupAccessibility()
         applyWindowInsets()
         setupSwipeTabs()
+        runCatching {
+            ContextCompat.registerReceiver(this, volumenReceiver,
+                android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"), ContextCompat.RECEIVER_EXPORTED)
+        }
         requestAudioIfNeeded()
         refresh(); updatePlayerUi()
         handleOAuthIntent(intent)
@@ -958,6 +962,7 @@ class MainActivity : AppCompatActivity() {
         if (PlayerController.current != null) openFullPlayer()
     }
     override fun onDestroy() {
+        runCatching { unregisterReceiver(volumenReceiver) }
         saveLastQueue(force = true)
         mainHandler.removeCallbacks(ticker)
         if (::visualizador.isInitialized) visualizador.release()
@@ -3055,6 +3060,15 @@ class MainActivity : AppCompatActivity() {
         val notifOk = Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         sheet().title("Reproducción", "Transiciones, sonido y sesión")
+            .section("Perfiles y protección")
+            .item("🎛", "Perfil de uso", "Gym, coche o dormir con un toque",
+                trailing = (prefs.getString("perfil_uso", "normal") ?: "normal").replaceFirstChar { it.uppercase() }) { showPerfilesUso() }
+            .item("🔉", "Límite de volumen", "Tope para proteger tu oído",
+                trailing = prefs.getInt("vol_limite", 0).let { if (it == 0) "Sin límite" else "$it %" }) { showLimiteVolumen() }
+            .toggle("🎧", "Límite solo con audífonos", "Con la bocina no se limita",
+                checked = prefs.getBoolean("vol_limite_solo_aud", true)) { on ->
+                prefs.edit().putBoolean("vol_limite_solo_aud", on).apply(); aplicarLimiteVolumen()
+            }
             .section("Transición")
             .item("🔀", "Crossfade entre canciones",
                 if (crossfade == 0) "Apagado: paso sin hueco (gapless)" else "Se mezclan $crossfade s al final de cada canción",
@@ -5565,7 +5579,41 @@ class MainActivity : AppCompatActivity() {
         "cian" -> Color.parseColor("#00E5FF"); "rosa" -> Color.parseColor("#FF5CA8")
         "verde" -> Color.parseColor("#2ECC71"); "naranja" -> Color.parseColor("#FF9800")
         "morado" -> Color.parseColor("#BA68C8"); "dorado" -> Color.parseColor("#FFC400")
-        "rojo" -> Color.parseColor("#FF5252"); else -> palette().accent
+        "rojo" -> Color.parseColor("#FF5252")
+        "portada" -> acentoPortada ?: palette().accent
+        else -> palette().accent
+    }
+
+    /** Color de acento sacado de la carátula actual (solo con el acento "Portada"). */
+    private var acentoPortada: Int? = null
+
+    private fun colorDeBitmap(bmp: android.graphics.Bitmap): Int? {
+        val chico = android.graphics.Bitmap.createScaledBitmap(bmp, 24, 24, true)
+        var r = 0f; var g = 0f; var b = 0f; var peso = 0f
+        val hsv = FloatArray(3)
+        for (y in 0 until 24) for (x in 0 until 24) {
+            val c = chico.getPixel(x, y)
+            Color.colorToHSV(c, hsv)
+            if (hsv[1] < 0.25f || hsv[2] < 0.25f) continue
+            val w = hsv[1] * hsv[2]
+            r += Color.red(c) * w; g += Color.green(c) * w; b += Color.blue(c) * w; peso += w
+        }
+        if (chico !== bmp) chico.recycle()
+        if (peso <= 0f) return null
+        Color.colorToHSV(Color.rgb((r / peso).toInt(), (g / peso).toInt(), (b / peso).toInt()), hsv)
+        hsv[1] = hsv[1].coerceIn(0.55f, 1f); hsv[2] = hsv[2].coerceIn(0.75f, 1f)
+        return Color.HSVToColor(hsv)
+    }
+
+    private fun refrescarAcentoPortada() {
+        if (prefs.getString("reproductor_acento", "tema") != "portada") { acentoPortada = null; return }
+        if (!::grandePortada.isInitialized) return
+        val bmp = (grandePortada.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return
+        val nuevo = runCatching { colorDeBitmap(bmp) }.getOrNull()
+        if (nuevo != null && nuevo != acentoPortada) {
+            acentoPortada = nuevo
+            if (panelGrande.visibility == View.VISIBLE) applyPlayerStyle()
+        }
     }
 
     private fun applyPlayerStyle() {
@@ -5683,8 +5731,8 @@ class MainActivity : AppCompatActivity() {
             .item("🎨", "Color de acento", null,
                 trailing = (prefs.getString("reproductor_acento", "tema") ?: "tema").replaceFirstChar { it.uppercase() }) {
                 choice("Color de acento", "reproductor_acento",
-                    listOf("tema", "cian", "rosa", "verde", "naranja", "morado", "dorado", "rojo"),
-                    listOf("Del tema", "Cian neón", "Rosa", "Verde", "Naranja", "Morado", "Dorado", "Rojo"), "tema")
+                    listOf("tema", "portada", "cian", "rosa", "verde", "naranja", "morado", "dorado", "rojo"),
+                    listOf("Del tema", "De la carátula (cambia con cada canción)", "Cian neón", "Rosa", "Verde", "Naranja", "Morado", "Dorado", "Rojo"), "tema")
             }
             .section("Botones y portada")
             .item("⏯", "Forma de botones", null,
@@ -5815,6 +5863,74 @@ class MainActivity : AppCompatActivity() {
             if (delta > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
             AudioManager.FLAG_SHOW_UI
         )
+        aplicarLimiteVolumen()
+    }
+
+    private fun hayAudifonos(audio: AudioManager): Boolean =
+        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+            when (it.type) {
+                android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, android.media.AudioDeviceInfo.TYPE_USB_HEADSET -> true
+                else -> false
+            }
+        }
+
+    /** Si el volumen pasa del tope elegido, lo baja. Con "solo audífonos" no toca la bocina. */
+    private fun aplicarLimiteVolumen() {
+        val pct = prefs.getInt("vol_limite", 0)
+        if (pct <= 0 || pct >= 100) return
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (prefs.getBoolean("vol_limite_solo_aud", true) && !hayAudifonos(audio)) return
+        val tope = (audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * pct / 100f).toInt().coerceAtLeast(1)
+        if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) > tope) {
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, tope, 0)
+        }
+    }
+
+    private val volumenReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) { aplicarLimiteVolumen() }
+    }
+
+    private fun showLimiteVolumen() {
+        val opciones = listOf(0, 50, 60, 70, 80, 90)
+        val actual = prefs.getInt("vol_limite", 0)
+        showChoiceSheet("Límite de volumen", "Protege tu oído: no deja subir más del tope",
+            opciones.map { if (it == 0) "Sin límite" else "$it % del volumen máximo" },
+            opciones.indexOf(actual).coerceAtLeast(0)) { i ->
+            prefs.edit().putInt("vol_limite", opciones[i]).apply()
+            aplicarLimiteVolumen(); showPlaybackSettings()
+        }
+    }
+
+    // ---------- perfiles de uso ----------
+    private fun aplicarPerfilUso(id: String) {
+        val e = prefs.edit().putString("perfil_uso", id)
+        when (id) {
+            "gym" -> { e.putInt("crossfade_sec", 3).putFloat("speed", 1f).putInt("vol_limite", 0) }
+            "coche" -> { e.putInt("crossfade_sec", 0).putFloat("speed", 1f).putInt("vol_limite", 0) }
+            "dormir" -> { e.putInt("crossfade_sec", 8).putFloat("speed", 1f).putInt("vol_limite", 50) }
+            else -> { e.putInt("crossfade_sec", 0).putFloat("speed", 1f).putInt("vol_limite", 0) }
+        }
+        e.apply()
+        PlayerController.speed = 1f
+        applyPlaybackSettings()
+        PlayerController.setSleepTimer(if (id == "dormir") 45 else 0)
+        aplicarLimiteVolumen()
+        toast(when (id) {
+            "gym" -> "🏋 Gym: crossfade 3 s"
+            "coche" -> "🚗 Coche: sin crossfade"
+            "dormir" -> "🌙 Dormir: sueño en 45 min, volumen máx. 50 %"
+            else -> "Perfil normal"
+        })
+    }
+
+    private fun showPerfilesUso() {
+        val ids = listOf("normal", "gym", "coche", "dormir")
+        val actual = prefs.getString("perfil_uso", "normal") ?: "normal"
+        showChoiceSheet("Perfiles de uso", "Un toque cambia crossfade, límite de volumen y temporizador",
+            listOf("Normal (sin ajustes extra)", "🏋 Gym (crossfade 3 s)", "🚗 Coche (sin crossfade)",
+                "🌙 Dormir (45 min, volumen máx. 50 %)"),
+            ids.indexOf(actual).coerceAtLeast(0)) { i -> aplicarPerfilUso(ids[i]); showPlaybackSettings() }
     }
 
     private fun isPodcastLike(t: Track): Boolean =
@@ -7084,6 +7200,10 @@ class MainActivity : AppCompatActivity() {
                 applyVideoScreenMode()
             } else if (grandeVideo.player != null) grandeVideo.player = null
             ArtworkLoader.load(this, track, grandePortada, 720)
+            if (prefs.getString("reproductor_acento", "tema") == "portada") {
+                mainHandler.postDelayed({ refrescarAcentoPortada() }, 350)
+                mainHandler.postDelayed({ refrescarAcentoPortada() }, 1200)
+            }
             btnPlayGrande.text = btnPlay.text
             btnShuffleGrande.alpha = if (PlayerController.shuffle) 1f else 0.45f
             btnRepeatGrande.alpha = if (PlayerController.repeat == PlayerController.Repeat.OFF) 0.45f else 1f
