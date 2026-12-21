@@ -1,0 +1,1 @@
+Corrige cierre al tocar un resultado en Buscar ajustes.

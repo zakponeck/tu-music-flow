@@ -211,7 +211,7 @@ class MainActivity : AppCompatActivity() {
     private var ultimaPosPodcastMs = 0L
     private var ultimaEscuchaGuardadaMs = 0L
 
-    private val handler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var seeking = false
     private val ticker = object : Runnable {
         override fun run() {
@@ -261,7 +261,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             // En pausa sin reproductor grande no hace falta medio segundo.
-            handler.postDelayed(this, if (PlayerController.isPlaying) 500L else 1000L)
+            mainHandler.postDelayed(this, if (PlayerController.isPlaying) 500L else 1000L)
         }
     }
 
@@ -688,7 +688,7 @@ class MainActivity : AppCompatActivity() {
             private val pending = Runnable { refresh() }
             override fun afterTextChanged(s: Editable?) {
                 // Debounce: no refiltrar miles de canciones en cada tecla.
-                handler.removeCallbacks(pending); handler.postDelayed(pending, 180)
+                mainHandler.removeCallbacks(pending); mainHandler.postDelayed(pending, 180)
             }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -732,8 +732,8 @@ class MainActivity : AppCompatActivity() {
         leerAccion(intent)
         runCatching {
             val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            am.registerAudioDeviceCallback(audioReanuda, handler)
-            am.registerAudioDeviceCallback(audioCb, handler)
+            am.registerAudioDeviceCallback(audioReanuda, mainHandler)
+            am.registerAudioDeviceCallback(audioCb, mainHandler)
             audifonoActual = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
                 .firstOrNull { it.isSink && it.type in tiposAudifono }?.let { nombreDispositivo(it) }
         }
@@ -756,7 +756,7 @@ class MainActivity : AppCompatActivity() {
         refresh(); updatePlayerUi()
         handleOAuthIntent(intent)
         if (!prefs.getBoolean("bienvenida_hecha", false)) {
-            handler.postDelayed({ if (!isFinishing && !isDestroyed) showWelcome() }, 600)
+            mainHandler.postDelayed({ if (!isFinishing && !isDestroyed) showWelcome() }, 600)
         }
         prefs.getString("ultimo_crash", null)?.let { crash ->
             prefs.edit().remove("ultimo_crash").apply()
@@ -784,7 +784,7 @@ class MainActivity : AppCompatActivity() {
                 true
             }.getOrDefault(false)
         }
-        handler.post(ticker); updatePlayerUi()
+        mainHandler.post(ticker); updatePlayerUi()
         if (prefs.getBoolean("agitar", false)) registrarAgitar()
         // Refresca biblioteca si lleva más de 5 min (canciones nuevas/borradas).
         if (lastLibraryLoadMs > 0 && System.currentTimeMillis() - lastLibraryLoadMs > 300_000 &&
@@ -794,7 +794,7 @@ class MainActivity : AppCompatActivity() {
                 PackageManager.PERMISSION_GRANTED)) loadLibrary()
     }
     override fun onPause() {
-        handler.removeCallbacks(recargaRunnable)
+        mainHandler.removeCallbacks(recargaRunnable)
         if (mediaObserverRegistrado) {
             runCatching { contentResolver.unregisterContentObserver(mediaObserver) }
             mediaObserverRegistrado = false
@@ -805,7 +805,7 @@ class MainActivity : AppCompatActivity() {
         if (::store.isInitialized && escuchaPendienteMs > 0L) {
             store.addListenMs(escuchaPendienteMs); escuchaPendienteMs = 0L
         }
-        saveLastQueue(force = true); handler.removeCallbacks(ticker)
+        saveLastQueue(force = true); mainHandler.removeCallbacks(ticker)
         if (::visualizador.isInitialized) visualizador.release()
         if (::store.isInitialized && prefs.getBoolean("backup_auto", false)) {
             runCatching {
@@ -825,7 +825,7 @@ class MainActivity : AppCompatActivity() {
     }
     override fun onDestroy() {
         saveLastQueue(force = true)
-        handler.removeCallbacks(ticker)
+        mainHandler.removeCallbacks(ticker)
         if (::visualizador.isInitialized) visualizador.release()
         // No fugar la Activity: el controlador es objeto global.
         PlayerController.onChanged = null
@@ -1180,7 +1180,7 @@ class MainActivity : AppCompatActivity() {
                             } else {
                                 ultimoToqueVideo = now; ultimoToqueX = event.x
                                 // Toque simple: espera por si viene el segundo; si no, play/pausa.
-                                handler.postDelayed({
+                                mainHandler.postDelayed({
                                     if (ultimoToqueVideo == now && PlayerController.current?.isVideo == true &&
                                         panelGrande.visibility == View.VISIBLE) {
                                         PlayerController.toggle()
@@ -1792,7 +1792,7 @@ class MainActivity : AppCompatActivity() {
             toast("Algo falló al cambiar de menú; la app sigue abierta")
         } finally {
             refreshing = false
-            if (refreshPendiente) { refreshPendiente = false; handler.post { refresh() } }
+            if (refreshPendiente) { refreshPendiente = false; mainHandler.post { refresh() } }
         }
     }
 
@@ -3879,7 +3879,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.29.0")
+        dlg().setTitle("Tu Music Flow v1.30.1")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\n👑 Creador: Brandon Alberto Mendoza Morales (zakponeck)\n✉ vargvikernes05@gmail.com\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo público: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
@@ -4030,7 +4030,7 @@ class MainActivity : AppCompatActivity() {
                     layoutParams = android.widget.LinearLayout.LayoutParams(-1, -2)
                         .apply { setMargins(0, dp(4), 0, dp(4)) }
                     setOnClickListener {
-                        dialog.dismiss(); handler.post { e.action() }
+                        dialog.dismiss(); mainHandler.post { e.action() }
                     }
                 }
                 row.addView(TextView(this).apply {
@@ -5168,11 +5168,11 @@ class MainActivity : AppCompatActivity() {
             override fun run() {
                 if (!dialog.isShowing) return
                 render()
-                handler.postDelayed(this, 500)
+                mainHandler.postDelayed(this, 500)
             }
         }
-        dialog.setOnShowListener { if (synced) handler.post(updater) }
-        dialog.setOnDismissListener { handler.removeCallbacks(updater) }
+        dialog.setOnShowListener { if (synced) mainHandler.post(updater) }
+        dialog.setOnDismissListener { mainHandler.removeCallbacks(updater) }
         dialog.show()
     }
 
@@ -5668,7 +5668,7 @@ class MainActivity : AppCompatActivity() {
                 listOf(formatTime(t.durationMs), if (pos > 0) "ibas en ${formatTime(pos.toLong())}" else "")
                     .filter { it.isNotBlank() }.joinToString(" · ")) {
                 playAndOpen(largos, largos.indexOf(t))
-                if (pos > 5_000) { val u = PlayerController.current?.uri; handler.postDelayed({ if (PlayerController.current?.uri == u) PlayerController.seekTo(pos) }, 700) }
+                if (pos > 5_000) { val u = PlayerController.current?.uri; mainHandler.postDelayed({ if (PlayerController.current?.uri == u) PlayerController.seekTo(pos) }, 700) }
             }
         }
         sh.show()
@@ -5690,7 +5690,7 @@ class MainActivity : AppCompatActivity() {
         marcas.forEach { pos ->
             sh.item("🔖", formatTime(pos.toLong()), "Toca para saltar ahí") {
                 if (PlayerController.current?.uri != t.uri) playAndOpen(listOf(t), 0)
-                val u = t.uri; handler.postDelayed({ if (PlayerController.current?.uri == u) PlayerController.seekTo(pos) }, 500)
+                val u = t.uri; mainHandler.postDelayed({ if (PlayerController.current?.uri == u) PlayerController.seekTo(pos) }, 500)
             }
         }
         if (marcas.isNotEmpty()) sh.item("🗑", "Borrar marcadores", null, danger = true) {
@@ -5730,15 +5730,15 @@ class MainActivity : AppCompatActivity() {
             btnPlayCar.text = if (PlayerController.isPlaying) "⏸" else "▶"
         }
         val fila = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
-        fila.addView(bigBtn("⏮") { PlayerController.previous(); handler.postDelayed({ refreshCar() }, 350) })
+        fila.addView(bigBtn("⏮") { PlayerController.previous(); mainHandler.postDelayed({ refreshCar() }, 350) })
         btnPlayCar = bigBtn("▶") {
             if (PlayerController.current == null && library.isNotEmpty()) {
                 playAndOpen(library, Random.nextInt(library.size))
             } else PlayerController.toggle()
-            handler.postDelayed({ refreshCar() }, 350)
+            mainHandler.postDelayed({ refreshCar() }, 350)
         }
         fila.addView(btnPlayCar)
-        fila.addView(bigBtn("⏭") { PlayerController.next(); handler.postDelayed({ refreshCar() }, 350) })
+        fila.addView(bigBtn("⏭") { PlayerController.next(); mainHandler.postDelayed({ refreshCar() }, 350) })
         val fila2 = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
         fila2.addView(bigBtn("🔀") {
             PlayerController.shuffle = !PlayerController.shuffle
@@ -6127,7 +6127,7 @@ class MainActivity : AppCompatActivity() {
     private val recargaRunnable = Runnable { loadLibrary() }
     private val mediaObserver = object : android.database.ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
-            handler.removeCallbacks(recargaRunnable); handler.postDelayed(recargaRunnable, 4000)
+            mainHandler.removeCallbacks(recargaRunnable); mainHandler.postDelayed(recargaRunnable, 4000)
         }
     }
 
@@ -6397,7 +6397,7 @@ class MainActivity : AppCompatActivity() {
             PlayerController.setExternalSubtitle(track.uri, saved,
                 prefs.getString("submime_$key", "application/x-subrip") ?: "application/x-subrip")
             // Re-adjuntar solo si ya está sonando este video sin subtítulo externo.
-            handler.postDelayed({
+            mainHandler.postDelayed({
                 if (PlayerController.current?.uri == track.uri) {
                     PlayerController.attachSubtitleToCurrent(saved,
                         prefs.getString("submime_$key", "application/x-subrip") ?: "application/x-subrip")
