@@ -281,7 +281,7 @@ class MainActivity : AppCompatActivity() {
                     val mergedText = (saved + "\n" + text).trim()
                     prefs.edit().putString("radio_importada_m3u", mergedText).apply()
                     radio = mergedRadio()
-        iptv = loadIptv()
+        iptv = loadIptv(); loadEpg()
         CloudStore.warmUp(this)
                     tab = Tab.RADIO; openPlaylist = null; refresh()
                     toast("Radio importada y guardada: ${parsed.size} estaciones, ${radio.size} en total 📻")
@@ -326,13 +326,49 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadIptv(): List<Track> = iptvFiles().flatMap { f ->
         runCatching { M3uParser.parseIptv(f.readText(), f.nameWithoutExtension) }.getOrDefault(emptyList())
-    }.distinctBy { it.uri.lowercase() }.take(5000)
+    }
+    private var epg: Map<String, List<com.zakponeck.tumusicflow.data.EpgParser.Prog>> = emptyMap()
+    private fun loadEpg() {
+        val f = java.io.File(filesDir, "iptv/epg.xml")
+        epg = if (f.exists()) runCatching {
+            com.zakponeck.tumusicflow.data.EpgParser.parse(f.readText())
+        }.getOrDefault(emptyMap()) else emptyMap()
+    }
+    private val importEpg = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        Thread {
+            val texto = runCatching {
+                contentResolver.openInputStream(uri)?.use { it.readBytes().take(20_000_000).toByteArray() }
+                    ?.toString(Charsets.UTF_8)
+            }.getOrNull()
+            runOnUiThread {
+                if (texto.isNullOrBlank() || !texto.contains("<programme", true)) {
+                    toast("Ese archivo no es EPG XMLTV válido"); return@runOnUiThread
+                }
+                runCatching {
+                    val dir = java.io.File(filesDir, "iptv").apply { mkdirs() }
+                    java.io.File(dir, "epg.xml").writeText(texto)
+                    loadEpg(); refresh()
+                    toast("EPG guardada: ${epg.values.sumOf { it.size }} programas 📺")
+                }.onFailure { toast("No se pudo guardar la EPG") }
+            }
+        }.start()
+    }
+    private fun iptvFavs(): Set<String> = prefs.getStringSet("iptv_favs", emptySet()) ?: emptySet().distinctBy { it.uri.lowercase() }.take(5000)
 
     private fun showIptvLists() {
         val files = iptvFiles()
         val sh = sheet().title("📺 Listas IPTV", "Solo tus listas importadas · la app no incluye fuentes")
         sh.item("📥", "Importar lista M3U IPTV", "Archivo .m3u/.m3u8 de tu proveedor o lista legal") {
             importIptv.launch(arrayOf("*/*"))
+        }
+        sh.item("🗓", "Importar EPG XMLTV", if (epg.isEmpty()) "Guía de programas .xml de tu proveedor"
+            else "${epg.values.sumOf { it.size }} programas · toca para reemplazar") {
+            importEpg.launch(arrayOf("*/*"))
+        }
+        sh.toggle("⭐", "Solo favoritos IPTV", "Muestra solo tus canales marcados",
+            checked = prefs.getBoolean("iptv_solo_favs", false)) { on ->
+            prefs.edit().putBoolean("iptv_solo_favs", on).apply(); go(Tab.IPTV)
         }
         if (files.isEmpty()) {
             sh.item("ℹ", "Aún no importas ninguna lista", "Importa tu M3U y aquí verás tus canales") {}
@@ -812,9 +848,14 @@ class MainActivity : AppCompatActivity() {
         saveLastQueue(force = true); mainHandler.removeCallbacks(ticker)
         if (::visualizador.isInitialized) visualizador.release()
         if (::store.isInitialized && prefs.getBoolean("backup_auto", false)) {
-            runCatching {
-                java.io.File(filesDir, "copia-automatica.json").writeText(store.exportJson())
-                prefs.edit().putLong("backup_auto_fecha", System.currentTimeMillis()).apply()
+            val intervaloMs = when (prefs.getString("backup_auto_intervalo", "salir")) {
+                "diario" -> 86_400_000L; "semanal" -> 604_800_000L; else -> 0L
+            }
+            if (System.currentTimeMillis() - prefs.getLong("backup_auto_fecha", 0L) >= intervaloMs) {
+                runCatching {
+                    java.io.File(filesDir, "copia-automatica.json").writeText(store.exportJson())
+                    prefs.edit().putLong("backup_auto_fecha", System.currentTimeMillis()).apply()
+                }
             }
         }
         super.onPause()
@@ -1780,6 +1821,11 @@ class MainActivity : AppCompatActivity() {
                 " · 🔥 ${store.playCounts()[t.uri] ?: 0} veces"
             tab == Tab.CATEGORIAS && category == Category.CARPETAS && t.folder.isNotBlank() ->
                 " · 📁 ${t.folder}"
+            t.isIptv -> {
+                val fav = if (t.uri in iptvFavs()) " · ⭐" else ""
+                val guia = com.zakponeck.tumusicflow.data.EpgParser.nowNext(epg, t.genre, t.title)
+                fav + if (guia.isNotBlank()) " · $guia" else ""
+            }
             else -> ""
         }
         return Row(t.title, t.subtitle + extra, t)
@@ -1872,9 +1918,13 @@ class MainActivity : AppCompatActivity() {
                 videos.map { trackRow(it) }
             }
             tab == Tab.IPTV -> {
-                rutaText = "📺 IPTV · ${iptv.size} canales de tus listas"
+                val favs = iptvFavs()
+                val canales = if (prefs.getBoolean("iptv_solo_favs", false))
+                    iptv.filter { it.uri in favs } else iptv.sortedByDescending { it.uri in favs }
+                rutaText = "📺 IPTV · ${canales.size} canales" +
+                    if (prefs.getBoolean("iptv_solo_favs", false)) " ⭐ favoritos" else " de tus listas"
                 emptyText = "Sin canales IPTV todavía.\nToca 📥 Importar M3U IPTV y elige tu lista .m3u/.m3u8.\nLa app no incluye fuentes: solo reproduce tu lista."
-                iptv.map { trackRow(it) }
+                canales.map { trackRow(it) }
             }
             tab == Tab.LISTAS -> {
                 emptyText = getString(R.string.sin_listas)
@@ -2055,7 +2105,20 @@ class MainActivity : AppCompatActivity() {
         if (track.isVideo) {
             sh.item("📺", "IPTV: listas y canales", "Importa tu M3U y reproduce canales") { showIptvLists() }
             sh.item("⛶", "Pantalla y zoom", "Ajustar, llenar, estirar, PiP…") { showVideoScreenOptions() }
-            sh.item("🎧", "Audio y subtítulos", "Pistas del video/IPTV") { showVideoTracksMenu() }
+            sh.item("🎧", "Audio y subtítulos", "Pistas del video/IPTV · .srt/.vtt externo") { showVideoTracksMenu() }
+            sh.item("🌙", "Dormir video/IPTV", "Pausa automática con fundido") { showSleepTimer() }
+            if (track.isIptv) {
+                val esFav = track.uri in iptvFavs()
+                sh.item(if (esFav) "💔" else "⭐", if (esFav) "Quitar de favoritos IPTV" else "Favorito IPTV",
+                    "Sale primero en tus canales") {
+                    val set = iptvFavs().toMutableSet()
+                    if (esFav) set -= track.uri else set += track.uri
+                    prefs.edit().putStringSet("iptv_favs", set).apply(); refresh()
+                    toast(if (esFav) "Quitado de favoritos IPTV" else "Favorito IPTV ⭐")
+                }
+                val guia = com.zakponeck.tumusicflow.data.EpgParser.nowNext(epg, track.genre, track.title)
+                sh.item("🗓", "Guía EPG", guia.ifBlank { "Importa tu XMLTV en Listas IPTV" }) { showIptvLists() }
+            }
         }
         sh.item("🎚", "Ecualizador y efectos", "EQ 10 bandas, paramétrico, balance…") { showEqualizer() }
         if (!track.isRadio && !track.isVideo && !track.isCloud) {
@@ -3836,6 +3899,17 @@ class MainActivity : AppCompatActivity() {
                 if (fecha > 0) "Última: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(fecha))}"
                 else "Se guarda dentro de la app cada vez que sales",
                 checked = auto) { on -> prefs.edit().putBoolean("backup_auto", on).apply() }
+            .item("🗓", "Respaldo automático: cada cuánto",
+                when (prefs.getString("backup_auto_intervalo", "salir")) {
+                    "diario" -> "Diario"; "semanal" -> "Semanal"; else -> "Al salir de la app"
+                }) {
+                showChoiceSheet("Respaldo automático", null,
+                    listOf("Al salir de la app", "Diario", "Semanal"), -1) { i ->
+                    prefs.edit().putString("backup_auto_intervalo",
+                        listOf("salir", "diario", "semanal")[i]).putBoolean("backup_auto", true).apply()
+                    toast("Respaldo automático activado ☁"); showBackup()
+                }
+            }
             .show()
     }
 
@@ -3884,7 +3958,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.30.2")
+        dlg().setTitle("Tu Music Flow v1.31.0")
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\n👑 Creador: Brandon Alberto Mendoza Morales (zakponeck)\n✉ vargvikernes05@gmail.com\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo público: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }

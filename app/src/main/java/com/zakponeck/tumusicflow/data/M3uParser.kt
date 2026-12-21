@@ -68,7 +68,7 @@ object M3uParser {
      */
     fun parseIptv(text: String, lista: String): List<Track> {
         val out = mutableListOf<Track>()
-        var title = ""; var group = ""; var logo = ""
+        var title = ""; var group = ""; var logo = ""; var tvgId = ""
         fun attr(line: String, name: String): String =
             Regex("$name=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1)?.trim().orEmpty()
         for (raw in text.removePrefix("\uFEFF").lineSequence()) {
@@ -78,6 +78,7 @@ object M3uParser {
                 line.startsWith("#EXTINF", true) -> {
                     group = attr(line, "group-title").take(80)
                     logo = attr(line, "tvg-logo").take(500)
+                    tvgId = attr(line, "tvg-id").take(120)
                     // Título tras la primera coma fuera de comillas.
                     var enComillas = false; var corte = -1
                     for (i in line.indices) {
@@ -93,13 +94,13 @@ object M3uParser {
                     if (ok && line.length <= 4000) {
                         out += Track(
                             id = line, title = title.ifBlank { line.substringAfterLast('/').ifBlank { "Canal" } },
-                            artist = group, album = logo, uri = line,
+                            artist = group, album = logo, genre = tvgId, uri = line,
                             isRadio = true, isVideo = true,
                             mimeType = if (line.contains(".m3u8", true)) "application/x-mpegURL" else "video/*",
                             folder = lista.take(80), fileName = line.substringAfterLast('/').substringBefore('?')
                         )
                     }
-                    title = ""; group = ""; logo = ""
+                    title = ""; group = ""; logo = ""; tvgId = ""
                 }
             }
         }
