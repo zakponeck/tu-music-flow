@@ -24,14 +24,14 @@ class CoverOverlayView @JvmOverloads constructor(
 
     /** ninguna, particulas, anillos, ondas, estrellas, brillo */
     var mode: String = "ninguna"
-        set(value) { field = value; visibility = if (value == "ninguna") GONE else VISIBLE; invalidate() }
+        set(value) { if (field != value) { field = value; visibility = if (value == "ninguna") GONE else VISIBLE; invalidate() } }
     /** 0 suave, 1 media, 2 fuerte */
     var intensity: Int = 1
-        set(value) { field = value.coerceIn(0, 2); invalidate() }
+        set(value) { val v = value.coerceIn(0, 2); if (field != v) { field = v; invalidate() } }
     var playing: Boolean = false
-        set(value) { field = value; if (value) postInvalidateOnAnimation() else invalidate() }
+        set(value) { if (field != value) { field = value; if (value) postInvalidateOnAnimation() else invalidate() } }
     var accentColor: Int = Color.parseColor("#4FC3F7")
-        set(value) { field = value; invalidate() }
+        set(value) { if (field != value) { field = value; invalidate() } }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()

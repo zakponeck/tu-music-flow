@@ -1,6 +1,7 @@
 package com.zakponeck.tumusicflow
 
 import com.zakponeck.tumusicflow.core.ReglasYEstadisticas
+import com.zakponeck.tumusicflow.core.Busqueda
 import com.zakponeck.tumusicflow.core.PlaybackMath
 import com.zakponeck.tumusicflow.core.VideoLayout
 import com.zakponeck.tumusicflow.data.EpgParser
@@ -117,5 +118,13 @@ class ParsersYReglasTest {
         assertEquals(null, PlaybackMath.notificationProgress(10L, 0L))
         assertEquals(1f, PlaybackMath.finiteFloat(Float.NaN, 1f, 0.5f, 2f))
         assertEquals(2f, PlaybackMath.finiteFloat(Float.POSITIVE_INFINITY, 1f, 0.5f, 2f))
+    }
+
+    @Test fun busquedaPalabrasEnCualquierOrdenSinAcentos() {
+        val texto = Busqueda.normalizar("Canción del Niño · Artista Ejemplo · Álbum Azul")
+        assertTrue(Busqueda.coincide(texto, Busqueda.normalizar("artista cancion")))
+        assertTrue(Busqueda.coincide(texto, Busqueda.normalizar("azul nino")))
+        assertTrue(!Busqueda.coincide(texto, Busqueda.normalizar("cancion inexistente")))
+        assertTrue(!Busqueda.coincide(texto, ""))
     }
 }

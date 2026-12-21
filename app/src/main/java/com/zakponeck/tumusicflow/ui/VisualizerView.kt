@@ -25,15 +25,16 @@ class VisualizerView @JvmOverloads constructor(
     private val bars = FloatArray(BARS)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#4FC3F7") }
     private val rect = RectF()
+    private val path = android.graphics.Path()
     /** 0 barras, 1 espejo, 2 círculo, 3 onda, 4 puntos, 5 apagado. */
     var mode: Int = 0
-        set(value) { field = value.coerceIn(0, 5); invalidate() }
+        set(value) { val v = value.coerceIn(0, 5); if (field != v) { field = v; invalidate() } }
     /** Animación suave mientras suena, aunque no haya permiso de visualizador. */
     var playing: Boolean = false
     private var phase: Float = 0f
     var accentColor: Int
         get() = paint.color
-        set(value) { paint.color = value; invalidate() }
+        set(value) { if (paint.color != value) { paint.color = value; invalidate() } }
 
     fun attach(session: Int) {
         if (session == 0 || session == sessionId && visualizer != null) return
@@ -109,7 +110,7 @@ class VisualizerView @JvmOverloads constructor(
             }
             3 -> { // onda continua
                 paint.strokeWidth = 5f; paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.ROUND
-                val path = android.graphics.Path()
+                path.reset()
                 for (b in 0 until BARS) {
                     val x = w * b / (BARS - 1)
                     val y = h / 2 - (level(b) - 0.35f) * h * 0.9f

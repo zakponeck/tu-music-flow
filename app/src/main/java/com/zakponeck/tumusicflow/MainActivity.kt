@@ -102,8 +102,18 @@ class MainActivity : AppCompatActivity() {
             val t = track
             listOf(title, subtitle, t?.artist.orEmpty(), t?.album.orEmpty(), t?.genre.orEmpty(),
                 t?.folder.orEmpty(), t?.formatLabel.orEmpty(), t?.year?.toString().orEmpty())
-                .joinToString(" ").lowercase()
-                .let { java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "") }
+                .joinToString(" ")
+                .let { com.zakponeck.tumusicflow.core.Busqueda.normalizar(it) }
+        }
+        // Duración/formato una sola vez por fila: getView no asigna listas al scroll.
+        val datoText: String by lazy {
+            val t = track ?: return@lazy ""
+            val dur = if (t.durationMs > 0) {
+                val total = t.durationMs / 1000; val h = total / 3600
+                val m = (total % 3600) / 60; val seg = total % 60
+                if (h > 0) "%d:%02d:%02d".format(h, m, seg) else "%d:%02d".format(m, seg)
+            } else ""
+            listOf(dur, t.formatLabel).filter { it.isNotBlank() && it != "Audio" }.joinToString("\n")
         }
     }
     private data class RowState(
@@ -155,6 +165,9 @@ class MainActivity : AppCompatActivity() {
     private val categorySummaryCache = mutableMapOf<Category, List<Triple<String, Int, Track?>>>()
     private var resumenCacheKey: String? = null
     private var resumenCache: String = ""
+    private var paletteCacheKey: String? = null
+    private var paletteCache: Palette? = null
+    private val typefaceCache = mutableMapOf<String, Typeface>()
 
     private lateinit var root: View
     private lateinit var panelInicio: View
@@ -244,11 +257,14 @@ class MainActivity : AppCompatActivity() {
             }
             abTick()
             val ahorro = ahorroActivo()
+            val animando = PlayerController.isPlaying && !ahorro
             if (::visualizador.isInitialized) {
-                visualizador.playing = PlayerController.isPlaying && !ahorro
+                if (visualizador.playing != animando) visualizador.playing = animando
                 if (ahorro) visualizador.release()
             }
-            if (::portadaOverlay.isInitialized) portadaOverlay.playing = PlayerController.isPlaying && !ahorro
+            if (::portadaOverlay.isInitialized && portadaOverlay.playing != animando) {
+                portadaOverlay.playing = animando
+            }
             if (!ahorro) animatePlayerPulse()
             updateLyricsOverlay()
             val curPod = PlayerController.current
@@ -262,15 +278,20 @@ class MainActivity : AppCompatActivity() {
             if (!seeking) {
                 val dur = PlayerController.durationMs
                 if (dur > 0) {
-                    seek.max = dur; seek.progress = PlayerController.positionMs.coerceIn(0, dur)
-                    seek.secondaryProgress = PlayerController.bufferedMs.coerceIn(0, dur)
+                    val pos = PlayerController.positionMs.coerceIn(0, dur)
+                    val buf = PlayerController.bufferedMs.coerceIn(0, dur)
+                    if (seek.max != dur) seek.max = dur
+                    if (seek.progress != pos) seek.progress = pos
+                    if (seek.secondaryProgress != buf) seek.secondaryProgress = buf
                     if (::grandeSeek.isInitialized && ::panelGrande.isInitialized &&
                         panelGrande.visibility == View.VISIBLE) {
-                        grandeSeek.max = dur; grandeSeek.progress = PlayerController.positionMs.coerceIn(0, dur)
-                        grandeSeek.secondaryProgress = PlayerController.bufferedMs.coerceIn(0, dur)
+                        if (grandeSeek.max != dur) grandeSeek.max = dur
+                        if (grandeSeek.progress != pos) grandeSeek.progress = pos
+                        if (grandeSeek.secondaryProgress != buf) grandeSeek.secondaryProgress = buf
                     }
                 }
-                saveLastQueue()
+                // En pausa no reescribir cola: onPause(force) ya cubre la salida.
+                if (PlayerController.isPlaying) saveLastQueue()
                 if (::grandeTiempoActual.isInitialized && ::panelGrande.isInitialized &&
                     panelGrande.visibility == View.VISIBLE) {
                     val tActual = formatTime(PlayerController.positionMs.toLong())
@@ -1093,8 +1114,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Búsqueda sin acentos: "cancion" encuentra "Canción", "nino" encuentra "niño". */
     private fun sinAcentos(text: String): String =
-        java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
-            .replace(regexAcentos, "")
+        com.zakponeck.tumusicflow.core.Busqueda.normalizar(text)
 
     private var lastQueueSaveMs = 0L
     private var lastQueueSaveKey: String? = null
@@ -2174,7 +2194,7 @@ class MainActivity : AppCompatActivity() {
         filaRuta.visibility = if (rutaText != null) View.VISIBLE else View.GONE
 
         val query = sinAcentos(searchBox.text?.toString()?.trim().orEmpty())
-        rows = if (query.isEmpty()) allRows else allRows.filter { it.searchText.contains(query) }
+        rows = if (query.isEmpty()) allRows else allRows.filter { com.zakponeck.tumusicflow.core.Busqueda.coincide(it.searchText, query) }
         visible = rows.mapNotNull { it.track }
             .filter { row -> tab != Tab.CATEGORIAS || categoryValue != null || category?.grouped != true }
         // En la lista de grupos la portada es solo ilustrativa: no es cola de reproducción.
@@ -3475,7 +3495,20 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- personalización ----------
     private fun palette(): Palette {
-        if (prefs.getString("tema", "oscuro") == "personalizado") {
+        val tema = prefs.getString("tema", "oscuro") ?: "oscuro"
+        val clave = tema + "|" + (resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) + "|" +
+            prefs.getInt("paleta_bg", 0) + "," + prefs.getInt("paleta_surface", 0) + "," +
+            prefs.getInt("paleta_text", 0) + "," + prefs.getInt("paleta_soft", 0) + "," +
+            prefs.getInt("paleta_accent", 0)
+        paletteCache?.let { if (paletteCacheKey == clave) return it }
+        val calculada = paletteSinCache(tema)
+        paletteCacheKey = clave; paletteCache = calculada
+        return calculada
+    }
+
+    private fun paletteSinCache(temaGuardado: String): Palette {
+        if (temaGuardado == "personalizado") {
             val base = Palette(Color.parseColor("#0E1220"), Color.parseColor("#1A2138"),
                 Color.parseColor("#F2F5FA"), Color.parseColor("#9AA7BD"), Color.parseColor("#4FC3F7"))
             return Palette(
@@ -3483,7 +3516,7 @@ class MainActivity : AppCompatActivity() {
                 prefs.getInt("paleta_text", base.text), prefs.getInt("paleta_soft", base.soft),
                 prefs.getInt("paleta_accent", base.accent))
         }
-        val temaEfectivo = prefs.getString("tema", "oscuro").let { t ->
+        val temaEfectivo = temaGuardado.let { t ->
             if (t == "sistema") (if ((resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES) "oscuro" else "claro") else t
         }
         return when (temaEfectivo) {
@@ -4092,16 +4125,17 @@ class MainActivity : AppCompatActivity() {
                     .joinToString(" "))
             }
         }
-        fun match(t: Track) = (searchNormCache[t.uri]
-            ?: sinAcentos(listOf(t.title, t.artist, t.album, t.genre, t.composer, t.folder, t.formatLabel)
-                .joinToString(" "))).contains(q)
+        fun match(t: Track) = com.zakponeck.tumusicflow.core.Busqueda.coincide(
+            searchNormCache[t.uri]
+                ?: sinAcentos(listOf(t.title, t.artist, t.album, t.genre, t.composer, t.folder, t.formatLabel)
+                    .joinToString(" ")), q)
         return when (searchFilter) {
             "Pistas" -> library.filter(::match).map { trackRow(it) }
-            "Álbumes" -> categorySummaries(Category.ALBUMES).filter { sinAcentos(it.first).contains(q) }
+            "Álbumes" -> categorySummaries(Category.ALBUMES).filter { com.zakponeck.tumusicflow.core.Busqueda.coincide(sinAcentos(it.first), q) }
                 .map { Row("💿 ${it.first}", "${it.second} canciones", it.third, key = "ALBUMES:${it.first}") }
-            "Artistas" -> categorySummaries(Category.ARTISTAS).filter { sinAcentos(it.first).contains(q) }
+            "Artistas" -> categorySummaries(Category.ARTISTAS).filter { com.zakponeck.tumusicflow.core.Busqueda.coincide(sinAcentos(it.first), q) }
                 .map { Row("🎤 ${it.first}", "${it.second} canciones", it.third, key = "ARTISTAS:${it.first}") }
-            "Géneros" -> categorySummaries(Category.GENEROS).filter { sinAcentos(it.first).contains(q) }
+            "Géneros" -> categorySummaries(Category.GENEROS).filter { com.zakponeck.tumusicflow.core.Busqueda.coincide(sinAcentos(it.first), q) }
                 .map { Row("🎸 ${it.first}", "${it.second} canciones", it.third, key = "GENEROS:${it.first}") }
             "Radios" -> radio.filter(::match).map { trackRow(it) }
             "Videos" -> videos.filter(::match).map { trackRow(it) }
@@ -4234,10 +4268,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun appTypeface(bold: Boolean): Typeface {
-        val base = when (prefs.getString("font_name", "normal")) {
-            "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.DEFAULT
+        val fuente = prefs.getString("font_name", "normal") ?: "normal"
+        return typefaceCache.getOrPut(fuente + "|" + bold) {
+            val base = when (fuente) {
+                "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.DEFAULT
+            }
+            Typeface.create(base, if (bold) Typeface.BOLD else Typeface.NORMAL)
         }
-        return Typeface.create(base, if (bold) Typeface.BOLD else Typeface.NORMAL)
     }
 
     private fun packedNavIcon(icon: String): String {
@@ -5374,27 +5411,41 @@ class MainActivity : AppCompatActivity() {
         if (lp.height != wantH || lp.gravity != wantG) {
             lp.height = wantH; lp.gravity = wantG; letrasOverlay.layoutParams = lp
         }
-        letrasOverlay.setBackgroundColor(if (pantalla) 0xB3000000.toInt() else 0x99000000.toInt())
-        letrasOverlay.gravity = android.view.Gravity.CENTER
+        val fondoLetras = if (pantalla) 0xB3000000.toInt() else 0x99000000.toInt()
+        if (letrasOverlay.background == null ||
+            (letrasOverlay.background as? android.graphics.drawable.ColorDrawable)?.color != fondoLetras) {
+            letrasOverlay.setBackgroundColor(fondoLetras)
+        }
+        if (letrasOverlay.gravity != android.view.Gravity.CENTER) {
+            letrasOverlay.gravity = android.view.Gravity.CENTER
+        }
         val baseSize = prefs.getFloat("lyrics_size", 17f).coerceIn(14f, 24f)
-        letrasOverlay.textSize = if (pantalla) baseSize + 5f else baseSize
-        letrasOverlay.typeface = appTypeface(prefs.getBoolean("lyrics_bold", false))
+        val tamanoLetras = if (pantalla) baseSize + 5f else baseSize
+        if (kotlin.math.abs(letrasOverlay.textSize - tamanoLetras * resources.displayMetrics.scaledDensity) > 0.01f) {
+            letrasOverlay.textSize = tamanoLetras
+        }
+        val tipoLetras = appTypeface(prefs.getBoolean("lyrics_bold", false))
+        if (letrasOverlay.typeface !== tipoLetras) letrasOverlay.typeface = tipoLetras
+        val lines = overlayLines
+        val pos = PlayerController.positionMs.toLong()
+        val idx = if (Lyrics.isSynchronized(lines)) {
+            lines.indexOfLast { it.timeMs <= pos }.coerceAtLeast(0)
+        } else {
+            val dur = PlayerController.durationMs.coerceAtLeast(1)
+            ((pos.toFloat() / dur) * lines.size).toInt().coerceIn(0, lines.lastIndex)
+        }
+        val palabraIdx = lines[idx].words.indexOfLast { it.timeMs <= pos }
+        val claveLetra = track.uri + "|" + modo + "|" + idx + "|" + palabraIdx + "|" + playerAccent()
+        letrasOverlay.visibility = View.VISIBLE
+        if (claveLetra == overlayLastText) return
         val texto: CharSequence = run {
-                val lines = overlayLines
-                val pos = PlayerController.positionMs.toLong()
-                val idx = if (Lyrics.isSynchronized(lines)) {
-                    lines.indexOfLast { it.timeMs <= pos }.coerceAtLeast(0)
-                } else {
-                    val dur = PlayerController.durationMs.coerceAtLeast(1)
-                    ((pos.toFloat() / dur) * lines.size).toInt().coerceIn(0, lines.lastIndex)
-                }
                 val prev = lines.getOrNull(idx - 1)?.text.orEmpty()
                 val cur = lines[idx].text
                 val next = lines.getOrNull(idx + 1)?.text.orEmpty()
                 val full = listOf(prev, cur, next).filter { it.isNotBlank() }.joinToString("\n")
                 val start = full.indexOf(cur)
                 val line = lines[idx]
-                val wordIdx = if (line.words.isNotEmpty()) line.words.indexOfLast { it.timeMs <= pos } else -1
+                val wordIdx = palabraIdx
                 SpannableString(full).apply {
                     if (start >= 0 && wordIdx >= 0) {
                         // Karaoke offline: palabra actual del enhanced .lrc local.
@@ -5424,12 +5475,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
         }
-        letrasOverlay.visibility = View.VISIBLE
-        val overlayKey = texto.toString() + "|" + (PlayerController.positionMs / 250)
-        if (overlayKey != overlayLastText) {
-            overlayLastText = overlayKey
-            letrasOverlay.text = texto
-        }
+        overlayLastText = claveLetra
+        letrasOverlay.text = texto
     }
 
     /**
@@ -7565,6 +7612,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updatePlayerUi() {
         val track = PlayerController.current
+        rowAdapter?.refreshCurrent(track?.uri, PlayerController.isPlaying)
         runCatching { MusicWidgetProvider.updateAll(this, track, PlayerController.isPlaying) }
         nowTitle.text = track?.title ?: getString(R.string.reproduciendo_nada)
         nowArtist.text = track?.subtitle.orEmpty()
@@ -8794,6 +8842,10 @@ class MainActivity : AppCompatActivity() {
     private class RowHolder(view: View) {
         var estiloAplicado: Int = -1
         var escalaAplicada: Float = -1f
+        var ultimoTitulo: String? = null
+        var ultimoSubtitulo: String? = null
+        var ultimoDato: String? = null
+        var ultimoActual: Int? = null
         val titulo: TextView = view.findViewById(R.id.itemTitulo)
         val subtitulo: TextView = view.findViewById(R.id.itemSubtitulo)
         val dato: TextView = view.findViewById(R.id.itemDato)
@@ -8826,6 +8878,15 @@ class MainActivity : AppCompatActivity() {
         // Typeface una vez por actualizacion, no por fila al hacer scroll.
         private var cachedTypefaceTitulo: Typeface = appTypeface(cachedBold)
         private var cachedTypefaceSub: Typeface = appTypeface(false)
+        private var cachedTypefaceActual: Typeface = appTypeface(true)
+        private var currentUri: String? = PlayerController.current?.uri
+        private var currentPlaying: Boolean = PlayerController.isPlaying
+
+        fun refreshCurrent(uri: String?, playing: Boolean) {
+            if (currentUri == uri && currentPlaying == playing) return
+            currentUri = uri; currentPlaying = playing
+            notifyDataSetChanged()
+        }
         private var padH = dp(10); private var padV = dp(8); private var padVCompacto = dp(4)
 
         fun update(newRows: List<Row>, newState: RowState) {
@@ -8838,6 +8899,9 @@ class MainActivity : AppCompatActivity() {
             cachedBold = prefs.getBoolean("bold_titles", false)
             cachedTypefaceTitulo = appTypeface(cachedBold)
             cachedTypefaceSub = appTypeface(false)
+            cachedTypefaceActual = appTypeface(true)
+            currentUri = PlayerController.current?.uri
+            currentPlaying = PlayerController.isPlaying
             notifyDataSetChanged()
         }
         fun rowAt(position: Int): Row? = items.getOrNull(position)
@@ -8853,17 +8917,32 @@ class MainActivity : AppCompatActivity() {
             val holder = view.tag as? RowHolder ?: RowHolder(view).also { view.tag = it }
             val row = items.getOrNull(position) ?: return view
             val p = cachedPalette
-            holder.titulo.apply { text = row.title; setTextColor(p.text); typeface = cachedTypefaceTitulo }
-            holder.subtitulo.apply { text = row.subtitle; setTextColor(p.soft); typeface = cachedTypefaceSub }
             val track = row.track
-            holder.dato.apply {
-                setTextColor(p.soft)
-                val esGrupo = state.tab == Tab.CATEGORIAS && state.category?.grouped == true &&
-                    state.categoryValue == null
-                text = if (esGrupo) "›" else track?.let {
-                    listOf(if (it.durationMs > 0) formatTime(it.durationMs) else "", it.formatLabel)
-                        .filter { v -> v.isNotBlank() && v != "Audio" }.joinToString("\n")
-                }.orEmpty()
+            val esActual = track != null && track.uri == currentUri
+            if (holder.ultimoTitulo != row.title) {
+                holder.ultimoTitulo = row.title; holder.titulo.text = row.title
+            }
+            if (holder.ultimoSubtitulo != row.subtitle) {
+                holder.ultimoSubtitulo = row.subtitle; holder.subtitulo.text = row.subtitle
+            }
+            holder.titulo.setTextColor(if (esActual) p.accent else p.text)
+            holder.titulo.typeface = if (esActual) cachedTypefaceActual else cachedTypefaceTitulo
+            holder.subtitulo.setTextColor(p.soft); holder.subtitulo.typeface = cachedTypefaceSub
+            val esGrupo = state.tab == Tab.CATEGORIAS && state.category?.grouped == true &&
+                state.categoryValue == null
+            val dato = when {
+                esGrupo -> "›"
+                esActual -> (if (currentPlaying) "▶" else "⏸") +
+                    if (row.datoText.isBlank()) "" else "\n" + row.datoText
+                else -> row.datoText
+            }
+            if (holder.ultimoDato != dato) { holder.ultimoDato = dato; holder.dato.text = dato }
+            holder.dato.setTextColor(if (esActual) p.accent else p.soft)
+            val claveActual = if (esActual) p.accent else 0
+            if (holder.ultimoActual != claveActual) {
+                holder.ultimoActual = claveActual
+                view.background = if (esActual) Diseno.fondoChip(
+                    p.accent, dp(Diseno.RADIO_TARJETA).toFloat(), dp(1)) else null
             }
             val estiloBib = cachedEstiloBib
             holder.portada.visibility =
