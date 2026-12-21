@@ -33,6 +33,7 @@ object EpgParser {
                 val code = if (v.startsWith("x", true)) v.drop(1).toIntOrNull(16) else v.toIntOrNull()
                 code?.takeIf { it in 1..0x10FFFF }?.let { String(Character.toChars(it)) } ?: m.value
             }
+            s = s.replace(Regex("<[^>]+>"), "")
             return s.replace("&lt;", "<").replace("&gt;", ">")
                 .replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
         }
@@ -46,7 +47,7 @@ object EpgParser {
             if (start.isBlank() || stop.isBlank() || key.isBlank()) continue
             val title = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
                 .find(m.groupValues[2])?.groupValues?.get(1)
-                ?.replace(Regex("<[^>]+>"), "")?.let { decode(it) }?.trim()?.take(160).orEmpty()
+                ?.let { decode(it) }?.trim()?.take(160).orEmpty()
             if (title.isBlank()) continue
             val ini = parseTime(start); val fin = parseTime(stop)
             if (ini <= 0L || fin <= ini) continue
@@ -69,7 +70,7 @@ object EpgParser {
         val fmt = fmtHora
         return listOfNotNull(
             cur?.let { "▶ ${it.title}" },
-            next?.let { "⏭ ${fmt.format(java.util.Date(it.startMs))} ${it.title}" }
+            next?.let { "⏭ ${synchronized(fmt) { fmt.format(java.util.Date(it.startMs)) }} ${it.title}" }
         ).joinToString(" · ")
     }
 }
