@@ -1,5 +1,6 @@
 package com.zakponeck.tumusicflow
 
+import com.zakponeck.tumusicflow.core.VideoLayout
 import android.Manifest
 import android.app.RecoverableSecurityException
 import android.content.ContentValues
@@ -1426,7 +1427,9 @@ class MainActivity : AppCompatActivity() {
             else -> if (track != null && track.width > 0 && track.height > 0)
                 track.width.toFloat() / track.height else 16f / 9f
         }
-        return (width / ratio).toInt().coerceIn(dp(150), (resources.displayMetrics.heightPixels * 0.40f).toInt())
+        // En horizontal el 40% del alto puede quedar bajo el mínimo: VideoLayout
+        // sube el máximo al mínimo en vez de crear un rango vacío (crash 432<450).
+        return VideoLayout.height(width, ratio, dp(150), (resources.displayMetrics.heightPixels * 0.40f).toInt())
     }
 
     /** Ajustar / llenar-recortar / estirar + zoom + relación de aspecto guardados. */

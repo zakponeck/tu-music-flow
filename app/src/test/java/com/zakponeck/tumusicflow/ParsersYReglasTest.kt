@@ -1,6 +1,7 @@
 package com.zakponeck.tumusicflow
 
 import com.zakponeck.tumusicflow.core.ReglasYEstadisticas
+import com.zakponeck.tumusicflow.core.VideoLayout
 import com.zakponeck.tumusicflow.data.EpgParser
 import com.zakponeck.tumusicflow.data.M3uParser
 import com.zakponeck.tumusicflow.data.Track
@@ -71,6 +72,14 @@ class ParsersYReglasTest {
             ReglasYEstadisticas.Regla(genero = "clásica", minEstrellas = 4, nuncaEscuchadas = true, anioDesde = 2024),
             mapOf("1" to 5, "3" to 5), mapOf("3" to 2))
         assertEquals(listOf("1"), out.map { it.uri })
+    }
+
+    @Test fun videoHorizontalSinRangoVacio() {
+        // Crash real: máximo 432 < mínimo 450 al cerrar pantalla completa.
+        assertEquals(450, VideoLayout.height(2400, 16f / 9f, 450, 432))
+        assertEquals(450, VideoLayout.height(800, 16f / 9f, 450, 432))
+        assertTrue(VideoLayout.height(1080, 16f / 9f, 450, 960) in 450..960)
+        assertTrue(VideoLayout.height(0, Float.NaN, 450, 0) >= 450)
     }
 
     @Test fun estadisticasTopEstable() {

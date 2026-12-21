@@ -120,7 +120,7 @@ object Eq10 {
     /** RBJ biquad normalizado: peaking / low-shelf / high-shelf. */
     fun coefficients(freq: Double, q: Double, gainDb: Double, type: Int, fs: Double): DoubleArray {
         val a = 10.0.pow(gainDb / 40.0)
-        val w0 = 2 * PI * freq.coerceIn(10.0, fs/2.2) / fs
+        val w0 = 2 * PI * freq.coerceIn(10.0, (fs/2.2).coerceAtLeast(10.0)) / fs.coerceAtLeast(1.0)
         val alpha = sin(w0) / (2 * q.coerceIn(0.3, 10.0))
         val cw = cos(w0); val sq = 2 * kotlin.math.sqrt(a) * alpha
         val b: DoubleArray; val aa: DoubleArray

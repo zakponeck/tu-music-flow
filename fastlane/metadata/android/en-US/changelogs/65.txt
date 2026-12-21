@@ -1,0 +1,1 @@
+v1.38.2: corrige cierre al salir de pantalla completa de video en horizontal y rangos similares.

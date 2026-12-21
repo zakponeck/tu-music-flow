@@ -48,6 +48,7 @@ class VisualizerView @JvmOverloads constructor(
                         if (fft == null) return
                         // Magnitudes FFT agrupadas en barras logarítmicas.
                         val usable = fft.size / 2
+                        if (usable < 2) return
                         for (b in 0 until BARS) {
                             val start = (Math.pow(usable.toDouble(), b.toDouble() / BARS)).toInt().coerceIn(1, usable - 1)
                             val end = (Math.pow(usable.toDouble(), (b + 1).toDouble() / BARS)).toInt().coerceIn(start + 1, usable)
