@@ -165,6 +165,11 @@ class MainActivity : AppCompatActivity() {
     // (subtítulo + EPG + texto de búsqueda) en cada refresh trababa la lista.
     private var iptvRowsKey: String? = null
     private var iptvRowsCache: List<Row> = emptyList()
+    // Estado visible de carga IPTV: sin esto, entrar antes de que terminara
+    // el parseo en segundo plano se veía como lista en blanco / «sin canales».
+    private var iptvCargando = false
+    private var iptvCargaSeq = 0
+    private var iptvCargaTerminada = false
     private val categoryTracksCache = mutableMapOf<String, List<Track>>()
     private val categorySummaryCache = mutableMapOf<Category, List<Triple<String, Int, Track?>>>()
     private var resumenCacheKey: String? = null
@@ -365,22 +370,48 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun iptvFiles(): List<java.io.File> =
-        java.io.File(filesDir, "iptv").listFiles { f -> f.extension.equals("m3u", true) }
-            ?.sortedBy { it.name.lowercase() }.orEmpty()
+        java.io.File(filesDir, "iptv").listFiles { f ->
+            f.isFile && (f.extension.equals("m3u", true) || f.extension.equals("m3u8", true))
+        }?.sortedBy { it.name.lowercase() }.orEmpty()
 
     private fun loadIptv(): List<Track> = iptvFiles().flatMap { f ->
         runCatching { M3uParser.parseIptv(f.readText(), f.nameWithoutExtension) }.getOrDefault(emptyList())
     }
 
-    /** Recarga canales fuera del hilo principal: re-parsear miles en UI trababa. */
-    private fun loadIptvAsync(despues: () -> Unit) {
+    /**
+     * Recarga canales fuera del hilo principal: re-parsear miles en UI trababa.
+     * Marca «cargando» de inmediato y refresca la pestaña IPTV al terminar,
+     * para que nunca se vea en blanco sin explicación ni parezca que tocar
+     * el nombre de la lista no hizo nada. Una carga vieja no pisa a la nueva.
+     */
+    private fun loadIptvAsync(despues: (() -> Unit)? = null) {
+        val seq = ++iptvCargaSeq
+        iptvCargando = true
+        if (tab == Tab.IPTV) refresh()
         Thread {
             val canales = runCatching { loadIptv() }.getOrDefault(emptyList())
             runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                iptv = canales; despues()
+                if (isFinishing || isDestroyed || seq != iptvCargaSeq) return@runOnUiThread
+                iptv = canales; iptvCargando = false; iptvCargaTerminada = true
+                iptvRowsKey = null
+                if (tab == Tab.IPTV) refresh()
+                despues?.invoke()
             }
         }.start()
+    }
+
+    /** Abre IPTV al instante y dispara la carga si aún no hay canales en memoria. */
+    private fun abrirIptv(nombreLista: String? = null) {
+        // Abrir una lista concreta debe mostrar sus canales: fuera el filtro
+        // «solo favoritos» y cualquier búsqueda anterior que la dejaba en blanco.
+        if (nombreLista != null) {
+            prefs.edit().putBoolean("iptv_solo_favs", false).apply()
+            if (::searchBox.isInitialized && !searchBox.text.isNullOrEmpty()) searchBox.setText("")
+            toast("Abriendo «$nombreLista»… 📺")
+        }
+        go(Tab.IPTV)
+        if (iptv.isEmpty() && !iptvCargando && iptvFiles().isNotEmpty()) loadIptvAsync()
+        else if (nombreLista != null && !iptvCargando) loadIptvAsync()
     }
     private var epg: Map<String, List<com.zakponeck.tumusicflow.data.EpgParser.Prog>> = emptyMap()
     private fun loadEpg() {
@@ -534,8 +565,9 @@ class MainActivity : AppCompatActivity() {
             val n = conteoPorLista[f.nameWithoutExtension.take(80)] ?: 0
             val fuenteUrl = iptvUrlSources()[f.nameWithoutExtension]
             sh.item("▶", f.nameWithoutExtension,
-                if (n > 0) "$n canales · toca para ver y reproducir" else "Toca para ver y reproducir") {
-                loadIptvAsync { go(Tab.IPTV) }
+                if (n > 0) "$n canales · toca para abrirla ahora"
+                else "Toca para abrirla ahora y cargar sus canales") {
+                abrirIptv(f.nameWithoutExtension)
             }
             if (!fuenteUrl.isNullOrBlank()) sh.item("🔄", "Actualizar «${f.nameWithoutExtension}»", "Vuelve a descargar su URL guardada") {
                 descargarIptvUrl(f.nameWithoutExtension, fuenteUrl)
@@ -983,12 +1015,13 @@ class MainActivity : AppCompatActivity() {
         } }
 
         applyTheme()
+        // IPTV/EPG fuera del hilo principal: arranque y scroll sin tirones.
+        // loadIptvAsync marca «cargando» y refresca IPTV al terminar.
+        loadIptvAsync()
         Thread {
-            // IPTV/EPG fuera del hilo principal: arranque y scroll sin tirones.
-            val canales = runCatching { loadIptv() }.getOrDefault(emptyList())
             loadEpg()
             runOnUiThread {
-                if (!isFinishing && !isDestroyed) { iptv = canales; if (tab == Tab.IPTV) refresh() }
+                if (!isFinishing && !isDestroyed && tab == Tab.IPTV) refresh()
             }
         }.start()
         setupAccessibility()
@@ -1111,6 +1144,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun go(newTab: Tab) {
+        if (newTab == Tab.IPTV && iptv.isEmpty() && !iptvCargando && iptvFiles().isNotEmpty()) {
+            // Entrar a IPTV con lista guardada pero sin canales en memoria
+            // (arranque aún cargando o carga fallida): cargar ya, no en blanco.
+            tab = Tab.IPTV; openPlaylist = null; category = null; categoryValue = null
+            refresh(); loadIptvAsync(); return
+        }
         if (newTab == tab && openPlaylist == null && category == null) { refresh(); return }
         val direction = if (newTab.ordinal >= tab.ordinal) 1 else -1
         tab = newTab; openPlaylist = null
@@ -2170,9 +2209,20 @@ class MainActivity : AppCompatActivity() {
             }
             tab == Tab.IPTV -> {
                 val filas = iptvRows()
-                rutaText = "📺 IPTV · ${filas.size} canales" +
-                    if (prefs.getBoolean("iptv_solo_favs", false)) " ⭐ favoritos" else " de tus listas"
-                emptyText = "Sin canales IPTV todavía.\nToca 🔗 Agregar por URL y pega tu enlace M3U/M3U8, o importa el archivo desde Mis listas.\nLa app no incluye fuentes: solo reproduce tu lista."
+                val soloFavs = prefs.getBoolean("iptv_solo_favs", false)
+                rutaText = when {
+                    iptvCargando && iptv.isEmpty() -> "📺 IPTV · cargando tu lista…"
+                    else -> "📺 IPTV · ${filas.size} canales" +
+                        if (soloFavs) " ⭐ favoritos" else " de tus listas"
+                }
+                emptyText = when {
+                    iptvCargando -> "Cargando los canales de tu lista IPTV… 📺\nEspera unos segundos; no tienes que tocar nada."
+                    soloFavs && iptv.isNotEmpty() ->
+                        "No tienes canales favoritos IPTV todavía.\nEn 📺 Mis listas IPTV apaga «Solo favoritos IPTV» para ver toda tu lista."
+                    iptvCargaTerminada && iptvFiles().isNotEmpty() ->
+                        "Tu lista IPTV está guardada, pero no se encontraron canales válidos en el archivo.\nEn 📺 Mis listas IPTV toca 🔄 Actualizar si vino por URL, o vuelve a importarla."
+                    else -> "Sin canales IPTV todavía.\nToca 🔗 Agregar por URL y pega tu enlace M3U/M3U8, o importa el archivo desde Mis listas.\nLa app no incluye fuentes: solo reproduce tu lista."
+                }
                 filas
             }
             tab == Tab.LISTAS -> {

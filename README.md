@@ -7,10 +7,12 @@ Reproductor de música **offline y ligero para Android**, creado desde cero.
 👑 **Creador: Brandon Alberto Mendoza Morales (zakponeck)** · ✉ vargvikernes05@gmail.com
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v1.38.6** — IPTV con listas grandes sin trabarse: filas de
-> canales cacheadas entre refrescos, cola de reproducción en ventana de
-> ±150 canales, parseo/recarga fuera del hilo principal y regex de
-> atributos compiladas una vez. Base v1.38.5: canción actual resaltada,
+> Estado: **v1.38.7** — corrección IPTV: tocar el nombre de tu lista en
+> Mis listas la abre de inmediato con aviso «Abriendo…/cargando», sin
+> quedarse en blanco ni parecer que no pasa nada; abrir una lista apaga
+> «solo favoritos» y limpia la búsqueda que la ocultaba, y entrar a la
+> pestaña IPTV dispara la carga si faltaba. Base v1.38.6: IPTV con listas
+> grandes sin trabarse. Base v1.38.5: canción actual resaltada,
 > búsqueda por palabras en cualquier orden. Base v1.38.4: — PR #15–#18 integrados (acento de carátula, límite de
 > volumen, perfiles, pestañas ordenables, sync de carpetas de nube, estilos de
 > menú, alarma con fundido, modo foco, listas con reglas, compartir tarjeta),
