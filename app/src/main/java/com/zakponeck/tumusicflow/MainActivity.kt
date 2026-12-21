@@ -671,6 +671,7 @@ class MainActivity : AppCompatActivity() {
         radio = mergedRadio()
 
         findViewById<Button>(R.id.navInicio).setOnClickListener { go(Tab.INICIO) }
+        aplicarOrdenNav()
         findViewById<Button>(R.id.navBiblioteca).setOnClickListener { go(Tab.CATEGORIAS) }
         findViewById<Button>(R.id.navBuscar).setOnClickListener { go(Tab.BUSCAR) }
         findViewById<Button>(R.id.navAjustes).setOnClickListener { go(Tab.AJUSTES) }
@@ -4110,6 +4111,59 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- orden y visibilidad de las pestañas de abajo ----------
+    private val navIds = linkedMapOf("inicio" to R.id.navInicio, "biblioteca" to R.id.navBiblioteca,
+        "buscar" to R.id.navBuscar, "ajustes" to R.id.navAjustes)
+    private val navNombres = mapOf("inicio" to "🏠 Inicio", "biblioteca" to "🎵 Biblioteca",
+        "buscar" to "🔍 Buscar", "ajustes" to "⚙ Ajustes")
+
+    private fun navOrden(): List<String> {
+        val guardado = (prefs.getString("nav_orden", "") ?: "").split(",").filter { it in navIds }
+        return (guardado + navIds.keys.filter { it !in guardado }).distinct()
+    }
+
+    private fun navOcultas(): Set<String> =
+        (prefs.getString("nav_ocultas", "") ?: "").split(",").filter { it in navIds && it != "ajustes" }.toSet()
+
+    private fun aplicarOrdenNav() {
+        val barra = findViewById<LinearLayout>(R.id.navInferior) ?: return
+        val ocultas = navOcultas()
+        navOrden().forEach { k ->
+            val b = findViewById<View>(navIds[k]!!) ?: return@forEach
+            barra.removeView(b); barra.addView(b)
+            b.visibility = if (k in ocultas) View.GONE else View.VISIBLE
+        }
+    }
+
+    private fun showOrdenPestanas() {
+        val orden = navOrden(); val ocultas = navOcultas()
+        val sh = sheet().title("Pestañas de abajo", "Cambia el orden u oculta las que no uses")
+        orden.forEachIndexed { i, k ->
+            val oculta = k in ocultas
+            sh.item(if (oculta) "🚫" else "✓", navNombres[k] ?: k, if (oculta) "Oculta" else null,
+                trailing = "${i + 1}") {
+                val acciones = sheet().title(navNombres[k] ?: k)
+                if (i > 0) acciones.item("⬆", "Subir (más a la izquierda)") {
+                    val n = orden.toMutableList(); n.add(i - 1, n.removeAt(i))
+                    prefs.edit().putString("nav_orden", n.joinToString(",")).apply(); aplicarOrdenNav(); showOrdenPestanas()
+                }
+                if (i < orden.size - 1) acciones.item("⬇", "Bajar (más a la derecha)") {
+                    val n = orden.toMutableList(); n.add(i + 1, n.removeAt(i))
+                    prefs.edit().putString("nav_orden", n.joinToString(",")).apply(); aplicarOrdenNav(); showOrdenPestanas()
+                }
+                if (k != "ajustes") acciones.item(if (oculta) "👁" else "🙈", if (oculta) "Mostrar" else "Ocultar") {
+                    val n = if (oculta) ocultas - k else ocultas + k
+                    prefs.edit().putString("nav_ocultas", n.joinToString(",")).apply(); aplicarOrdenNav(); showOrdenPestanas()
+                }
+                acciones.show()
+            }
+        }
+        sh.item("↩", "Restablecer orden") {
+            prefs.edit().remove("nav_orden").remove("nav_ocultas").apply(); aplicarOrdenNav(); showOrdenPestanas()
+        }
+        sh.show()
+    }
+
     private fun applyIconPackToNav() {
         val mode = prefs.getString("label_mode", "ambos")
         val items = listOf(
@@ -4132,6 +4186,7 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("Tema", "Apariencia", "colores oscuro claro amoled") { showSettings() },
             SettingEntry("Paleta personalizada", "Apariencia", "guardar paleta colores tema") { showPaletteManager() },
             SettingEntry("Vista previa de apariencia", "Apariencia", "inicio biblioteca album artista genero listas") { showAppearancePreview() },
+            SettingEntry("Pestañas de abajo", "Interfaz", "ordenar ocultar barra navegacion inicio buscar") { showOrdenPestanas() },
             SettingEntry("Packs de iconos", "Apariencia", "iconos clasico neon minimal retro") { showIconTextCustomize() },
             SettingEntry("Iconos y textos", "Apariencia", "forma tamaño etiquetas fuente negrita") { showIconTextCustomize() },
             SettingEntry("Estilo de letras", "Apariencia", "letra lrc tamaño color alineacion fondo") { showLyricsCustomize() },
@@ -4693,6 +4748,7 @@ class MainActivity : AppCompatActivity() {
             .item("🎨", "Personalizar reproductor", "Visualizador, fondo, botones, portada, animaciones", trailing = "›") {
                 showPlayerCustomize()
             }
+            .item("🧭", "Pestañas de abajo", "Ordenar u ocultar", trailing = "›") { showOrdenPestanas() }
             .item("☰", "Estilo de menú", null,
                 trailing = listOf("Hoja", "Compacto", "Tarjetas", "Minimalista")[prefs.getInt("estilo_menu", 0).coerceIn(0, 3)]) {
                 val estilos = listOf("Hoja clásica", "Compacto", "Tarjetas", "Minimalista")
@@ -7840,7 +7896,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun temaKeys() = listOf("tema", "paleta_nombre", "paleta_bg", "paleta_surface", "paleta_text",
         "paleta_soft", "paleta_accent", "icon_pack", "icon_shape", "icon_size", "label_mode", "text_scale",
-        "font_name", "bold_titles", "estilo_menu", "estilo_biblioteca", "reproductor_fondo", "reproductor_acento",
+        "font_name", "bold_titles", "estilo_menu", "estilo_biblioteca", "reproductor_fondo", "reproductor_acento", "nav_orden", "nav_ocultas",
         "botones_forma", "vis_modo", "portada_overlay", "portada_overlay_intensidad", "reproductor_animacion",
         "lyrics_size", "lyrics_color", "lyrics_align", "lyrics_bg", "lyrics_spacing", "lyrics_marker", "lyrics_bold")
     private fun temaJson(): String {
