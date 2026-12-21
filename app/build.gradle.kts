@@ -70,6 +70,7 @@ android {
 dependencies {
     // Solo lo mínimo: nada de Compose ni librerías pesadas.
     implementation("androidx.core:core-ktx:1.13.1")
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.appcompat:appcompat:1.7.0")
     // Media3 ExoPlayer (Apache-2.0): mejor FLAC local y radio HLS que MediaPlayer.
     implementation("androidx.media3:media3-exoplayer:1.5.1")
@@ -97,7 +98,10 @@ tasks.register<Copy>("copiarApkNormalDebug") {
     rename { "app-debug.apk" }
 }
 tasks.configureEach {
-    if (name == "assembleDebug") finalizedBy("copiarApkNormalDebug")
+    if (name == "assembleDebug") {
+        dependsOn("testNormalDebugUnitTest")
+        finalizedBy("copiarApkNormalDebug")
+    }
 }
 
 // El flavor libre (F-Droid, no se envia) aun no compila en CI; el APK

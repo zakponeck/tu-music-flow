@@ -22,23 +22,33 @@ object EpgParser {
     }
     fun parse(xml: String): Map<String, List<Prog>> {
         val out = mutableMapOf<String, MutableList<Prog>>()
-        val re = Regex("<programme[^>]*start=\"([^\"]+)\"[^>]*stop=\"([^\"]+)\"[^>]*channel=\"([^\"]+)\"[^>]*>(.*?)</programme>",
+        fun attr(attrs: String, name: String): String =
+            Regex("$name\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
+                .find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
+        fun decode(s: String): String = s.replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&quot;", "\"").replace("&apos;", "'").replace("&#39;", "'")
+            .replace("&amp;", "&")
+        val re = Regex("<programme\\b([^>]*)>(.*?)</programme>",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        var total = 0
         for (m in re.findAll(xml.take(20_000_000))) {
-            if (out.values.sumOf { it.size } >= 20000) break
+            if (total >= 20000) break
+            val start = attr(m.groupValues[1], "start"); val stop = attr(m.groupValues[1], "stop")
+            val key = attr(m.groupValues[1], "channel").lowercase()
+            if (start.isBlank() || stop.isBlank() || key.isBlank()) continue
             val title = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-                .find(m.groupValues[4])?.groupValues?.get(1)
-                ?.replace(Regex("<[^>]+>"), "")?.trim()?.take(160).orEmpty()
+                .find(m.groupValues[2])?.groupValues?.get(1)
+                ?.replace(Regex("<[^>]+>"), "")?.let { decode(it) }?.trim()?.take(160).orEmpty()
             if (title.isBlank()) continue
-            val key = m.groupValues[3].trim().lowercase()
-            out.getOrPut(key) { mutableListOf() } += Prog(parseTime(m.groupValues[1]), parseTime(m.groupValues[2]), title)
+            out.getOrPut(key) { mutableListOf() } += Prog(parseTime(start), parseTime(stop), title)
+            total++
         }
         out.values.forEach { it.sortBy { p -> p.startMs } }
         return out
     }
-    fun nowNext(map: Map<String, List<Prog>>, tvgId: String, name: String): String {
+    fun nowNext(map: Map<String, List<Prog>>, tvgId: String, name: String, nowMs: Long = System.currentTimeMillis()): String {
         val list = map[tvgId.trim().lowercase()] ?: map[name.trim().lowercase()] ?: return ""
-        val now = System.currentTimeMillis()
+        val now = nowMs
         val cur = list.firstOrNull { now in it.startMs until it.stopMs }
         val next = list.firstOrNull { it.startMs > now }
         val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())

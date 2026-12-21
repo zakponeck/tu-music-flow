@@ -7,9 +7,11 @@ Reproductor de música **offline y ligero para Android**, creado desde cero.
 👑 **Creador: Brandon Alberto Mendoza Morales (zakponeck)** · ✉ vargvikernes05@gmail.com
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v1.30.0** — diseño consistente en toda la app (una sola escala de
-> espaciado/radios/tipografía), pulido de fluidez/batería y flavor libre sin
-> Google Play Services para F-Droid. Sin Spotify; letras solo offline.
+> Estado: **v1.37.0** — PR #15–#18 integrados (acento de carátula, límite de
+> volumen, perfiles, pestañas ordenables, sync de carpetas de nube, estilos de
+> menú, alarma con fundido, modo foco, listas con reglas, compartir tarjeta),
+> pantalla de errores con reporte copiable y pruebas automáticas de parsers,
+> reglas y estadísticas en CI. Sin Spotify; letras solo offline/manuales.
 > El APK se genera en GitHub Actions (artefacto `tu-music-flow-debug`) en cada push a `main`.
 > Repo público: https://github.com/zakponeck/tu-music-flow
 

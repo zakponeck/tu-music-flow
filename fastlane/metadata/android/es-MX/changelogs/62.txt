@@ -1,0 +1,1 @@
+v1.37.0: PR 15-18 integrados, errores reparados, pantalla de errores y pruebas automáticas. Sin Spotify; letras offline.

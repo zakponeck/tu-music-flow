@@ -1,0 +1,54 @@
+package com.zakponeck.tumusicflow
+
+import com.zakponeck.tumusicflow.core.ReglasYEstadisticas
+import com.zakponeck.tumusicflow.data.EpgParser
+import com.zakponeck.tumusicflow.data.M3uParser
+import com.zakponeck.tumusicflow.data.Track
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ParsersYReglasTest {
+    private fun track(uri: String, genre: String = "", year: Int = 0) =
+        Track(id = uri, title = uri, artist = "A", uri = uri, genre = genre, year = year)
+
+    @Test fun radioSoloHttpYTitulo() {
+        val out = M3uParser.parse("#EXTM3U\n#EXTINF:-1,Radio Uno\nhttps://example.com/uno.mp3\n#EXTINF:-1,Local\nfile:///etc/passwd\n")
+        assertEquals(1, out.size); assertEquals("Radio Uno", out[0].title)
+    }
+
+    @Test fun plsNoInyectaEntradas() {
+        val out = M3uParser.parsePlaylists("[playlist]\nFile1=https://example.com/a.mp3\nTitle1=Uno\nFile2=https://example.com/b.mp3\nTitle2=Dos", "x")
+        assertEquals(2, out.single().entries.size)
+    }
+
+    @Test fun iptvAtributosYDuplicados() {
+        val txt = "#EXTM3U\n#EXTINF:-1 tvg-id=\"canal1\" group-title=\"Noticias, mundo\",Canal Uno\nhttps://example.com/1.m3u8\n#EXTINF:-1,Copia\nhttps://EXAMPLE.com/1.m3u8\n"
+        val out = M3uParser.parseIptv(txt, "Mi lista")
+        assertEquals(1, out.size); assertEquals("Canal Uno", out[0].title)
+        assertEquals("Noticias, mundo", out[0].artist); assertEquals("canal1", out[0].genre)
+    }
+
+    @Test fun epgAtributosEnOtroOrdenYEntidades() {
+        val xml = """<tv><programme channel="Canal1" stop="20261221120000 +0000" start="20261221110000 +0000"><title>Noticias &amp; deporte</title></programme></tv>"""
+        val map = EpgParser.parse(xml)
+        assertEquals("Noticias & deporte", map["canal1"]!!.single().title)
+        val dentro = map["canal1"]!!.single().startMs + 60_000
+        assertTrue(EpgParser.nowNext(map, "canal1", "", dentro).contains("Noticias"))
+    }
+
+    @Test fun reglasGeneroSinAcentosEstrellasYNunca() {
+        val tracks = listOf(track("1", "Clásica", 2024), track("2", "Rock", 2020), track("3", "Clasica", 2025))
+        val out = ReglasYEstadisticas.aplicarRegla(tracks,
+            ReglasYEstadisticas.Regla(genero = "clásica", minEstrellas = 4, nuncaEscuchadas = true, anioDesde = 2024),
+            mapOf("1" to 5, "3" to 5), mapOf("3" to 2))
+        assertEquals(listOf("1"), out.map { it.uri })
+    }
+
+    @Test fun estadisticasTopEstable() {
+        val tracks = listOf(track("1"), track("2"), track("3"))
+        assertEquals(listOf("2", "1"), ReglasYEstadisticas.masEscuchadas(tracks, mapOf("1" to 3, "2" to 9, "3" to 0)).map { it.uri })
+        val top = ReglasYEstadisticas.topPor(tracks, mapOf("1" to 2, "2" to 3)) { "Artista" }
+        assertEquals(listOf("Artista" to 5), top)
+    }
+}

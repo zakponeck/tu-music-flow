@@ -622,8 +622,12 @@ class MainActivity : AppCompatActivity() {
         val previo = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { hilo, error ->
             runCatching {
-                getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE).edit()
-                    .putString("ultimo_crash", error.stackTraceToString().take(3000)).commit()
+                val sp = getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
+                val texto = error.stackTraceToString().take(3000)
+                val hist = (sp.getString("errores_historial", "") ?: "")
+                sp.edit().putString("ultimo_crash", texto)
+                    .putString("errores_historial", (java.util.Date().toString() + "\n" + texto + "\n---\n" + hist).take(12000))
+                    .commit()
             }
             previo?.uncaughtException(hilo, error)
         }
@@ -897,7 +901,8 @@ class MainActivity : AppCompatActivity() {
         prefs.getString("ultimo_crash", null)?.let { crash ->
             prefs.edit().remove("ultimo_crash").apply()
             dlg().setTitle("La app se cerró la vez pasada")
-                .setMessage("Guardé el error para corregirlo:\n\n" + crash.take(1200))
+                .setMessage("Guardé el error para corregirlo (Ajustes → Errores de la app):\n\n" + crash.take(1200))
+                .setNeutralButton("Copiar reporte") { _, _ -> copiarTexto("Error Tu Music Flow", crash) }
                 .setPositiveButton("Cerrar", null).show()
         }
     }
@@ -965,6 +970,8 @@ class MainActivity : AppCompatActivity() {
         if (PlayerController.current != null) openFullPlayer()
     }
     override fun onDestroy() {
+        fundidoAlarma?.let { mainHandler.removeCallbacks(it) }
+        runCatching { PlayerController.exoPlayer?.volume = 1f }
         runCatching { unregisterReceiver(volumenReceiver) }
         saveLastQueue(force = true)
         mainHandler.removeCallbacks(ticker)
@@ -1934,7 +1941,10 @@ class MainActivity : AppCompatActivity() {
         refreshing = true
         try { refreshInternal() } catch (e: Throwable) {
             runCatching {
-                prefs.edit().putString("ultimo_crash", e.stackTraceToString().take(3000)).apply()
+                val texto = e.stackTraceToString().take(3000)
+                val hist = prefs.getString("errores_historial", "") ?: ""
+                prefs.edit().putString("ultimo_crash", texto)
+                    .putString("errores_historial", (java.util.Date().toString() + "\n" + texto + "\n---\n" + hist).take(12000)).apply()
             }
             toast("Algo falló al cambiar de menú; la app sigue abierta")
         } finally {
@@ -4017,6 +4027,37 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Borrar caché") { _, _ -> askClearCache() }
             .setNegativeButton("Cerrar", null).show()
     }
+    private fun copiarTexto(etiqueta: String, texto: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(etiqueta, texto))
+        toast("Reporte copiado 📋")
+    }
+
+    /** Pantalla de errores: historial local con copiar/compartir/borrar. Nada sale solo. */
+    private fun showErrores() {
+        val hist = prefs.getString("errores_historial", "") ?: ""
+        val sh = sheet().title("🧯 Errores de la app",
+            if (hist.isBlank()) "Sin errores guardados" else "Últimos errores guardados en este teléfono")
+        if (hist.isNotBlank()) {
+            sh.item("📋", "Copiar reporte") { copiarTexto("Errores Tu Music Flow", hist) }
+            sh.item("↗", "Compartir reporte") {
+                runCatching {
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, hist.take(8000)), "Compartir errores"))
+                }
+            }
+            sh.item("👁", "Ver último error") {
+                dlg().setTitle("Último error").setMessage(hist.take(2500))
+                    .setNeutralButton("Copiar") { _, _ -> copiarTexto("Error Tu Music Flow", hist) }
+                    .setPositiveButton("Cerrar", null).show()
+            }
+            sh.item("🗑", "Borrar historial", danger = true) {
+                prefs.edit().remove("errores_historial").remove("ultimo_crash").apply(); showErrores()
+            }
+        }
+        sh.show()
+    }
+
     private fun showBackup() {
         if (necesitaPin()) { pedirPin { showBackup() }; return }
         val auto = prefs.getBoolean("backup_auto", false)
@@ -4030,6 +4071,7 @@ class MainActivity : AppCompatActivity() {
             .item("📋", "Exportar listas en M3U", "Para otros reproductores") {
                 exportM3u.launch("tu-music-flow-listas.m3u")
             }
+            .item("🧯", "Errores de la app", "Historial local para copiar el reporte") { showErrores() }
             .toggle("🔁", "Copia automática al salir",
                 if (fecha > 0) "Última: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(fecha))}"
                 else "Se guarda dentro de la app cada vez que sales",
@@ -4093,7 +4135,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAbout() {
-        dlg().setTitle("Tu Music Flow v1.31.1")
+        dlg().setTitle("Tu Music Flow v" + runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrDefault("1.37.0"))
             .setMessage("Reproductor tuyo, sin anuncios, para música local, radio M3U y video.\n\n👑 Creador: Brandon Alberto Mendoza Morales (zakponeck)\n✉ vargvikernes05@gmail.com\n\nIdeas de navegación inspiradas en reproductores clásicos; código y diseño propios, sin copiar Symfonium, Musicolet, VLC ni OfflineTune.\n\nRepo público: github.com/zakponeck/tu-music-flow\n\nPermisos: solo lectura de música/video para tu biblioteca. Borrar, renombrar o mover archivos usa el diálogo de permiso de Android (MediaStore), sin accesibilidad ni acceso a todos los archivos: la accesibilidad puede leer y tocar toda la pantalla, es un permiso muy amplio y riesgoso para una app de música, y no hace falta para esto.")
             .setPositiveButton("Cerrar", null).show()
     }
@@ -4230,6 +4272,10 @@ class MainActivity : AppCompatActivity() {
             SettingEntry("Wear OS y gestos pantalla apagada", "Reproducción", "wear reloj gestos pantalla apagada audifonos proximidad") { showWearGestures() },
             SettingEntry("USB DAC bit-perfect", "Sonido", "usb dac bit perfect audiophile muestreo") { showUsbDac() },
             SettingEntry("DJ BPM real", "Sonido", "bpm tono dj tap tempo analizar") { showDjBpm() },
+            SettingEntry("Errores de la app", "App", "errores cierre crash reporte copiar diagnostico") { showErrores() },
+            SettingEntry("Perfil de uso y límite de volumen", "Reproducción", "perfil gym coche dormir limite volumen oido") { showPlaybackSettings() },
+            SettingEntry("Modo foco y listas con reglas", "Biblioteca", "foco concentracion reglas genero estrellas etiqueta") { showSmartLists() },
+            SettingEntry("Compartir lo que suena", "Reproductor", "compartir tarjeta imagen caratula redes") { compartirTarjetaActual() },
             SettingEntry("Acerca de", "App", "version permisos licencia") { showAbout() }
         )
         val p = palette()
@@ -6177,21 +6223,28 @@ class MainActivity : AppCompatActivity() {
 
     private fun musica() = library.filter { !it.isVideo && !it.isRadio }
 
-    /** Sube el volumen del reproductor poco a poco (alarma que despierta suave). */
+    private var fundidoAlarma: Runnable? = null
+    /** Sube el volumen poco a poco; un solo runnable, cancelable, nunca deja el volumen pegado bajo. */
     private fun subirVolumenGradual(segundos: Int) {
-        val pasos = segundos.coerceAtLeast(1) * 4
-        for (i in 1..pasos) {
-            mainHandler.postDelayed({
+        fundidoAlarma?.let { mainHandler.removeCallbacks(it) }
+        val pasos = segundos.coerceIn(1, 120) * 4
+        var i = 0
+        val r = object : Runnable {
+            override fun run() {
+                i++
                 PlayerController.exoPlayer?.volume = (0.05f + 0.95f * i / pasos).coerceAtMost(1f)
-            }, i * 250L)
+                if (i < pasos && !isFinishing && !isDestroyed) mainHandler.postDelayed(this, 250L)
+                else { PlayerController.exoPlayer?.volume = 1f; fundidoAlarma = null }
+            }
         }
+        fundidoAlarma = r
+        mainHandler.postDelayed(r, 250L)
     }
 
     private fun listasInteligentes(): List<Triple<String, String, List<Track>>> {
         val counts = store.playCounts()
         val m = musica()
-        val byUri = m.associateBy { it.uri }
-        val mas = counts.entries.sortedByDescending { it.value }.mapNotNull { byUri[it.key] }.take(50)
+        val mas = com.zakponeck.tumusicflow.core.ReglasYEstadisticas.masEscuchadas(m, counts, 50)
         val nunca = m.filter { (counts[it.uri] ?: 0) == 0 }.shuffled().take(100)
         val recientes = m.sortedByDescending { it.id.filter { c -> c.isDigit() }.toLongOrNull() ?: 0L }.take(50)
         val largas = m.filter { it.durationMs >= 6 * 60_000L }.sortedByDescending { it.durationMs }.take(100)
@@ -6223,12 +6276,19 @@ class MainActivity : AppCompatActivity() {
                 " en aleatorio, con volumen máximo al 50 %, sin crossfade brusco y temporizador de 60 min.")
             .setNegativeButton("Cancelar", null)
             .setPositiveButton("Empezar") { _, _ ->
-                prefs.edit().putInt("vol_limite_foco_prev", prefs.getInt("vol_limite", 0)).apply()
-                val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                val tope = (audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 0.5f).toInt().coerceAtLeast(1)
-                if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) > tope) audio.setStreamVolume(AudioManager.STREAM_MUSIC, tope, 0)
+                val prevLimite = prefs.getInt("vol_limite", 0)
+                val prevCross = prefs.getInt("crossfade_sec", 0)
+                prefs.edit().putInt("vol_limite", 50).putInt("crossfade_sec", 8).apply()
+                applyPlaybackSettings(); aplicarLimiteVolumen()
                 PlayerController.setSleepTimer(60)
                 playAndOpen(base.shuffled().take(200), 0)
+                // Al terminar la hora se restauran tus ajustes (si la app sigue abierta).
+                mainHandler.postDelayed({
+                    if (!isFinishing && !isDestroyed) {
+                        prefs.edit().putInt("vol_limite", prevLimite).putInt("crossfade_sec", prevCross).apply()
+                        applyPlaybackSettings()
+                    }
+                }, 60 * 60_000L)
                 toast("🎯 Modo foco: 60 min")
             }.show()
     }
@@ -6246,13 +6306,12 @@ class MainActivity : AppCompatActivity() {
             if (a != null) for (i in 0 until a.length()) set += a.optString(i); set
         }
         val desde = r.optInt("anio_desde", 0)
-        return musica().filter { t ->
-            (genero.isBlank() || t.genre.lowercase().contains(genero)) &&
-                (minEstrellas == 0 || califs.optInt(t.uri, 0) >= minEstrellas) &&
-                (urisEtiqueta == null || t.uri in urisEtiqueta) &&
-                (!sinEscuchar || (counts[t.uri] ?: 0) == 0) &&
-                (desde == 0 || t.year >= desde)
-        }
+        val estrellas = mutableMapOf<String, Int>()
+        califs.keys().forEach { k -> estrellas[k] = califs.optInt(k, 0) }
+        return com.zakponeck.tumusicflow.core.ReglasYEstadisticas.aplicarRegla(musica(),
+            com.zakponeck.tumusicflow.core.ReglasYEstadisticas.Regla(
+                genero = genero, etiquetaUris = urisEtiqueta, minEstrellas = minEstrellas,
+                nuncaEscuchadas = sinEscuchar, anioDesde = desde), estrellas, counts)
     }
 
     private fun showListasReglas() {
@@ -6266,6 +6325,18 @@ class MainActivity : AppCompatActivity() {
             }
         }
         sh.item("➕", "Nueva lista con reglas") { crearListaReglas() }
+        if (reglas.length() > 0) sh.item("✂", "Borrar una lista con reglas") {
+            val del = sheet().title("Borrar una lista")
+            for (i in 0 until reglas.length()) {
+                val r = reglas.optJSONObject(i) ?: continue
+                del.item("🗑", r.optString("nombre", "Lista"), danger = true) {
+                    val arr = org.json.JSONArray()
+                    for (j in 0 until reglas.length()) if (j != i) reglas.optJSONObject(j)?.let { arr.put(it) }
+                    prefs.edit().putString("listas_reglas", arr.toString()).apply(); showListasReglas()
+                }
+            }
+            del.show()
+        }
         if (reglas.length() > 0) sh.item("🗑", "Borrar todas las reglas", danger = true) {
             prefs.edit().remove("listas_reglas").apply(); showListasReglas()
         }
@@ -6592,8 +6663,10 @@ class MainActivity : AppCompatActivity() {
     /** Dibuja una tarjeta con la carátula, el título y los colores de tu tema, y la comparte como imagen. */
     private fun compartirTarjetaActual() {
         val t = PlayerController.current ?: run { toast("Pon una canción primero"); return }
-        val grande = (grandePortada.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-            ?: (nowArt.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+        val grande = (if (::grandePortada.isInitialized)
+            (grandePortada.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap else null)
+            ?: (if (::nowArt.isInitialized)
+            (nowArt.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap else null)
         val p = palette()
         val w = 1080; val h = 1350
         val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
@@ -6631,6 +6704,7 @@ class MainActivity : AppCompatActivity() {
                 .putExtra(Intent.EXTRA_TEXT, "🎵 ${t.title} — ${t.subtitle}").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             startActivity(Intent.createChooser(i, "Compartir lo que suena"))
         }.onFailure { toast("No pude crear la imagen: ${it.message}") }
+        bmp.recycle()
     }
 
     private fun showResumen() {
@@ -7993,10 +8067,10 @@ class MainActivity : AppCompatActivity() {
         return cm.isActiveNetworkMetered
     }
 
-    private fun showSyncCarpetas(prov: CloudProvider) {
-        toast("Leyendo carpetas de ${prov.label}…")
+    private fun showSyncCarpetas(prov: CloudProvider, conocidas: List<Track>? = null) {
+        if (conocidas == null) toast("Leyendo carpetas de ${prov.label}…")
         Thread {
-            val r = runCatching { CloudApi.list(this, prov) }
+            val r = runCatching { conocidas ?: CloudApi.list(this, prov) }
             runOnUiThread {
                 r.onFailure { toast("No pude leer ${prov.label}: ${it.message}"); return@runOnUiThread }
                 val pistas = r.getOrThrow().filter { CloudApi.isAudio(it.fileName.ifBlank { it.title }) || it.mimeType.startsWith("audio") }
@@ -8009,7 +8083,7 @@ class MainActivity : AppCompatActivity() {
                     val on = carpeta in marcadas
                     sh.item(if (on) "✓" else "○", carpeta, "${lista.size} canciones" + if (mb > 0) " · ${mb} MB" else "") {
                         guardarCarpetasSync(prov, if (on) marcadas - carpeta else marcadas + carpeta)
-                        showSyncCarpetas(prov)
+                        showSyncCarpetas(prov, pistas)
                     }
                 }
                 sh.section("Opciones")
@@ -8023,7 +8097,7 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private var syncEnCurso = false
+    @Volatile private var syncEnCurso = false
 
     /** Baja lo que falta de las carpetas marcadas; lo ya descargado se salta. Corre mientras la app esté abierta. */
     private fun sincronizarNube(prov: CloudProvider, pistasConocidas: List<Track>? = null, silencioso: Boolean = false) {
@@ -8043,12 +8117,15 @@ class MainActivity : AppCompatActivity() {
                     (CloudApi.isAudio(it.fileName.ifBlank { it.title }) || it.mimeType.startsWith("audio")) }
                 objetivo.forEachIndexed { i, t ->
                     val dest = cloudDestFor(t)
-                    if (dest.exists() && dest.length() > 0L) { ya++; return@forEachIndexed }
+                    val completa = dest.exists() && dest.length() > 0L &&
+                        (t.sizeBytes <= 0L || dest.length() >= t.sizeBytes)
+                    if (completa) { ya++; return@forEachIndexed }
+                    java.io.File(dest.parentFile, dest.name + ".part").delete()
                     runCatching { CloudApi.downloadTrack(this, t, dest) }.onSuccess { nuevas++ }.onFailure { fallos++ }
                     if (!silencioso && (i % 5 == 0)) runOnUiThread { toast("Sincronizando ${i + 1}/${objetivo.size}…") }
                 }
             }.onFailure { fallos++ }
-            prefs.edit().putLong("sync_ultima", System.currentTimeMillis()).apply()
+            if (fallos == 0) prefs.edit().putLong("sync_ultima", System.currentTimeMillis()).apply()
             syncEnCurso = false
             runOnUiThread {
                 if (!silencioso || nuevas > 0) toast("Sync lista: $nuevas nuevas, $ya ya estaban" + if (fallos > 0) ", $fallos fallaron" else "")
