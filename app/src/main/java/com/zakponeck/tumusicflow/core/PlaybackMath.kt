@@ -20,6 +20,10 @@ object PlaybackMath {
             BigInteger.valueOf(durationMs)).toInt().coerceIn(0, 1000)
     }
 
-    fun finiteFloat(value: Float, fallback: Float, min: Float, max: Float): Float =
-        if (value.isFinite()) value.coerceIn(min, max) else fallback.coerceIn(min, max)
+    fun finiteFloat(value: Float, fallback: Float, min: Float, max: Float): Float = when {
+        value.isNaN() -> fallback.coerceIn(min, max)
+        value == Float.POSITIVE_INFINITY -> max
+        value == Float.NEGATIVE_INFINITY -> min
+        else -> value.coerceIn(min, max)
+    }
 }
