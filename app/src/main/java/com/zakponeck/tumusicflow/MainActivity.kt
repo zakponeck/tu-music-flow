@@ -9499,7 +9499,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } else {
-            sh.item("🟢", "Sender activo", "$ip:${senderServer?.localPort} · PIN $senderPin")
+            sh.item("🟢", "Sender activo", "$ip:${senderServer?.localPort} · PIN $senderPin") {}
             sh.item("⏹", "Detener Sender", null, danger = true) { detenerSender(); toast("Sender detenido"); showSender() }
         }
         sh.item("📥", "Recibir de otro teléfono", "Escribe IP, puerto y PIN del otro") {
