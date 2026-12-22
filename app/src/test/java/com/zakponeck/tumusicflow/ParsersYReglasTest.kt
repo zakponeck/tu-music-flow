@@ -185,4 +185,11 @@ class ParsersYReglasTest {
         assertEquals(90, ProTools.healthScore(10, 5))
     }
 
+
+    @Test fun paqueteNuevoV142() {
+        assertEquals(12, ProTools.crossfadeSugerido(120,120,50,50))
+        assertTrue(ProTools.crossfadeSugerido(80,180,0,100) in 3..12)
+        assertEquals(1, ProTools.capituloActual(listOf(0L to "A",60000L to "B"),70000))
+        assertEquals("1.0 MB", ProTools.mb(1048576))
+    }
 }

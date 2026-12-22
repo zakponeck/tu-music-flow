@@ -4131,6 +4131,7 @@ class MainActivity : AppCompatActivity() {
             MenuEntry("⏰", "Alarma musical") { showAlarm() },
             MenuEntry("✨", "Paquete Pro", "Cola arrastrar, salud biblioteca, ZIP, audio") { showPaquetePro() },
             MenuEntry("🚀", "Paquete Total", "DJ energía, SMB, QR/Sender, capítulos, respaldo SD") { showPaqueteTotal() },
+            MenuEntry("🆕", "Paquete Nuevo v1.42", "Transiciones DJ, capítulos, inventario offline, coche noche") { showPaqueteNuevo() },
             MenuEntry("🧹", "Duplicados") { showDuplicates() },
             MenuEntry("🎤", "Editor karaoke", "Sincroniza tu .lrc línea y palabra") { showKaraokeEditor() },
             MenuEntry("⌚", "Wear OS y gestos", "Reloj, audífonos y pantalla apagada") { showWearGestures() },
@@ -4233,6 +4234,7 @@ class MainActivity : AppCompatActivity() {
             .item("🔁", "Repetir un tramo (A–B)", "Para practicar o aprender una parte") { showAB() }
             .item("✨", "Paquete Pro", "Cola arrastrar, salud biblioteca, ZIP, audio") { showPaquetePro() }
             .item("🚀", "Paquete Total", "DJ energía, SMB, QR/Sender, capítulos, respaldo SD") { showPaqueteTotal() }
+            .item("🆕", "Paquete Nuevo v1.42", "Transiciones DJ, capítulos, inventario offline, coche noche") { showPaqueteNuevo() }
             .item("🧹", "Duplicados", "Canciones repetidas en tu biblioteca") { showDuplicates() }
             .item("🎤", "Editor karaoke", "Sincroniza .lrc local, sin internet") { showKaraokeEditor() }
             .item("⌚", "Wear OS y gestos", "Reloj y pantalla apagada") { showWearGestures() }
@@ -9403,6 +9405,124 @@ class MainActivity : AppCompatActivity() {
         toast("Carpeta de respaldo guardada 📦"); showRespaldoCarpeta()
     }
 
+
+    // ---------- v1.42 Paquete Nuevo ----------
+    private fun showPaqueteNuevo() {
+        sheet().title("🆕 Paquete Nuevo v1.42", "Sin Spotify · letras offline · IPTV solo tus listas · 23 radios")
+            .section("DJ y sonido")
+            .item("🎧", "Plan de transiciones DJ", "Siguientes 10 desde la actual, crossfade sugerido") { showDjTransiciones() }
+            .item("🎧", "EQ Bluetooth automático", if (prefs.getBoolean("perfil_auto", true)) "Activado al conectar" else "Desactivado") {
+                prefs.edit().putBoolean("perfil_auto", !prefs.getBoolean("perfil_auto", true)).apply(); showPaqueteNuevo() }
+            .item("🧹", "Olvidar perfiles Bluetooth", "Borra EQ guardados por dispositivo") {
+                val e=prefs.edit(); prefs.all.keys.filter{it.startsWith("total_eq_bt_")}.forEach{e.remove(it)}; e.apply(); toast("Perfiles Bluetooth olvidados") }
+            .section("Letra y podcast")
+            .item("🎤", "Karaoke traducción: ajuste fino", "Adelanta/atrasa traducción ±500 ms por canción") { showKaraokeOffset() }
+            .item("🔖", "Capítulos: anterior/siguiente", "Salta entre capítulos del episodio actual") { showCapitulosNav() }
+            .section("Offline, Sender y radio")
+            .item("🖥", "Inventario SMB offline", "Tamaño, viejos y .part incompletos") { showSmbInventario() }
+            .item("✈", "Sender: historial y PIN nuevo", "Últimos envíos/recepciones") { showSenderHistorial() }
+            .item("⏺", "Grabaciones radio: gestionar", "Reproducir, compartir o borrar") { showRadioGestion() }
+            .section("Salud, respaldo y coche")
+            .item("🩺", "Plan de salud exportable", "CSV con faltantes por canción") { exportarSaludCsv() }
+            .item("📦", "Verificar respaldo ZIP", "Revisa entradas seguras sin importar") { verificarZip.launch(arrayOf("application/zip","*/*")) }
+            .item("🚗", "Coche noche y favoritos", "Brillo bajo, favoritos grandes y voz") { showCocheNoche() }
+            .show()
+    }
+    private val verificarZip = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri==null) return@registerForActivityResult
+        Thread { val names=runCatching{ contentResolver.openInputStream(uri)?.use{ java.util.zip.ZipInputStream(it).use{z-> generateSequence{z.nextEntry}.map{it.name}.take(500).toList() } } }.getOrNull().orEmpty()
+            val ok=names.count{com.zakponeck.tumusicflow.core.ProTools.safeZipEntry(it)}
+            runOnUiThread{ dlg().setTitle("📦 Respaldo ZIP").setMessage("${names.size} entradas · $ok seguras\n"+names.take(20).joinToString("\n")).setPositiveButton("OK",null).show() } }.start()
+    }
+    private fun showDjTransiciones() {
+        val cur=PlayerController.current ?: run{toast("Elige una canción primero");return}
+        val base=cachedBpm(cur) ?: run{toast("Analiza BPM de la actual en DJ BPM");return}
+        val cand=library.filter{!it.isVideo&&!it.isRadio&&it.uri!=cur.uri}.mapNotNull{t->cachedBpm(t)?.let{t to it}}
+            .sortedBy{com.zakponeck.tumusicflow.core.ProTools.djScore(base.first,it.second.first,base.second,it.second.second,energiaDe(cur,base.first),energiaDe(it.first,it.second.first),energiaDe(cur,base.first),it.first.genre==cur.genre)}.take(10)
+        val sh=sheet().title("🎧 Transiciones desde ${cur.title}","${base.first} BPM · ${base.second}")
+        if(cand.isEmpty()) sh.item("ℹ","Sin BPM analizados","Analiza favoritas en DJ BPM y vuelve"){}
+        cand.forEach{(t,b)-> val cf=com.zakponeck.tumusicflow.core.ProTools.crossfadeSugerido(base.first,b.first,energiaDe(cur,base.first),energiaDe(t,b.first))
+            sh.item("🎵",t.title,"${b.first} BPM · ${b.second} · crossfade $cf s"){ prefs.edit().putInt("crossfade_sec",cf).apply(); playAndOpen(listOf(cur,t),1) } }
+        if(cand.isNotEmpty()) sh.item("💾","Guardar plan como lista","Actual + 10 transiciones"){ store.createImported("Transiciones DJ",listOf(cur)+cand.map{it.first},"Crossfade sugerido v1.42"); toast("Lista guardada 🎧") }
+        sh.show()
+    }
+    private fun showKaraokeOffset() {
+        val cur=PlayerController.current ?: run{toast("Elige una canción primero");return}
+        val key="karaoke_offset_"+Integer.toHexString(cur.uri.hashCode()); var off=prefs.getInt(key,0)
+        fun guardar(d:Int){off=(off+d).coerceIn(-5000,5000);prefs.edit().putInt(key,off).apply();toast("Traducción ${if(off>=0)"+" else ""}$off ms");showKaraokeOffset()}
+        sheet().title("🎤 Ajuste traducción","${cur.title} · actual $off ms · offline/manual")
+            .item("⏪","Atrasar 500 ms",null){guardar(-500)}.item("⏪","Atrasar 100 ms",null){guardar(-100)}
+            .item("⏩","Adelantar 100 ms",null){guardar(100)}.item("⏩","Adelantar 500 ms",null){guardar(500)}
+            .item("↺","Volver a 0 ms",null){guardar(-off)}
+            .item("🌐","Ver/editar traducción",null){showLetraTraduccion()}.show()
+    }
+    private fun capitulosActuales(): List<Pair<Long,String>> {
+        val cur=PlayerController.current ?: return emptyList()
+        val raw=prefs.getString("total_podcast_caps_"+Integer.toHexString(cur.uri.hashCode()),"").orEmpty()
+        return raw.lines().mapNotNull{ val p=it.split("|",limit=2); p.getOrNull(0)?.toLongOrNull()?.let{ms->ms to p.getOrElse(1){"Capítulo"}} }.sortedBy{it.first}
+    }
+    private fun showCapitulosNav() {
+        val caps=capitulosActuales(); if(caps.isEmpty()){toast("Sin capítulos guardados; usa Podcasts RSS/capítulos");return}
+        val pos=PlayerController.positionMs.toLong(); val idx=com.zakponeck.tumusicflow.core.ProTools.capituloActual(caps,pos)
+        val sh=sheet().title("🔖 Capítulos","Actual: ${caps.getOrNull(idx)?.second ?: "—"} · ${formatTime(pos)}")
+        sh.item("⏮","Capítulo anterior",null){ caps.getOrNull((idx-1).coerceAtLeast(0))?.let{PlayerController.seekTo(it.first)} }
+        sh.item("⏭","Capítulo siguiente",null){ caps.getOrNull(idx+1)?.let{PlayerController.seekTo(it.first)} ?: toast("Último capítulo") }
+        caps.forEachIndexed{i,c-> sh.item(if(i==idx)"▶" else "🔖",c.second,formatTime(c.first)){PlayerController.seekTo(c.first)} }
+        sh.item("📤","Compartir capítulos",null){ val txt=caps.joinToString("\n"){"${formatTime(it.first)} ${it.second}"}
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,txt),"Capítulos")) }
+        sh.show()
+    }
+    private fun showSmbInventario() {
+        val dir=java.io.File(filesDir,"smb-offline"); val files=dir.listFiles()?.filter{it.isFile}.orEmpty()
+        val total=files.sumOf{it.length()}; val viejos=files.filter{System.currentTimeMillis()-it.lastModified()>30L*86400000}
+        sheet().title("🖥 SMB offline","${files.size} archivos · ${com.zakponeck.tumusicflow.core.ProTools.mb(total)}")
+            .item("⬇","Ver offline",null){showCloudOffline()}
+            .item("🧹","Borrar incompletos .part","${files.count{it.name.endsWith(".part")}} archivos"){ files.filter{it.name.endsWith(".part")}.forEach{it.delete()}; toast("Incompletos borrados"); showSmbInventario() }
+            .item("🗑","Borrar más de 30 días","${viejos.size} archivos · ${com.zakponeck.tumusicflow.core.ProTools.mb(viejos.sumOf{it.length()})}",danger=true){
+                dlg().setTitle("Borrar SMB viejos").setMessage("¿Borrar ${viejos.size} descargas SMB de más de 30 días?").setNegativeButton("Cancelar",null)
+                .setPositiveButton("Borrar"){_,_->viejos.forEach{it.delete()};toast("SMB viejo borrado");showSmbInventario()}.show() }
+            .item("🖥","Conectar SMB",null){showSmb()}.show()
+    }
+    private fun showSenderHistorial() {
+        val hist=prefs.getString("sender_historial","").orEmpty().lines().filter{it.isNotBlank()}
+        val sh=sheet().title("✈ Sender","Misma Wi-Fi · PIN · sin internet")
+        sh.item("✈","Abrir Sender",null){showSender()}
+        sh.item("🔢","PIN nuevo al iniciar","El próximo Sender usará otro PIN"){ senderPin=""; toast("PIN se regenerará") }
+        if(hist.isEmpty()) sh.item("ℹ","Sin historial todavía","Envía o recibe una lista"){}
+        hist.takeLast(20).reversed().forEach{sh.item("•",it,null){}}
+        sh.show()
+    }
+    private fun showRadioGestion() {
+        val dir=java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC),"RadioGrabaciones")
+        val files=dir.listFiles()?.filter{it.isFile&&it.length()>0}?.sortedByDescending{it.lastModified()}.orEmpty()
+        val sh=sheet().title("⏺ Grabaciones radio","${files.size} · ${com.zakponeck.tumusicflow.core.ProTools.mb(files.sumOf{it.length()})}")
+        sh.item("⏺","Grabar radio",null){showRadioRecord()}
+        files.take(30).forEach{f-> sh.item("🎙",f.name,"${com.zakponeck.tumusicflow.core.ProTools.mb(f.length())} · toca opciones"){
+            sheet().title(f.name).item("▶","Reproducir",null){playAndOpen(listOf(Track(id=f.absolutePath,title=f.nameWithoutExtension,artist="Grabación de radio",uri=Uri.fromFile(f).toString(),folder="RadioGrabaciones",fileName=f.name)),0)}
+            .item("📤","Compartir",null){ val uri=androidx.core.content.FileProvider.getUriForFile(this,packageName+".fileprovider",f)
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("audio/*").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"Grabación")) }
+            .item("🗑","Borrar",null,danger=true){f.delete();toast("Grabación borrada");showRadioGestion()}.show() } }
+        sh.show()
+    }
+    private fun exportarSaludCsv() {
+        val rows=library.filter{!it.isVideo&&!it.isRadio}.map{t-> listOf(t.title,t.artist,t.album,t.genre,if(t.year>0)t.year.toString() else "",if(t.albumId>0)"sí" else "no")
+            .joinToString(","){com.zakponeck.tumusicflow.core.ProTools.csvCell(it)} }
+        val csv="titulo,artista,album,genero,ano,portada\n"+rows.joinToString("\n")
+        val f=java.io.File(cacheDir,"salud-biblioteca.csv"); f.writeText(csv)
+        val uri=androidx.core.content.FileProvider.getUriForFile(this,packageName+".fileprovider",f)
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/csv").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"Salud biblioteca CSV"))
+    }
+    private fun showCocheNoche() {
+        val favs=store.tracks(PlaylistStore.FAVORITES)
+        sheet().title("🚗 Coche noche","Botones grandes · favoritos · voz offline")
+            .item("🌙","Brillo bajo coche",if(prefs.getBoolean("coche_noche",false))"Activado" else "Desactivado"){
+                val on=!prefs.getBoolean("coche_noche",false); prefs.edit().putBoolean("coche_noche",on).apply()
+                val lp=window.attributes; lp.screenBrightness=if(on)0.08f else -1f; window.attributes=lp; showCocheNoche() }
+            .item("⭐","Favoritos coche","${favs.size} canciones"){ if(favs.isNotEmpty())playAndOpen(favs,0) else toast("Sin favoritos") }
+            .item("🎙","Voz offline",null){startVoiceControl()}
+            .item("🚗","Modo coche grande",null){showCarMode()}.show()
+    }
+
     private fun showPaqueteTotal() {
         respaldoCarpetaSiToca()
         sheet().title("🚀 Paquete Total", "Sin Spotify · letras offline · IPTV/radios solo tus listas")
@@ -9939,7 +10059,7 @@ class MainActivity : AppCompatActivity() {
                 val nombres = store.names().ifEmpty { listOf(PlaylistStore.FAVORITES) }
                 showChoiceSheet("✈ Lista a enviar", null, nombres, -1) { i ->
                     iniciarSender(nombres[i])
-                    toast("Sender activo: $ip:${senderServer?.localPort} · PIN $senderPin ✈")
+                    prefs.edit().putString("sender_historial",(prefs.getString("sender_historial","")+"\nEnvío $nombreLista ${java.text.SimpleDateFormat("dd/MM HH:mm",java.util.Locale.US).format(java.util.Date())}").takeLast(2000)).apply(); toast("Sender activo: $ip:${senderServer?.localPort} · PIN $senderPin ✈")
                     showSender()
                 }
             }

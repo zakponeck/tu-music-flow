@@ -68,6 +68,14 @@ object ProTools {
     fun healthScore(total: Int, missingFields: Int, fieldsPerTrack: Int = 5): Int =
         if (total <= 0) 100 else (100 - missingFields * 100 / (total * fieldsPerTrack)).coerceIn(0, 100)
 
+    fun crossfadeSugerido(bpmA: Int, bpmB: Int, energiaA: Int, energiaB: Int): Int =
+        (12 - kotlin.math.abs(bpmA - bpmB) / 4 - kotlin.math.abs(energiaA - energiaB) / 20).coerceIn(3, 12)
+
+    fun capituloActual(capitulos: List<Pair<Long,String>>, posMs: Long): Int =
+        capitulos.indexOfLast { it.first <= posMs }
+
+    fun mb(bytes: Long): String = if (bytes < 1024*1024) "${bytes/1024} KB" else "%.1f MB".format(bytes/1048576.0)
+
     fun safeZipEntry(name: String): Boolean =
         name == "backup.json" || name == "listas.m3u" || name == "estadisticas.csv" ||
             (name.startsWith("letras/") && name.endsWith(".lrc") && !name.contains("..") &&
