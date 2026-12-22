@@ -210,7 +210,7 @@ class SheetMenu(
             isClickable = true
             isFocusable = true
             contentDescription = listOf(title, subtitle).filter { !it.isNullOrBlank() }.joinToString(". ")
-            minimumHeight = dp(when (style) { 1 -> 44; 4 -> 50; 5 -> 64; 6 -> 60; else -> 56 })
+            minimumHeight = dp(when (style) { 1 -> 48; 4 -> 50; 5 -> 64; 6 -> 60; else -> 56 })
         }
         val tint = if (danger) Color.parseColor("#EF5350") else cAccent
         if (labelMode != "texto") row.addView(TextView(context).apply {
@@ -247,11 +247,13 @@ class SheetMenu(
         }
         col.addView(TextView(context).apply {
             text = Idioma.t(title); textSize = (if (style == 1) 14f else 16f) * textScale
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
             typeface = typeface(boldTitles)
             setTextColor(if (danger) Color.parseColor("#EF5350") else cText)
         })
         if (!subtitle.isNullOrBlank()) col.addView(TextView(context).apply {
-            text = Idioma.t(subtitle); setTextColor(cSoft); textSize = 12f * textScale; typeface = typeface()
+            text = Idioma.t(subtitle); setTextColor(cSoft); textSize = 12.5f * textScale; typeface = typeface()
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.12f)
         })
         if (labelMode != "icono") row.addView(col)
         return row

@@ -4057,6 +4057,7 @@ class MainActivity : AppCompatActivity() {
                 android.content.DialogInterface.BUTTON_NEUTRAL).forEach { cual ->
                 d.getButton(cual)?.apply {
                     setTextColor(p.accent)
+                    minHeight = dp(48); setPadding(dp(16), dp(8), dp(16), dp(8))
                     typeface = appTypeface(true)
                     backgroundTintList = null
                     background = Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
@@ -4064,8 +4065,10 @@ class MainActivity : AppCompatActivity() {
             }
             fun walk(v: View) {
                 when (v) {
-                    is EditText -> { v.setTextColor(p.text); v.setHintTextColor(p.soft) }
-                    is TextView -> if (v !is Button) v.setTextColor(p.text)
+                    is EditText -> { v.setTextColor(p.text); v.setHintTextColor(p.soft); v.minHeight = dp(52) }
+                    is TextView -> if (v !is Button) {
+                        v.setTextColor(p.text); v.setLineSpacing(0f, 1.18f)
+                    }
                 }
                 if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
             }
@@ -10084,7 +10087,11 @@ class MainActivity : AppCompatActivity() {
         fun refreshCurrent(uri: String?, playing: Boolean) {
             if (currentUri == uri && currentPlaying == playing) return
             currentUri = uri; currentPlaying = playing
-            notifyDataSetChanged()
+            val first = listView.firstVisiblePosition
+            for (i in 0 until listView.childCount) {
+                val pos = first + i
+                if (pos in items.indices) getView(pos, listView.getChildAt(i), listView)
+            }
         }
         private var padH = dp(10); private var padV = dp(8); private var padVCompacto = dp(4)
 
