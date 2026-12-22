@@ -7,7 +7,7 @@ Reproductor de música **offline y ligero para Android**, creado desde cero.
 👑 **Creador: Brandon Alberto Mendoza Morales (zakponeck)** · ✉ vargvikernes05@gmail.com
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v1.40.1** — pulido profundo: títulos/subtítulos de biblioteca hasta 2 líneas, botones de inicio y menús de 48 dp+, barras de progreso más fáciles de tocar, navegación inferior legible, estados vacíos claros y cambio de canción sin redibujar toda la biblioteca. Sin Spotify; letras offline/manuales; IPTV solo listas del usuario y 23 radios conservadas. Base v1.40.0 Paquete Total y v1.38.8 — pulido: zonas tocables de 48 dp+ en reproductor
+> Estado: **v1.40.2** — pulido profundo: mini/grande con títulos completos en 2 líneas, botones de inicio/ajustes/video sin recorte, progreso más cómodo, portadas con cola acotada en scroll rápido y menos gasto en pausa/crossfade. Sin Spotify; letras offline/manuales; IPTV solo listas del usuario y 23 radios conservadas. Base v1.40.0 Paquete Total y v1.38.8 — pulido: zonas tocables de 48 dp+ en reproductor
 > grande e inicio, mensaje claro cuando una búsqueda no encuentra nada
 > (☰ Menú → ✨ Novedades → Pulido v1.38.8), menús/hojas con respuesta
 > táctil y asa de cierre fácil de tocar, títulos IPTV/radio con atributos

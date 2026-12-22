@@ -242,6 +242,7 @@ class MainActivity : AppCompatActivity() {
     private var pendienteAccion: String = ""
     private var pendienteValor: String = ""
     private var ultimoUriPortada: String? = null
+    private var ultimaUiReproductor: String? = null
     private var pendienteLetra: Track? = null
     private var pendientePortada: Track? = null
     private var escuchaPendienteMs = 0L
@@ -1365,7 +1366,7 @@ class MainActivity : AppCompatActivity() {
         val panelH = if (::panelGrande.isInitialized && panelGrande.height > 0) panelGrande.height else metrics.heightPixels
         val byWidth = metrics.widthPixels - dp(28)
         // Alto fijo aprox: cabecera, visualizador, títulos, progreso, controles y acciones.
-        val fixed = dp(if (landscape) 300 else 338)
+        val fixed = dp(if (landscape) 332 else 374)
         val byHeight = panelH - fixed
         val factor = when (prefs.getString("portada_tamano", "grande")) {
             "chica" -> 0.62f; "mediana" -> 0.82f; "completa" -> 1.12f; else -> 1f
@@ -7775,9 +7776,20 @@ class MainActivity : AppCompatActivity() {
     private fun updatePlayerUi() {
         val track = PlayerController.current
         rowAdapter?.refreshCurrent(track?.uri, PlayerController.isPlaying)
-        runCatching { MusicWidgetProvider.updateAll(this, track, PlayerController.isPlaying) }
-        nowTitle.text = track?.title ?: getString(R.string.reproduciendo_nada)
-        nowArtist.text = track?.subtitle.orEmpty()
+        // onChanged puede llegar varias veces por la misma pista/estado:
+        // no reescribir widget ni textos si nada visible cambió.
+        val uiKey = listOf(track?.uri.orEmpty(), track?.title.orEmpty(), track?.subtitle.orEmpty(),
+            PlayerController.isPlaying.toString(), PlayerController.shuffle.toString(),
+            PlayerController.repeat.name, PlayerController.radioNowPlaying.orEmpty()).joinToString("|")
+        val uiCambio = uiKey != ultimaUiReproductor
+        if (uiCambio) {
+            ultimaUiReproductor = uiKey
+            runCatching { MusicWidgetProvider.updateAll(this, track, PlayerController.isPlaying) }
+        }
+        val tituloUi = track?.title ?: getString(R.string.reproduciendo_nada)
+        if (nowTitle.text.toString() != tituloUi) nowTitle.text = tituloUi
+        val artistaUi = track?.subtitle.orEmpty()
+        if (nowArtist.text.toString() != artistaUi) nowArtist.text = artistaUi
         nowData.text = track?.let {
             listOf(it.formatLabel, if (it.durationMs > 0) formatTime(it.durationMs) else "",
                 if (it.year > 0) it.year.toString() else "")

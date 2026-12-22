@@ -103,10 +103,10 @@ class SheetMenu(
         }
         col.addView(TextView(context).apply {
             text = Idioma.t(title); setTextColor(cText); textSize = Diseno.TEXTO_TITULO * textScale
-            typeface = typeface(true)
+            typeface = typeface(true); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.08f)
         })
         if (!subtitle.isNullOrBlank()) col.addView(TextView(context).apply {
-            text = Idioma.t(subtitle); setTextColor(cSoft); textSize = Diseno.TEXTO_CUERPO * textScale; typeface = typeface()
+            text = Idioma.t(subtitle); setTextColor(cSoft); textSize = Diseno.TEXTO_CUERPO * textScale; typeface = typeface(); maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.12f)
         })
         body.addView(col); animated += col
         return this
@@ -144,7 +144,7 @@ class SheetMenu(
         })
         col.addView(TextView(context).apply {
             text = track.subtitle; setTextColor(cSoft); textSize = Diseno.TEXTO_CUERPO * textScale
-            typeface = typeface(); maxLines = 1
+            typeface = typeface(); maxLines = 2; setLineSpacing(0f, 1.08f)
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
         row.addView(col)
@@ -277,7 +277,7 @@ class SheetMenu(
         }
         if (trailing != null) row.addView(TextView(context).apply {
             text = trailing; setTextColor(cSoft); textSize = Diseno.TEXTO_CUERPO * textScale
-            typeface = typeface()
+            typeface = typeface(); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.END; setPadding(dp(10), 0, 0, 0)
         })
         var clicked = false
         row.setOnClickListener {

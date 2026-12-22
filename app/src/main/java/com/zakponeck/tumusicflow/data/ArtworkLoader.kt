@@ -10,7 +10,9 @@ import android.util.LruCache
 import android.util.Size
 import android.widget.ImageView
 import com.zakponeck.tumusicflow.R
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Portadas SOLO locales: elegida por el usuario, incrustada en el archivo,
@@ -26,7 +28,19 @@ object ArtworkLoader {
     private val folderCover = mutableMapOf<String, Uri?>()
     private val folderScanLock = Any()
     @Volatile private var folderCoverLoaded = false
-    private val pool = Executors.newFixedThreadPool(3)
+    // Cola acotada: en scroll rápido no acumular cientos de decodificaciones
+    // viejas. Si se llena, se descarta la tarea más antigua y se limpia su
+    // espera para que esa fila pueda volver a pedirla al reaparecer.
+    private val pool = ThreadPoolExecutor(
+        3, 3, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(48)
+    ) { runnable, executor ->
+        val oldest = executor.queue.poll()
+        if (oldest is ArtworkTask) synchronized(waiters) { waiters.remove(oldest.key) }
+        if (!executor.isShutdown) executor.execute(runnable)
+    }.apply { allowCoreThreadTimeOut(true) }
+    private class ArtworkTask(val key: String, private val block: () -> Unit) : Runnable {
+        override fun run() = block()
+    }
     private val waiters = mutableMapOf<String, MutableList<java.lang.ref.WeakReference<ImageView>>>()
 
     // Cache secundaria por album: 5k canciones de pocos albumes no
@@ -85,14 +99,14 @@ object ArtworkLoader {
             waiters[key] = mutableListOf(java.lang.ref.WeakReference(view))
         }
         val app = context.applicationContext
-        pool.execute {
+        pool.execute(ArtworkTask(key) {
             // Scroll rapido: si ya nadie espera esta portada, no decodificar.
             val sigueEsperando = synchronized(waiters) {
                 waiters[key]?.any { it.get()?.tag == key } == true
             }
             if (!sigueEsperando) {
                 synchronized(waiters) { waiters.remove(key) }
-                return@execute
+                return@ArtworkTask
             }
             val albumKey = if (track.albumId > 0) track.albumId.toString() + "@" + bucket else null
             // Con carátula personalizada no manda la del álbum cacheada.
@@ -108,7 +122,7 @@ object ArtworkLoader {
                 val v = ref.get() ?: return@forEach
                 v.post { if (v.tag == key) v.setImageBitmap(bmp) }
             }
-        }
+        })
     }
 
     private fun decodeSampled(open: () -> java.io.InputStream?, sizePx: Int): Bitmap? {
