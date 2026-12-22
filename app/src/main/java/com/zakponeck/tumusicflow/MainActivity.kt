@@ -788,6 +788,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         store = PlaylistStore(this)
         loadEq10()
+        respaldoCarpetaSiToca()
         tab = when (prefs.getString("pantalla_inicial", "INICIO")) {
             "BIBLIOTECA" -> Tab.BIBLIOTECA; "CATEGORIAS" -> Tab.CATEGORIAS
             "LISTAS" -> Tab.LISTAS; "RADIO" -> Tab.RADIO; "VIDEOS" -> Tab.VIDEOS; "BUSCAR" -> Tab.BUSCAR; "AJUSTES" -> Tab.AJUSTES; else -> Tab.INICIO
@@ -5259,6 +5260,17 @@ class MainActivity : AppCompatActivity() {
             val nombre = nombreDispositivo(d)
             audifonoActual = nombre
             if (!prefs.getBoolean("perfil_auto", true)) return
+            val btKey = "total_eq_bt_" + Integer.toHexString(nombre.hashCode())
+            if (aplicarEqGuardado(prefs.getString(btKey, null))) {
+                toast("EQ Bluetooth de $nombre aplicado solo 🎧"); return
+            }
+            if (prefs.getBoolean("eq_salida_auto", false)) {
+                val salida = if (d.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || d.type == 26)
+                    "bluetooth" else "cable"
+                if (aplicarEqGuardado(prefs.getString("pro_eq_$salida", null))) {
+                    toast("EQ de salida aplicado solo 🔊"); return
+                }
+            }
             val perfil = perfilesPorDispositivo().optString(nombre, "").let { n -> headphoneProfiles.firstOrNull { it.name == n } } ?: return
             applyHeadphoneProfile(perfil)
         }
@@ -6473,7 +6485,13 @@ class MainActivity : AppCompatActivity() {
             }
         })
         fila2.addView(bigBtn("📻") { go(Tab.RADIO) })
-        col.addView(titulo); col.addView(artista); col.addView(fila); col.addView(fila2)
+        val fila3 = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        fila3.addView(bigBtn("🎙") { startVoiceControl() })
+        fila3.addView(bigBtn("⭐") {
+            val favs = store.tracks(PlaylistStore.FAVORITES)
+            if (favs.isNotEmpty()) playAndOpen(favs, 0) else toast("Sin favoritos todavía ⭐")
+        })
+        col.addView(titulo); col.addView(artista); col.addView(fila); col.addView(fila2); col.addView(fila3)
         refreshCar()
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         dlg().setTitle("🚗 Modo coche").setView(col)
@@ -8178,7 +8196,8 @@ class MainActivity : AppCompatActivity() {
                 dlg().setTitle("⏺ Grabar radio")
                     .setMessage("Se descargará el stream de ${cur.title} a tu teléfono hasta que detengas. Úsalo solo si la estación y la ley lo permiten; no se comparte ni se sube.")
                     .setNegativeButton("Cancelar", null)
-                    .setPositiveButton("Grabar") { _, _ -> startRadioRecord(cur) }.show()
+                    .setNeutralButton("Grabar 30 min") { _, _ -> startRadioRecord(cur, 30) }
+                .setPositiveButton("Grabar") { _, _ -> startRadioRecord(cur) }.show()
             }
         } else sh.item("ℹ", "Reproduce una radio primero", "Luego vuelve aquí para grabarla con permiso") {}
         val dir = java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "RadioGrabaciones")
@@ -8192,7 +8211,7 @@ class MainActivity : AppCompatActivity() {
         }
         sh.show()
     }
-    private fun startRadioRecord(track: Track) {
+    private fun startRadioRecord(track: Track, minutos: Int = 0) {
         if (grabandoRadio) return
         val dir = java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "RadioGrabaciones").apply { mkdirs() }
         val safe = track.title.replace(Regex("[^A-Za-z0-9 _-]"), "").ifBlank { "radio" }
@@ -8204,13 +8223,17 @@ class MainActivity : AppCompatActivity() {
         Thread {
             val result = runCatching {
                 val conn = java.net.URL(track.uri).openConnection() as java.net.HttpURLConnection
-                conn.connectTimeout = 20000; conn.readTimeout = 60000
+                conn.connectTimeout = 20000; conn.readTimeout = 5000
                 conn.setRequestProperty("User-Agent", "TuMusicFlow/1.13.0")
                 conn.setRequestProperty("Icy-MetaData", "0")
                 if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
                 conn.inputStream.use { input -> file.outputStream().use { out ->
                     val buf = ByteArray(32 * 1024)
-                    while (grabandoRadio) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n) }
+                    val limite = if (minutos > 0) System.currentTimeMillis() + minutos * 60_000L else Long.MAX_VALUE
+                    while (grabandoRadio && System.currentTimeMillis() < limite) {
+                        val n = try { input.read(buf) } catch (e: java.net.SocketTimeoutException) { continue }
+                        if (n < 0) break; out.write(buf, 0, n)
+                    }
                 } }
                 conn.disconnect(); file.length()
             }
@@ -8263,14 +8286,18 @@ class MainActivity : AppCompatActivity() {
                 conn.inputStream.use { input ->
                     parser.setInput(input, null)
                     var feedTitle = name; var inItem = false; var tag = ""
-                    var title = ""; var audio = ""; var duration = ""
+                    var title = ""; var audio = ""; var duration = ""; var chaptersUrl = ""
                     val episodes = mutableListOf<Track>()
                     var event = parser.eventType
                     while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT && episodes.size < 100) {
                         when (event) {
                             org.xmlpull.v1.XmlPullParser.START_TAG -> {
                                 tag = parser.name.lowercase()
-                                if (tag == "item" || tag == "entry") { inItem = true; title = ""; audio = ""; duration = "" }
+                                if (tag == "item" || tag == "entry") { inItem = true; title = ""; audio = ""; duration = ""; chaptersUrl = "" }
+                                if (inItem && tag.contains("chapters")) {
+                                    val href = parser.getAttributeValue(null, "url") ?: parser.getAttributeValue(null, "href") ?: ""
+                                    if (href.startsWith("http")) chaptersUrl = href
+                                }
                                 if (inItem && (tag == "enclosure" || tag == "link")) {
                                     val href = parser.getAttributeValue(null, "url") ?: parser.getAttributeValue(null, "href") ?: ""
                                     val type = parser.getAttributeValue(null, "type") ?: ""
@@ -8293,6 +8320,8 @@ class MainActivity : AppCompatActivity() {
                                         episodes += Track(id = audio, title = title.ifBlank { "Episodio" }, artist = feedTitle,
                                             album = "Podcast RSS", durationMs = durMs, uri = audio, isRadio = true,
                                             folder = "Podcast RSS", fileName = audio.substringAfterLast('/').substringBefore('?'))
+                                        if (chaptersUrl.isNotBlank()) prefs.edit().putString(
+                                            "total_podcast_chapters_" + Integer.toHexString(audio.hashCode()), chaptersUrl).apply()
                                     }
                                     inItem = false
                                 }
@@ -8345,7 +8374,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun cloudOfflineDir() = java.io.File(filesDir, "nube-offline").apply { mkdirs() }
     private fun showCloudOffline() {
-        val files = (cloudOfflineDir().listFiles()?.toList().orEmpty() + java.io.File(filesDir, "podcast-offline").listFiles()?.toList().orEmpty())?.filter { it.isFile && !it.name.endsWith(".part") }
+        val files = (cloudOfflineDir().listFiles()?.toList().orEmpty() + java.io.File(filesDir, "podcast-offline").listFiles()?.toList().orEmpty() + java.io.File(filesDir, "smb-offline").listFiles()?.toList().orEmpty())?.filter { it.isFile && !it.name.endsWith(".part") }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
         val sh = sheet().title("⬇ Nube offline", "Descargadas en este teléfono; suenan sin internet")
         val cur = PlayerController.current
@@ -9072,7 +9101,7 @@ class MainActivity : AppCompatActivity() {
         respaldoCarpetaSiToca()
         sheet().title("🚀 Paquete Total", "Sin Spotify · letras offline · IPTV/radios solo tus listas")
             .section("DJ y sonido")
-            .item("🎧", "DJ automático energía", "Ordena por BPM/energía y crossfade inteligente") { showDjEnergia() }
+            .item("🎧", "DJ armónico BPM/tono/energía", "Estable, subida o bajada, con vista previa") { showDjEnergia() }
             .item("🎚", "EQ automático por género", "Preset según el género de cada canción") { showGenreEq() }
             .item("🎧", "Perfil audífonos Bluetooth", "EQ guardado por dispositivo emparejado") { showBtEq() }
             .section("Letras")
@@ -9107,7 +9136,7 @@ class MainActivity : AppCompatActivity() {
             .item("🎙", "Control por voz offline", "Prefiere reconocimiento sin internet") { startVoiceControl() }
             .item("⌚", "Gestos y Wear OS", "Reloj y pantalla apagada") { showWearGestures() }
             .section("Respaldo y sincronía")
-            .item("📦", "Respaldo automático en carpeta/SD", "ZIP programado en tu carpeta") { showRespaldoCarpeta() }
+            .item("📦", "Respaldo automático en carpeta/SD", "Al abrir la app · conserva los últimos 5") { showRespaldoCarpeta() }
             .item("🔁", "Sincronizar favoritos por Wi-Fi", "Con Sender y PIN entre teléfonos") { showSender() }
             .show()
     }
@@ -9121,41 +9150,69 @@ class MainActivity : AppCompatActivity() {
         return e.coerceIn(40, 260)
     }
 
+    private data class DjItem(val track: Track, val bpm: Int, val key: String, val energy: Int)
+
     private fun showDjEnergia() {
         val cur = PlayerController.current
-        sheet().title("🎧 DJ automático energía", "BPM y energía locales, sin internet")
-            .item("🔀", "Crear mezcla DJ energía", "Analiza hasta 30 y encadena parecidas") {
-                val pool = (store.tracks(PlaylistStore.FAVORITES) + store.recents() + library.shuffled())
-                    .filter { !it.isRadio && !it.isVideo && !it.isCloud }.distinctBy { it.uri }.take(30)
-                if (pool.size < 2) { toast("Necesitas canciones locales"); return@item }
-                toast("DJ analizando ${pool.size} canciones…")
-                Thread {
-                    val anal = pool.mapNotNull { t ->
-                        runCatching { val b = analyzeBpm(t); Triple(t, b.first, energiaDe(t, b.first)) }.getOrNull()
-                    }
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        if (anal.size < 2) { toast("No pude analizar suficientes canciones"); return@runOnUiThread }
-                        val rest = anal.toMutableList()
-                        var actual = rest.firstOrNull { it.first.uri == cur?.uri } ?: rest.first()
-                        val orden = mutableListOf(actual); rest.remove(actual)
-                        var saltos = 0
-                        while (rest.isNotEmpty()) {
-                            val sig = rest.minByOrNull { kotlin.math.abs(it.third - actual.third) +
-                                if (it.first.genre == actual.first.genre) 0 else 8 }!!
-                            saltos += kotlin.math.abs(sig.second - actual.second)
-                            orden += sig; rest.remove(sig); actual = sig
+        fun crear(modo: String) {
+            val pool = (store.tracks(PlaylistStore.FAVORITES) + store.recents() + library.shuffled())
+                .filter { !it.isRadio && !it.isVideo && !it.isCloud }.distinctBy { it.uri }.take(30)
+            if (pool.size < 2) { toast("Necesitas canciones locales"); return }
+            toast("DJ analizando ${pool.size} canciones…")
+            Thread {
+                val anal = pool.mapNotNull { t -> runCatching {
+                    val b = analyzeBpm(t); DjItem(t, b.first, b.second, energiaDe(t, b.first))
+                }.getOrNull() }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (anal.size < 2) { toast("No pude analizar suficientes canciones"); return@runOnUiThread }
+                    val rest = anal.toMutableList()
+                    var actual = rest.firstOrNull { it.track.uri == cur?.uri } ?: rest.first()
+                    val orden = mutableListOf(actual); rest.remove(actual)
+                    val eMin = anal.minOf { it.energy }; val eMax = anal.maxOf { it.energy }
+                    while (rest.isNotEmpty()) {
+                        val progreso = orden.size.toFloat() / anal.size
+                        val objetivo = when (modo) {
+                            "subida" -> (eMin + (eMax - eMin) * progreso).toInt()
+                            "bajada" -> (eMax - (eMax - eMin) * progreso).toInt()
+                            else -> actual.energy
                         }
-                        val prom = saltos / (orden.size - 1).coerceAtLeast(1)
-                        val cross = when { prom <= 4 -> 12; prom <= 10 -> 8; prom <= 20 -> 5; else -> 3 }
-                        prefs.edit().putInt("crossfade_sec", cross).apply(); applyPlaybackSettings()
-                        toast("DJ energía: ${orden.size} canciones · crossfade inteligente $cross s 🎧")
-                        playAndOpen(orden.map { it.first }, 0)
+                        val sig = rest.minByOrNull { cand ->
+                            com.zakponeck.tumusicflow.core.ProTools.djScore(
+                                actual.bpm, cand.bpm, actual.key, cand.key,
+                                actual.energy, cand.energy, objetivo,
+                                actual.track.genre.isNotBlank() && actual.track.genre == cand.track.genre)
+                        }!!
+                        orden += sig; rest.remove(sig); actual = sig
                     }
-                }.start()
-            }
+                    val saltos = orden.zipWithNext { a, b -> kotlin.math.abs(b.bpm - a.bpm) }
+                    val prom = if (saltos.isEmpty()) 0 else saltos.average().toInt()
+                    val cross = when { prom <= 4 -> 12; prom <= 10 -> 8; prom <= 20 -> 5; else -> 3 }
+                    val vista = orden.mapIndexed { i, d ->
+                        "${i + 1}. ${d.track.title} · ${d.bpm} BPM · ${d.key} " +
+                            "(${com.zakponeck.tumusicflow.core.ProTools.camelot(d.key) ?: "?"}) · energía ${d.energy}"
+                    }.joinToString("\n")
+                    dlg().setTitle("🎧 Mezcla DJ $modo · crossfade $cross s")
+                        .setMessage(vista)
+                        .setNegativeButton("Cancelar", null)
+                        .setNeutralButton("Guardar lista") { _, _ ->
+                            val nombre = store.createImported("DJ $modo ${java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.US).format(java.util.Date())}",
+                                orden.map { it.track }, "DJ BPM/tono/energía local")
+                            toast(if (nombre != null) "Lista guardada: $nombre 🎧" else "No pude guardar la lista")
+                        }
+                        .setPositiveButton("Reproducir") { _, _ ->
+                            prefs.edit().putInt("crossfade_sec", cross).apply(); applyPlaybackSettings()
+                            playAndOpen(orden.map { it.track }, 0)
+                        }.show()
+                }
+            }.start()
+        }
+        sheet().title("🎧 DJ automático armónico", "BPM + tono Camelot + energía, todo local")
+            .item("🎧", "Mezcla estable armónica", "Parecidas en BPM, tono y energía") { crear("estable") }
+            .item("📈", "Mezcla en subida", "Empieza suave y termina con energía") { crear("subida") }
+            .item("📉", "Mezcla en bajada", "Empieza fuerte y baja suave") { crear("bajada") }
             .item("🎧", "DJ BPM y tono", "Analizar, tap tempo y rangos") { showDjBpm() }
-            .item("ℹ", "Cómo se calcula", "Energía = BPM estimado + género/bitrate local; es una guía, no medición de laboratorio") {}
+            .item("ℹ", "Cómo se calcula", "Puntúa BPM cercano, tono compatible, energía y género; estimado local") {}
             .show()
     }
 
@@ -9189,8 +9246,31 @@ class MainActivity : AppCompatActivity() {
                     toast("Traducción guardada offline 🌐"); showLetraTraduccion()
                 }.show()
         }
+        if (guardada.isNotBlank()) sh.item("🎤", "Karaoke con traducción", "Original y traducción al ritmo del .lrc") {
+            val orig = Lyrics.parse(prefs.getString(lyricsKey(cur), "").orEmpty())
+            val trad = Lyrics.parse(guardada).map { it.text }.ifEmpty { guardada.lines().filter { it.isNotBlank() } }
+            if (orig.isEmpty()) toast("Importa primero la letra original .lrc")
+            else {
+                val combinado = orig.mapIndexed { i, linea ->
+                    val ms = linea.timeMs.coerceAtLeast(0)
+                    val marca = "[%02d:%02d.%02d]".format(ms / 60000, (ms / 1000) % 60, (ms % 1000) / 10)
+                    marca + linea.text + trad.getOrNull(i)?.let { "\n$marca→ $it" }.orEmpty()
+                }.joinToString("\n")
+                prefs.edit().putBoolean("letra_grande", true).putFloat("lyrics_size", 30f).apply()
+                showLyricsDialog(cur, combinado, "karaoke offline con traducción manual")
+            }
+        }
         sh.item("🎤", "Letra original .lrc", "Importar o ver la sincronizada") { showLyrics(cur) }
         sh.show()
+    }
+
+    private fun aplicarEqGuardado(raw: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        val parts = raw.split(";")
+        if (parts.getOrNull(0).isNullOrBlank()) return false
+        prefs.edit().putString("eq10_gains", parts[0])
+            .putFloat("eq10_pre", parts.getOrNull(1)?.toFloatOrNull() ?: 0f)
+            .putBoolean("eq10_on", true).apply(); loadEq10(); return true
     }
 
     private fun showBtEq() {
@@ -9208,6 +9288,10 @@ class MainActivity : AppCompatActivity() {
         }.getOrDefault(emptyList())
         val sh = sheet().title("🎧 Perfil audífonos Bluetooth",
             if (nombres.isEmpty()) "Sin dispositivos emparejados visibles" else "EQ guardado por dispositivo")
+            .toggle("⚡", "Aplicar solo al conectar", "Usa el EQ guardado de ese dispositivo",
+                checked = prefs.getBoolean("perfil_auto", true)) { on ->
+                prefs.edit().putBoolean("perfil_auto", on).apply()
+            }
         nombres.forEach { nombre ->
             val key = "total_eq_bt_" + Integer.toHexString(nombre.hashCode())
             sh.item("🎧", nombre, if (prefs.contains(key)) "EQ guardado · toca para aplicar" else "Toca para guardar el EQ actual") {
@@ -9281,6 +9365,19 @@ class MainActivity : AppCompatActivity() {
                 res.onSuccess { files ->
                     if (files.isEmpty()) { toast("SMB conectado, sin audios en esa carpeta"); return@onSuccess }
                     val sh = sheet().title("🖥 SMB $share", "${files.size} audios · toca para descargar y reproducir")
+                    sh.item("⬇", "Descargar hasta 50 para offline", "Quedan en Nube offline, sin internet") {
+                        toast("Descargando SMB offline…")
+                        Thread {
+                            var ok = 0
+                            files.take(50).forEach { f -> if (runCatching {
+                                val dir = java.io.File(filesDir, "smb-offline").apply { mkdirs() }
+                                val dest = java.io.File(dir, f.name.replace(Regex("[^A-Za-z0-9 ._()-]"), "_"))
+                                if (!dest.exists() || dest.length() != f.length())
+                                    f.inputStream.use { input -> dest.outputStream().use { input.copyTo(it) } }
+                            }.isSuccess) ok++ }
+                            runOnUiThread { if (!isFinishing && !isDestroyed) toast("SMB offline: $ok canciones ⬇") }
+                        }.start()
+                    }
                     files.take(100).forEach { f ->
                         sh.item("🎵", f.name, "${f.length() / 1024} KB · se descarga a caché") {
                             descargarSmb(f, user, pass)
@@ -9366,6 +9463,33 @@ class MainActivity : AppCompatActivity() {
                         prefs.edit().putString(key, nuevas.joinToString("\n")).apply()
                         toast("Capítulo guardado 🔖"); showPodcastTotal()
                     }.show()
+            }
+            val chaptersUrl = prefs.getString(
+                "total_podcast_chapters_" + Integer.toHexString(cur.uri.hashCode()), "").orEmpty()
+            if (chaptersUrl.startsWith("http")) sh.item("🗂", "Importar capítulos del RSS",
+                "Capítulos Podcasting 2.0 del episodio") {
+                toast("Descargando capítulos RSS…")
+                Thread {
+                    val res = runCatching {
+                        val conn = java.net.URL(chaptersUrl).openConnection() as java.net.HttpURLConnection
+                        conn.connectTimeout = 15000; conn.readTimeout = 30000
+                        if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
+                        val json = conn.inputStream.bufferedReader().readText(); conn.disconnect()
+                        com.zakponeck.tumusicflow.core.ProTools.parseChaptersJson(json)
+                    }
+                    runOnUiThread {
+                        res.onSuccess { nuevos ->
+                            if (nuevos.isEmpty()) toast("Ese RSS no traía capítulos legibles")
+                            else {
+                                val todas = (caps.map { it.substringBefore("|").toLongOrNull() to it.substringAfter("|") }
+                                    .mapNotNull { if (it.first == null) null else it.first!! to it.second } + nuevos)
+                                    .distinctBy { it.first }.sortedBy { it.first }
+                                prefs.edit().putString(key, todas.joinToString("\n") { "${it.first}|${it.second}" }).apply()
+                                toast("${nuevos.size} capítulos RSS importados 🎙"); showPodcastTotal()
+                            }
+                        }.onFailure { toast("Capítulos RSS fallaron: ${it.message?.take(100)}") }
+                    }
+                }.start()
             }
             sh.item("⏩", "Velocidad", "0.5× a 2× para podcast") { showPlaybackSettings() }
         }
@@ -9526,29 +9650,58 @@ class MainActivity : AppCompatActivity() {
             }
             dlg().setTitle("📥 Recibir por Sender").setView(col)
                 .setNegativeButton("Cancelar", null)
+                .setNeutralButton("Recibir lista") { _, _ ->
+                    recibirSender(dir.text.toString().trim(), pin.text.toString().trim(), lista = true)
+                }
                 .setPositiveButton("Sincronizar favoritos") { _, _ ->
                     recibirSender(dir.text.toString().trim(), pin.text.toString().trim())
                 }.show()
         }
         sh.item("🔳", "Compartir lista por QR", "QR con enlace y PIN") { showQrLista() }
+        sh.item("📋", "Pegar enlace QR recibido", "Importa la lista de otro teléfono") {
+            val input = EditText(this).apply { hint = "http://192.168.1.20:12345/lista?pin=1234"; isSingleLine = true }
+            dlg().setTitle("📋 Enlace Sender").setView(input)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Importar lista") { _, _ ->
+                    val url = input.text.toString().trim()
+                    val dir = url.substringAfter("://").substringBefore("/")
+                    val pin = url.substringAfter("pin=", "").takeWhile { it.isDigit() }
+                    recibirSender(dir, pin, lista = true)
+                }.show()
+        }
         sh.show()
     }
 
-    private fun recibirSender(dir: String, pin: String) {
+    private fun importarListaSender(m3u: String): Int {
+        val entradas = com.zakponeck.tumusicflow.core.ProTools.senderEntries(m3u)
+        val encontradas = entradas.mapNotNull { (artista, titulo) ->
+            library.firstOrNull { it.title.equals(titulo, true) &&
+                (artista.isBlank() || it.artist.equals(artista, true)) }
+        }.distinctBy { it.uri }
+        if (encontradas.isNotEmpty()) store.createImported(
+            "Sender ${java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.US).format(java.util.Date())}",
+            encontradas, "Lista recibida por Sender Wi-Fi")
+        return encontradas.size
+    }
+
+    private fun recibirSender(dir: String, pin: String, lista: Boolean = false) {
         if (!dir.contains(":") || pin.length != 4) { toast("Escribe IP:puerto y PIN de 4 dígitos"); return }
-        toast("Sincronizando favoritos…")
+        toast(if (lista) "Recibiendo lista Sender…" else "Sincronizando favoritos…")
         Thread {
             val res = runCatching {
-                val conn = java.net.URL("http://$dir/favoritos?pin=$pin").openConnection() as java.net.HttpURLConnection
+                val ruta = if (lista) "lista" else "favoritos"
+                val conn = java.net.URL("http://$dir/$ruta?pin=$pin").openConnection() as java.net.HttpURLConnection
                 conn.connectTimeout = 15000; conn.readTimeout = 30000
                 if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode} (revisa PIN)")
-                val json = conn.inputStream.bufferedReader().readText(); conn.disconnect()
-                fusionarFavoritosJson(json)
+                val texto = conn.inputStream.bufferedReader().readText(); conn.disconnect()
+                if (lista) importarListaSender(texto) else fusionarFavoritosJson(texto)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                res.onSuccess { toast("Favoritos sincronizados: $it nuevos ✈"); refresh() }
-                    .onFailure { toast("Sender falló: ${it.message?.take(100)}") }
+                res.onSuccess {
+                    toast(if (lista) "Lista Sender importada: $it canciones de tu biblioteca ✈"
+                        else "Favoritos sincronizados: $it nuevos ✈"); refresh()
+                }.onFailure { toast("Sender falló: ${it.message?.take(100)}") }
             }
         }.start()
     }
@@ -9605,7 +9758,13 @@ class MainActivity : AppCompatActivity() {
     private fun showSaludAvanzada() {
         val m = musica()
         if (m.isEmpty()) { toast("Tu biblioteca todavía está cargando"); return }
-        sheet().title("🩺 Salud avanzada", "${m.size} canciones · correcciones solo dentro de la app")
+        val faltan = m.sumOf { t ->
+            listOf(t.artist.isBlank() || t.artist.contains("desconocido", true),
+                t.album.isBlank(), t.genre.isBlank(), t.year <= 0, t.albumId <= 0L).count { it }
+        }
+        val puntaje = com.zakponeck.tumusicflow.core.ProTools.healthScore(m.size, faltan)
+        sheet().title("🩺 Salud avanzada", "${m.size} canciones · puntaje $puntaje/100 · correcciones solo dentro de la app")
+            .item("📋", "Resumen de salud", "Sin artista ${m.count { it.artist.isBlank() }} · sin álbum ${m.count { it.album.isBlank() }} · sin género ${m.count { it.genre.isBlank() }} · sin año ${m.count { it.year <= 0 }} · sin portada ${m.count { it.albumId <= 0 }}") { showLibraryHealth() }
             .item("🏷", "Reparar etiquetas desde nombre", "“Artista - Título” del archivo") {
                 val candidatas = m.filter { t ->
                     val base = t.fileName.substringBeforeLast('.').ifBlank { t.title }
@@ -9716,6 +9875,24 @@ class MainActivity : AppCompatActivity() {
             contentResolver, parent, "application/zip", nombre) ?: return false
         escribirRespaldoZip(destino)
         prefs.edit().putLong("total_respaldo_fecha", System.currentTimeMillis()).apply()
+        runCatching {
+            val hijosUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+            val viejos = mutableListOf<Pair<String, Long>>()
+            contentResolver.query(hijosUri, arrayOf(
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0) ?: continue; val nom = c.getString(1) ?: continue
+                    if (nom.startsWith("tu-music-flow-respaldo-") && nom.endsWith(".zip"))
+                        viejos += id to c.getLong(2)
+                }
+            }
+            viejos.sortedByDescending { it.second }.drop(5).forEach { (id, _) ->
+                android.provider.DocumentsContract.deleteDocument(contentResolver,
+                    android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id))
+            }
+        }
         true
     }.getOrDefault(false)
 
@@ -9860,6 +10037,10 @@ class MainActivity : AppCompatActivity() {
         val salida = salidaActual()
         val nombre = mapOf("bluetooth" to "Bluetooth", "cable" to "Cable/USB", "bocina" to "Bocina")[salida]
         sheet().title("🔊 EQ por salida", "Salida actual: $nombre")
+            .toggle("⚡", "Aplicar solo al cambiar salida", "Bluetooth o cable, si guardaste su EQ",
+                checked = prefs.getBoolean("eq_salida_auto", false)) { on ->
+                prefs.edit().putBoolean("eq_salida_auto", on).apply()
+            }
             .item("💾", "Guardar EQ actual para $nombre", "Bandas y preamp de ahora") {
                 prefs.edit().putString("pro_eq_$salida",
                     eq10Gains().joinToString(",") + ";" + prefs.getFloat("eq10_pre", 0f)).apply()

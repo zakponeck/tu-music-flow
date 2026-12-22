@@ -166,5 +166,16 @@ class ParsersYReglasTest {
         assertTrue(ProTools.normalizeGain(15000) in 1.9..2.1)
         assertTrue(ProTools.csvCell("A,B").startsWith("\""))
     }
+    @Test fun paqueteTotalMejorasLogica() {
+        assertEquals("8B", ProTools.camelot("Do mayor"))
+        assertEquals("8A", ProTools.camelot("La menor"))
+        assertEquals(1, ProTools.keyDistance("Do mayor", "La menor"))
+        assertTrue(ProTools.djScore(120, 122, "Do mayor", "Sol mayor", 120, 122, 125, true) <
+            ProTools.djScore(120, 150, "Do mayor", "Fa# mayor", 120, 180, 125, false))
+        val caps = ProTools.parseChaptersJson("{\"chapters\":[{\"startTime\":65,\"title\":\"Tema\"},{\"startTime\":0,\"title\":\"Intro\"}]}")
+        assertEquals(listOf(0L to "Intro", 65000L to "Tema"), caps)
+        assertEquals(listOf("Artista" to "Canción"), ProTools.senderEntries("#EXTM3U\n#EXTINF:10,Artista - Canción\nuri"))
+        assertEquals(90, ProTools.healthScore(10, 5))
+    }
 
 }

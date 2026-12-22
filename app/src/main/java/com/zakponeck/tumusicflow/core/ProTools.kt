@@ -17,6 +17,55 @@ object ProTools {
     fun normalizeGain(peak: Int): Double =
         if (peak <= 0) 1.0 else (30000.0 / peak).coerceIn(0.25, 4.0)
 
+    /** Camelot desde tono español estimado (Do mayor, La menor...). */
+    fun camelot(key: String): String? {
+        val roots = listOf("Do#", "Re#", "Fa#", "Sol#", "La#", "Do", "Re", "Mi", "Fa", "Sol", "La", "Si")
+        val root = roots.firstOrNull { key.startsWith(it) } ?: return null
+        val idx = listOf("Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si").indexOf(root)
+        val minor = key.contains("menor", true)
+        val majorNums = listOf(8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1)
+        val minorNums = listOf(5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10)
+        return "${if (minor) minorNums[idx] else majorNums[idx]}${if (minor) "A" else "B"}"
+    }
+
+    fun keyDistance(a: String, b: String): Int {
+        val ca = camelot(a) ?: return 3; val cb = camelot(b) ?: return 3
+        if (ca == cb) return 0
+        val na = ca.dropLast(1).toInt(); val nb = cb.dropLast(1).toInt()
+        val ring = minOf(kotlin.math.abs(na - nb), 12 - kotlin.math.abs(na - nb))
+        return if (ca.last() == cb.last()) ring else ring + 1
+    }
+
+    fun djScore(bpmA: Int, bpmB: Int, keyA: String, keyB: String,
+                energyA: Int, energyB: Int, targetEnergy: Int, sameGenre: Boolean): Int =
+        kotlin.math.abs(bpmA - bpmB) * 2 + keyDistance(keyA, keyB) * 9 +
+            kotlin.math.abs(energyB - targetEnergy) / 2 + kotlin.math.abs(energyA - energyB) / 4 +
+            if (sameGenre) 0 else 6
+
+    /** Capítulos Podcasting 2.0 JSON sin depender de org.json en pruebas. */
+    fun parseChaptersJson(json: String): List<Pair<Long, String>> =
+        Regex("\"startTime\"\s*:\s*([0-9]+(?:\.[0-9]+)?)[^}]*?\"title\"\s*:\s*\"((?:\\.|[^\"])*)\"")
+            .findAll(json).mapNotNull {
+                val sec = it.groupValues[1].toDoubleOrNull() ?: return@mapNotNull null
+                val title = it.groupValues[2].replace("\"", """).replace("\\", "\").trim()
+                if (sec < 0 || sec > 86400) null else (sec * 1000).toLong() to title.ifBlank { "Capítulo" }
+            }.distinctBy { it.first }.sortedBy { it.first }.take(200).toList()
+
+    fun senderEntries(m3u: String): List<Pair<String, String>> =
+        m3u.lineSequence().mapNotNull { line ->
+            if (!line.startsWith("#EXTINF:")) null else {
+                val label = line.substringAfter(',', "").trim()
+                if (label.isBlank()) null else {
+                    val artist = label.substringBefore(" - ", "").trim()
+                    val title = label.substringAfter(" - ", label).trim()
+                    artist to title
+                }
+            }
+        }.filter { it.second.isNotBlank() }.take(1000).toList()
+
+    fun healthScore(total: Int, missingFields: Int, fieldsPerTrack: Int = 5): Int =
+        if (total <= 0) 100 else (100 - missingFields * 100 / (total * fieldsPerTrack)).coerceIn(0, 100)
+
     fun safeZipEntry(name: String): Boolean =
         name == "backup.json" || name == "listas.m3u" || name == "estadisticas.csv" ||
             (name.startsWith("letras/") && name.endsWith(".lrc") && !name.contains("..") &&
