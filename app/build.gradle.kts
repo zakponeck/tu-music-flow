@@ -11,8 +11,8 @@ android {
         applicationId = "com.zakponeck.tumusicflow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 73
-        versionName = "1.39.1"
+        versionCode = 74
+        versionName = "1.40.0"
     }
 
     // Dos sabores, mismo applicationId: normal (Cast + Drive con GMS, el de
@@ -70,6 +70,8 @@ android {
 dependencies {
     // Solo lo mínimo: nada de Compose ni librerías pesadas.
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("com.google.zxing:core:3.5.3") // QR compartir lista (Apache-2.0)
+    implementation("eu.agno3.jcifs:jcifs-ng:2.1.10") // SMB carpeta compartida (LGPL-2.1)
     testImplementation("junit:junit:4.13.2")
     implementation("androidx.appcompat:appcompat:1.7.0")
     // Media3 ExoPlayer (Apache-2.0): mejor FLAC local y radio HLS que MediaPlayer.

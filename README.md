@@ -505,3 +505,6 @@ Las estaciones de radio son enlaces públicos de cada emisora; cada quien es res
   esta versión libre) y `normal` como siempre, misma firma e instala
   encima. CI compila ambos, verifica que libre no traiga play-services y
   compila también `libreRelease` (lo que compilaría F-Droid).
+
+## v1.40.0 Paquete Total
+DJ energía, traducción manual offline, EQ Bluetooth, SMB (jcifs-ng LGPL-2.1), QR (ZXing Apache-2.0), Sender Wi-Fi PIN, capítulos podcast, muestra para reconocer, salud avanzada y respaldo programado en carpeta/SD. Sin Spotify, letras offline, IPTV/radios solo listas del usuario.

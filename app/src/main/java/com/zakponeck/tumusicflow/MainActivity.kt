@@ -3886,6 +3886,7 @@ class MainActivity : AppCompatActivity() {
             MenuEntry("📥", "Importar listas", "M3U, PLS, XSPF, iTunes, Rekordbox o Musicolet") { importPlaylists.launch(arrayOf("*/*")) },
             MenuEntry("⏰", "Alarma musical") { showAlarm() },
             MenuEntry("✨", "Paquete Pro", "Cola arrastrar, salud biblioteca, ZIP, audio") { showPaquetePro() },
+            MenuEntry("🚀", "Paquete Total", "DJ energía, SMB, QR/Sender, capítulos, respaldo SD") { showPaqueteTotal() },
             MenuEntry("🧹", "Duplicados") { showDuplicates() },
             MenuEntry("🎤", "Editor karaoke", "Sincroniza tu .lrc línea y palabra") { showKaraokeEditor() },
             MenuEntry("⌚", "Wear OS y gestos", "Reloj, audífonos y pantalla apagada") { showWearGestures() },
@@ -3987,6 +3988,7 @@ class MainActivity : AppCompatActivity() {
             .item("🎨", "Personalizar reproductor", "Visualizador, fondo, botones, animaciones") { showPlayerCustomize() }
             .item("🔁", "Repetir un tramo (A–B)", "Para practicar o aprender una parte") { showAB() }
             .item("✨", "Paquete Pro", "Cola arrastrar, salud biblioteca, ZIP, audio") { showPaquetePro() }
+            .item("🚀", "Paquete Total", "DJ energía, SMB, QR/Sender, capítulos, respaldo SD") { showPaqueteTotal() }
             .item("🧹", "Duplicados", "Canciones repetidas en tu biblioteca") { showDuplicates() }
             .item("🎤", "Editor karaoke", "Sincroniza .lrc local, sin internet") { showKaraokeEditor() }
             .item("⌚", "Wear OS y gestos", "Reloj y pantalla apagada") { showWearGestures() }
@@ -8510,6 +8512,7 @@ class MainActivity : AppCompatActivity() {
                 android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "es-MX")
             putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Di: reproduce, pausa, siguiente, anterior, radio, buscar…")
+            putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         runCatching { vozLauncher.launch(intent) }
             .onFailure { toast("Tu teléfono no tiene reconocimiento de voz disponible 🎙") }
@@ -9032,6 +9035,674 @@ class MainActivity : AppCompatActivity() {
             .item("⌚", "Widget, notificación, Wear y Auto", "Controles fuera de la app") { showWearGestures() }
             .show()
     }
+
+    // ---------- v1.40.0 Paquete Total ----------
+    private var senderServer: java.net.ServerSocket? = null
+    private var senderPin: String = ""
+    private var grabadoraMuestra: android.media.MediaRecorder? = null
+    private var muestraArchivo: java.io.File? = null
+    private val pickCarpetaRespaldo = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        runCatching {
+            contentResolver.takePersistableUriPermission(uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        prefs.edit().putString("total_respaldo_carpeta", uri.toString())
+            .putBoolean("total_respaldo_auto", true).apply()
+        toast("Carpeta de respaldo guardada 📦"); showRespaldoCarpeta()
+    }
+
+    private fun showPaqueteTotal() {
+        respaldoCarpetaSiToca()
+        sheet().title("🚀 Paquete Total", "Sin Spotify · letras offline · IPTV/radios solo tus listas")
+            .section("DJ y sonido")
+            .item("🎧", "DJ automático energía", "Ordena por BPM/energía y crossfade inteligente") { showDjEnergia() }
+            .item("🎚", "EQ automático por género", "Preset según el género de cada canción") { showGenreEq() }
+            .item("🎧", "Perfil audífonos Bluetooth", "EQ guardado por dispositivo emparejado") { showBtEq() }
+            .section("Letras")
+            .item("🌐", "Traducción manual de letra", "Pega tu traducción, queda offline") { showLetraTraduccion() }
+            .item("🎤", "Karaoke grande", "Letra enorme sincronizada .lrc local") {
+                prefs.edit().putBoolean("letra_grande", true).putFloat("lyrics_size", 30f).apply()
+                PlayerController.current?.let { showLyrics(it) } ?: toast("Reproduce una canción con .lrc local")
+            }
+            .section("Biblioteca y nube")
+            .item("🖥", "SMB (carpeta compartida)", "PC/NAS en tu Wi-Fi, descarga y reproduce") { showSmb() }
+            .item("☁", "Drive / WebDAV y nubes", "Streaming y descarga offline") { showClouds() }
+            .item("⬇", "Nube offline", "Descargadas para sin internet") { showCloudOffline() }
+            .item("🩺", "Salud avanzada", "Etiquetas desde nombre, portadas, duplicados parecidos") { showSaludAvanzada() }
+            .section("Radio, IPTV, video y podcast")
+            .item("⭐", "Favoritos radio/IPTV y guía EPG", "Solo tus listas M3U") { showRadioIptvTotal() }
+            .item("⏺", "Grabar radio", "Solo con permiso de la estación") { showRadioRecord() }
+            .item("🌙", "Temporizador", "Apagar al terminar o en minutos") { showSleepTimer() }
+            .item("🎬", "Video flotante PiP y subtítulos", "Mini ventana y .srt/.vtt") { showVideoTotal() }
+            .item("🎙", "Podcasts RSS y capítulos", "Velocidad, continuar y marcas") { showPodcastTotal() }
+            .section("Compartir y reconocer")
+            .item("🔳", "Compartir lista por QR", "QR con enlace Sender y PIN") { showQrLista() }
+            .item("✈", "Sender teléfono a teléfono", "Wi-Fi con PIN, listas y favoritos") { showSender() }
+            .item("🎙", "Reconocer canción", "Muestra con micrófono, sin tarjeta") { showReconocer() }
+            .section("Coche, gestos y voz")
+            .item("🚗", "Modo coche grande", "Botones enormes") { showCarMode() }
+            .item("📳", "Agitar para siguiente", null, trailing = if (prefs.getBoolean("agitar", false)) "Sí" else "No") {
+                val on = !prefs.getBoolean("agitar", false)
+                prefs.edit().putBoolean("agitar", on).apply()
+                if (on) registrarAgitar() else sensores?.unregisterListener(agitarListener)
+                toast(if (on) "Agitar activado 📳" else "Agitar apagado"); showPaqueteTotal()
+            }
+            .item("🎙", "Control por voz offline", "Prefiere reconocimiento sin internet") { startVoiceControl() }
+            .item("⌚", "Gestos y Wear OS", "Reloj y pantalla apagada") { showWearGestures() }
+            .section("Respaldo y sincronía")
+            .item("📦", "Respaldo automático en carpeta/SD", "ZIP programado en tu carpeta") { showRespaldoCarpeta() }
+            .item("🔁", "Sincronizar favoritos por Wi-Fi", "Con Sender y PIN entre teléfonos") { showSender() }
+            .show()
+    }
+
+    private fun energiaDe(t: Track, bpm: Int): Int {
+        val g = t.genre.lowercase()
+        var e = bpm
+        if (g.contains("metal") || g.contains("punk") || g.contains("dance") || g.contains("electr")) e += 25
+        if (g.contains("balada") || g.contains("acúst") || g.contains("acust") || g.contains("clásic") || g.contains("clasic")) e -= 25
+        if (t.bitrate > 256_000) e += 5
+        return e.coerceIn(40, 260)
+    }
+
+    private fun showDjEnergia() {
+        val cur = PlayerController.current
+        sheet().title("🎧 DJ automático energía", "BPM y energía locales, sin internet")
+            .item("🔀", "Crear mezcla DJ energía", "Analiza hasta 30 y encadena parecidas") {
+                val pool = (store.tracks(PlaylistStore.FAVORITES) + store.recents() + library.shuffled())
+                    .filter { !it.isRadio && !it.isVideo && !it.isCloud }.distinctBy { it.uri }.take(30)
+                if (pool.size < 2) { toast("Necesitas canciones locales"); return@item }
+                toast("DJ analizando ${pool.size} canciones…")
+                Thread {
+                    val anal = pool.mapNotNull { t ->
+                        runCatching { val b = analyzeBpm(t); Triple(t, b.first, energiaDe(t, b.first)) }.getOrNull()
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (anal.size < 2) { toast("No pude analizar suficientes canciones"); return@runOnUiThread }
+                        val rest = anal.toMutableList()
+                        var actual = rest.firstOrNull { it.first.uri == cur?.uri } ?: rest.first()
+                        val orden = mutableListOf(actual); rest.remove(actual)
+                        var saltos = 0
+                        while (rest.isNotEmpty()) {
+                            val sig = rest.minByOrNull { kotlin.math.abs(it.third - actual.third) +
+                                if (it.first.genre == actual.first.genre) 0 else 8 }!!
+                            saltos += kotlin.math.abs(sig.second - actual.second)
+                            orden += sig; rest.remove(sig); actual = sig
+                        }
+                        val prom = saltos / (orden.size - 1).coerceAtLeast(1)
+                        val cross = when { prom <= 4 -> 12; prom <= 10 -> 8; prom <= 20 -> 5; else -> 3 }
+                        prefs.edit().putInt("crossfade_sec", cross).apply(); applyPlaybackSettings()
+                        toast("DJ energía: ${orden.size} canciones · crossfade inteligente $cross s 🎧")
+                        playAndOpen(orden.map { it.first }, 0)
+                    }
+                }.start()
+            }
+            .item("🎧", "DJ BPM y tono", "Analizar, tap tempo y rangos") { showDjBpm() }
+            .item("ℹ", "Cómo se calcula", "Energía = BPM estimado + género/bitrate local; es una guía, no medición de laboratorio") {}
+            .show()
+    }
+
+    private fun showLetraTraduccion() {
+        val cur = PlayerController.current
+        if (cur == null || cur.isRadio || cur.isVideo) { toast("Reproduce una canción local primero"); return }
+        val key = "letra_trad_" + Integer.toHexString(cur.uri.hashCode())
+        val guardada = prefs.getString(key, "").orEmpty()
+        val sh = sheet().title("🌐 Traducción manual", cur.title + " · offline, sin buscar en internet")
+        if (guardada.isNotBlank()) sh.item("👀", "Ver letra y traducción", "Línea por línea") {
+            val orig = prefs.getString(lyricsKey(cur), "").orEmpty()
+            val oLines = Lyrics.parse(orig).map { it.text }.ifEmpty { orig.lines().filter { it.isNotBlank() } }
+            val tLines = Lyrics.parse(guardada).map { it.text }.ifEmpty { guardada.lines().filter { it.isNotBlank() } }
+            val texto = (0 until maxOf(oLines.size, tLines.size)).joinToString("\n\n") { i ->
+                listOf(oLines.getOrNull(i).orEmpty(), tLines.getOrNull(i)?.let { "→ $it" }.orEmpty())
+                    .filter { it.isNotBlank() }.joinToString("\n")
+            }
+            val tv = TextView(this).apply { text = texto.ifBlank { guardada }; textSize = 16f; setPadding(dp(18), dp(8), dp(18), dp(8)) }
+            dlg().setTitle("🌐 ${cur.title}").setView(ScrollView(this).apply { addView(tv) })
+                .setPositiveButton("Cerrar", null).show()
+        }
+        sh.item("✏", if (guardada.isBlank()) "Pegar traducción" else "Editar traducción", "Texto o .lrc traducido, queda en tu teléfono") {
+            val input = EditText(this).apply {
+                hint = "Pega aquí tu traducción…"; setText(guardada); minLines = 6
+                gravity = android.view.Gravity.TOP
+            }
+            dlg().setTitle("🌐 Traducción de ${cur.title}").setView(input)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Guardar offline") { _, _ ->
+                    prefs.edit().putString(key, input.text.toString().take(200_000)).apply()
+                    toast("Traducción guardada offline 🌐"); showLetraTraduccion()
+                }.show()
+        }
+        sh.item("🎤", "Letra original .lrc", "Importar o ver la sincronizada") { showLyrics(cur) }
+        sh.show()
+    }
+
+    private fun showBtEq() {
+        val permiso = Build.VERSION.SDK_INT < 31 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        if (!permiso) {
+            sheet().title("🎧 Audífonos Bluetooth", "Android pide permiso para ver nombres emparejados")
+                .item("🔐", "Dar permiso Bluetooth", "Solo nombres de dispositivos, nada se sube") {
+                    pedirBluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                }.show(); return
+        }
+        val nombres = runCatching {
+            (getSystemService(Context.BLUETOOTH_SERVICE) as android.bluetooth.BluetoothManager)
+                .adapter?.bondedDevices?.mapNotNull { it.name }?.sorted().orEmpty()
+        }.getOrDefault(emptyList())
+        val sh = sheet().title("🎧 Perfil audífonos Bluetooth",
+            if (nombres.isEmpty()) "Sin dispositivos emparejados visibles" else "EQ guardado por dispositivo")
+        nombres.forEach { nombre ->
+            val key = "total_eq_bt_" + Integer.toHexString(nombre.hashCode())
+            sh.item("🎧", nombre, if (prefs.contains(key)) "EQ guardado · toca para aplicar" else "Toca para guardar el EQ actual") {
+                val raw = prefs.getString(key, null)
+                if (raw.isNullOrBlank()) {
+                    prefs.edit().putString(key, eq10Gains().joinToString(",") + ";" + prefs.getFloat("eq10_pre", 0f)).apply()
+                    toast("EQ guardado para $nombre 🎧")
+                } else {
+                    val parts = raw.split(";")
+                    prefs.edit().putString("eq10_gains", parts[0])
+                        .putFloat("eq10_pre", parts.getOrNull(1)?.toFloatOrNull() ?: 0f)
+                        .putBoolean("eq10_on", true).apply(); loadEq10()
+                    toast("EQ de $nombre aplicado 🎧")
+                }
+                showBtEq()
+            }
+        }
+        sh.item("🎚", "EQ por salida", "Bocina, cable o Bluetooth en general") { showOutputEq() }
+        sh.item("🎧", "Perfiles de audífonos por marca", "Curvas suaves propias") { showHeadphoneProfiles() }
+        sh.show()
+    }
+
+    private fun showSmb() {
+        val host = EditText(this).apply { hint = "IP o nombre del PC/NAS (192.168.1.10)"; setText(prefs.getString("total_smb_host", "")); isSingleLine = true }
+        val share = EditText(this).apply { hint = "Carpeta compartida (Musica)"; setText(prefs.getString("total_smb_share", "")); isSingleLine = true }
+        val user = EditText(this).apply { hint = "Usuario SMB"; setText(prefs.getString("total_smb_user", "")); isSingleLine = true }
+        val pass = EditText(this).apply {
+            hint = "Contraseña SMB (solo en tu teléfono)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0)
+            addView(host); addView(share); addView(user); addView(pass)
+        }
+        dlg().setTitle("🖥 SMB carpeta compartida").setView(col)
+            .setMessage("Tu PC/NAS en la misma Wi-Fi. La contraseña se guarda solo en este teléfono, nunca en chat.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Conectar y listar") { _, _ ->
+                val h = host.text.toString().trim(); val s = share.text.toString().trim().trim('/')
+                if (h.isBlank() || s.isBlank()) { toast("Escribe IP y carpeta compartida"); return@setPositiveButton }
+                prefs.edit().putString("total_smb_host", h).putString("total_smb_share", s)
+                    .putString("total_smb_user", user.text.toString().trim()).apply()
+                listarSmb(h, s, user.text.toString().trim(), pass.text.toString())
+            }.show()
+    }
+
+    private fun smbContext(user: String, pass: String): jcifs.CIFSContext =
+        jcifs.context.SingletonContext.getInstance()
+            .withCredentials(jcifs.smb.NtlmPasswordAuthenticator("", user, pass))
+
+    private fun listarSmb(host: String, share: String, user: String, pass: String) {
+        toast("Conectando SMB…")
+        Thread {
+            val res = runCatching {
+                val ctx = smbContext(user, pass)
+                val raiz = jcifs.smb.SmbFile("smb://$host/$share/", ctx)
+                val audios = mutableListOf<jcifs.smb.SmbFile>()
+                fun recorrer(dir: jcifs.smb.SmbFile, nivel: Int) {
+                    if (nivel > 2 || audios.size >= 300) return
+                    dir.listFiles()?.forEach { f ->
+                        if (f.isDirectory) recorrer(f, nivel + 1)
+                        else if (f.name.lowercase().substringAfterLast('.') in
+                            listOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav")) audios += f
+                    }
+                }
+                recorrer(raiz, 0); audios
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                res.onSuccess { files ->
+                    if (files.isEmpty()) { toast("SMB conectado, sin audios en esa carpeta"); return@onSuccess }
+                    val sh = sheet().title("🖥 SMB $share", "${files.size} audios · toca para descargar y reproducir")
+                    files.take(100).forEach { f ->
+                        sh.item("🎵", f.name, "${f.length() / 1024} KB · se descarga a caché") {
+                            descargarSmb(f, user, pass)
+                        }
+                    }
+                    sh.show()
+                }.onFailure { toast("SMB falló: ${it.message?.take(120)}") }
+            }
+        }.start()
+    }
+
+    private fun descargarSmb(f: jcifs.smb.SmbFile, user: String, pass: String) {
+        toast("Descargando ${f.name}…")
+        Thread {
+            val res = runCatching {
+                val dir = java.io.File(filesDir, "smb-offline").apply { mkdirs() }
+                val dest = java.io.File(dir, f.name.replace(Regex("[^A-Za-z0-9 ._()-]"), "_"))
+                if (!dest.exists() || dest.length() != f.length()) {
+                    f.inputStream.use { input -> dest.outputStream().use { input.copyTo(it) } }
+                }
+                dest
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                res.onSuccess { dest ->
+                    playAndOpen(listOf(Track(id = dest.absolutePath, title = dest.nameWithoutExtension,
+                        artist = "SMB", uri = Uri.fromFile(dest).toString(), folder = "SMB",
+                        fileName = dest.name)), 0)
+                }.onFailure { toast("Descarga SMB falló: ${it.message?.take(120)}") }
+            }
+        }.start()
+    }
+
+    private fun showRadioIptvTotal() {
+        sheet().title("⭐ Radio e IPTV", "Favoritos y guía solo de tus listas")
+            .item("📻", "Radios y favoritos", "23 radios guardadas y tus M3U") { go(Tab.RADIO) }
+            .item("📺", "IPTV favoritos", if (prefs.getBoolean("iptv_solo_favs", false)) "Mostrando solo favoritos" else "Mostrar todos tus canales") {
+                prefs.edit().putBoolean("iptv_solo_favs", !prefs.getBoolean("iptv_solo_favs", false)).apply()
+                go(Tab.IPTV); refresh()
+            }
+            .item("🗓", "Guía EPG XMLTV", "Programa actual/siguiente si tu lista la trae") { showIptvLists() }
+            .item("⏺", "Grabar radio", "Solo con permiso") { showRadioRecord() }
+            .item("🌙", "Temporizador", "Dormir con radio/IPTV") { showSleepTimer() }
+            .show()
+    }
+
+    private fun showVideoTotal() {
+        val cur = PlayerController.current
+        sheet().title("🎬 Video flotante y subtítulos", "PiP y pistas del video")
+            .item("🪟", "Mini ventana flotante PiP", "Sigue viendo fuera de la app") {
+                if (cur?.isVideo == true) runCatching { enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build()) } else toast("Reproduce un video primero 🎬")
+            }
+            .item("💬", "Subtítulos y pistas", "Audio, .srt/.vtt incrustados o externos") { showVideoTracksMenu() }
+            .item("🎬", "Mis videos", "Videos del teléfono") { go(Tab.VIDEOS) }
+            .item("📺", "IPTV", "Tus canales M3U") { go(Tab.IPTV) }
+            .show()
+    }
+
+    private fun showPodcastTotal() {
+        val cur = PlayerController.current
+        val sh = sheet().title("🎙 Podcasts", "RSS, capítulos, velocidad y continuar")
+            .item("🎙", "Podcast RSS", "Suscripciones y episodios") { showPodcastRss() }
+            .item("🎧", "Podcast y audiolibros locales", "Marcadores y continuar donde ibas") { showPodcasts() }
+        if (cur != null) {
+            val key = "total_cap_" + Integer.toHexString(cur.uri.hashCode())
+            val caps = prefs.getString(key, "").orEmpty().split("\n").filter { it.contains("|") }
+            sh.section("Capítulos de ${cur.title}")
+            caps.forEach { linea ->
+                val p = linea.split("|", limit = 2)
+                val ms = p[0].toLongOrNull() ?: 0L
+                sh.item("🔖", p.getOrNull(1).orEmpty().ifBlank { "Capítulo" }, formatTime(ms)) {
+                    PlayerController.seekTo(ms); toast("Capítulo ${formatTime(ms)} 🎙")
+                }
+            }
+            sh.item("➕", "Marcar capítulo aquí", "En ${formatTime(PlayerController.positionMs.toLong())}") {
+                val input = EditText(this).apply { hint = "Nombre del capítulo"; isSingleLine = true }
+                dlg().setTitle("🔖 Nuevo capítulo").setView(input)
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Guardar") { _, _ ->
+                        val nombre = input.text.toString().trim().ifBlank { "Capítulo" }
+                        val nuevas = (caps + "${PlayerController.positionMs}|$nombre")
+                            .sortedBy { it.substringBefore("|").toLongOrNull() ?: 0L }
+                        prefs.edit().putString(key, nuevas.joinToString("\n")).apply()
+                        toast("Capítulo guardado 🔖"); showPodcastTotal()
+                    }.show()
+            }
+            sh.item("⏩", "Velocidad", "0.5× a 2× para podcast") { showPlaybackSettings() }
+        }
+        sh.show()
+    }
+
+    private fun ipLocal(): String = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .flatMap { it.inetAddresses.toList() }
+            .firstOrNull { !it.isLoopbackAddress && it is java.net.Inet4Address }?.hostAddress.orEmpty()
+    }.getOrDefault("")
+
+    private fun qrBitmap(texto: String): android.graphics.Bitmap? = runCatching {
+        val size = 640
+        val matrix = com.google.zxing.qrcode.QRCodeWriter()
+            .encode(texto, com.google.zxing.BarcodeFormat.QR_CODE, size, size)
+        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.RGB_565)
+        for (x in 0 until size) for (y in 0 until size)
+            bmp.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+        bmp
+    }.getOrNull()
+
+    private fun listaM3u(nombre: String): String = buildString {
+        append("#EXTM3U\n#PLAYLIST:$nombre\n")
+        store.tracks(nombre).forEach { t ->
+            append("#EXTINF:${t.durationMs / 1000},${t.artist} - ${t.title}\n${t.uri}\n")
+        }
+    }
+
+    private fun showQrLista() {
+        val nombres = store.names()
+        if (nombres.isEmpty()) { toast("Crea una lista primero"); return }
+        showChoiceSheet("🔳 Lista para QR", "El QR abre Sender con PIN en tu Wi-Fi", nombres, -1) { i ->
+            val nombre = nombres[i]
+            iniciarSender(nombre)
+            val ip = ipLocal(); val puerto = senderServer?.localPort ?: 0
+            if (ip.isBlank() || puerto == 0) { toast("Conéctate a Wi-Fi para compartir por QR"); return@showChoiceSheet }
+            val url = "http://$ip:$puerto/lista?pin=$senderPin"
+            val img = ImageView(this).apply {
+                setImageBitmap(qrBitmap(url)); adjustViewBounds = true
+                layoutParams = LinearLayout.LayoutParams(dp(280), dp(280))
+            }
+            val info = TextView(this).apply {
+                text = "Lista: $nombre\n$ip:$puerto · PIN $senderPin\nEn el otro teléfono: Sender → Recibir, o escanea el QR en la misma Wi-Fi."
+                textSize = 15f; setPadding(dp(18), dp(8), dp(18), 0)
+            }
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER_HORIZONTAL
+                addView(img); addView(info)
+            }
+            dlg().setTitle("🔳 QR de $nombre").setView(col)
+                .setNegativeButton("Detener Sender") { _, _ -> detenerSender() }
+                .setPositiveButton("Listo", null).show()
+        }
+    }
+
+    private fun iniciarSender(nombreLista: String) {
+        detenerSender()
+        senderPin = (1000..9999).random().toString()
+        val server = java.net.ServerSocket(0)
+        senderServer = server
+        Thread {
+            while (!server.isClosed) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                Thread { atenderSender(sock, nombreLista) }.start()
+            }
+        }.start()
+    }
+
+    private fun detenerSender() {
+        runCatching { senderServer?.close() }; senderServer = null
+    }
+
+    private fun atenderSender(sock: java.net.Socket, nombreLista: String) {
+        runCatching {
+            sock.soTimeout = 15000
+            val input = sock.getInputStream().bufferedReader()
+            val primera = input.readLine().orEmpty()
+            var largo = 0
+            while (true) {
+                val linea = input.readLine() ?: break
+                if (linea.isBlank()) break
+                if (linea.lowercase().startsWith("content-length:"))
+                    largo = linea.substringAfter(":").trim().toIntOrNull() ?: 0
+            }
+            val cuerpo = if (largo > 0) {
+                val buf = CharArray(largo.coerceAtMost(200_000)); var leido = 0
+                while (leido < buf.size) { val n = input.read(buf, leido, buf.size - leido); if (n < 0) break; leido += n }
+                String(buf, 0, leido)
+            } else ""
+            val partes = primera.split(" ")
+            val metodo = partes.getOrNull(0).orEmpty(); val ruta = partes.getOrNull(1).orEmpty()
+            val pinOk = ruta.contains("pin=$senderPin")
+            val respuesta = when {
+                !pinOk -> "HTTP/1.1 403 Forbidden\r\nContent-Length: 3\r\n\r\nPIN"
+                metodo == "GET" && ruta.startsWith("/lista") -> {
+                    val m3u = listaM3u(nombreLista)
+                    "HTTP/1.1 200 OK\r\nContent-Type: audio/x-mpegurl\r\nContent-Length: ${m3u.toByteArray().size}\r\n\r\n$m3u"
+                }
+                metodo == "GET" && ruta.startsWith("/favoritos") -> {
+                    val json = org.json.JSONArray().apply {
+                        store.tracks(PlaylistStore.FAVORITES).forEach { t ->
+                            put(org.json.JSONObject().put("title", t.title).put("artist", t.artist).put("uri", t.uri))
+                        }
+                    }.toString()
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${json.toByteArray().size}\r\n\r\n$json"
+                }
+                metodo == "POST" && ruta.startsWith("/favoritos") -> {
+                    val n = fusionarFavoritosJson(cuerpo)
+                    runOnUiThread { if (!isFinishing && !isDestroyed) toast("Sender: $n favoritos sincronizados ✈") }
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+                }
+                else -> "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\nno"
+            }
+            sock.getOutputStream().write(respuesta.toByteArray()); sock.getOutputStream().flush()
+        }
+        runCatching { sock.close() }
+    }
+
+    private fun fusionarFavoritosJson(json: String): Int {
+        var n = 0
+        runCatching {
+            val arr = org.json.JSONArray(json)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val titulo = o.optString("title"); val artista = o.optString("artist")
+                val encontrada = library.firstOrNull {
+                    it.title.equals(titulo, true) && (artista.isBlank() || it.artist.equals(artista, true))
+                }
+                if (encontrada != null && store.addFavorite(encontrada)) n++
+            }
+        }
+        return n
+    }
+
+    private fun showSender() {
+        val ip = ipLocal()
+        val sh = sheet().title("✈ Sender teléfono a teléfono", "Misma Wi-Fi, con PIN, sin internet")
+        if (senderServer == null) {
+            sh.item("📤", "Enviar favoritos/lista", "Este teléfono espera con PIN") {
+                val nombres = store.names().ifEmpty { listOf(PlaylistStore.FAVORITES) }
+                showChoiceSheet("✈ Lista a enviar", null, nombres, -1) { i ->
+                    iniciarSender(nombres[i])
+                    toast("Sender activo: $ip:${senderServer?.localPort} · PIN $senderPin ✈")
+                    showSender()
+                }
+            }
+        } else {
+            sh.item("🟢", "Sender activo", "$ip:${senderServer?.localPort} · PIN $senderPin")
+            sh.item("⏹", "Detener Sender", null, danger = true) { detenerSender(); toast("Sender detenido"); showSender() }
+        }
+        sh.item("📥", "Recibir de otro teléfono", "Escribe IP, puerto y PIN del otro") {
+            val dir = EditText(this).apply { hint = "192.168.1.20:12345"; isSingleLine = true }
+            val pin = EditText(this).apply { hint = "PIN de 4 dígitos"; inputType = android.text.InputType.TYPE_CLASS_NUMBER; isSingleLine = true }
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0)
+                addView(dir); addView(pin)
+            }
+            dlg().setTitle("📥 Recibir por Sender").setView(col)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Sincronizar favoritos") { _, _ ->
+                    recibirSender(dir.text.toString().trim(), pin.text.toString().trim())
+                }.show()
+        }
+        sh.item("🔳", "Compartir lista por QR", "QR con enlace y PIN") { showQrLista() }
+        sh.show()
+    }
+
+    private fun recibirSender(dir: String, pin: String) {
+        if (!dir.contains(":") || pin.length != 4) { toast("Escribe IP:puerto y PIN de 4 dígitos"); return }
+        toast("Sincronizando favoritos…")
+        Thread {
+            val res = runCatching {
+                val conn = java.net.URL("http://$dir/favoritos?pin=$pin").openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 15000; conn.readTimeout = 30000
+                if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode} (revisa PIN)")
+                val json = conn.inputStream.bufferedReader().readText(); conn.disconnect()
+                fusionarFavoritosJson(json)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                res.onSuccess { toast("Favoritos sincronizados: $it nuevos ✈"); refresh() }
+                    .onFailure { toast("Sender falló: ${it.message?.take(100)}") }
+            }
+        }.start()
+    }
+
+    private fun showReconocer() {
+        val sh = sheet().title("🎙 Reconocer canción", "Sin tarjeta ni llaves de pago")
+            .item("ℹ", "Servicio gratuito: no disponible", "Los reconocedores piden llave/cuenta; no te pido tarjeta ni contraseña") {}
+        if (grabadoraMuestra == null) {
+            sh.item("⏺", "Grabar muestra 12 s", "Con micrófono, queda en tu teléfono") {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 77)
+                    toast("Da permiso de micrófono y vuelve a tocar 🎙")
+                } else grabarMuestra()
+            }
+        } else {
+            sh.item("⏹", "Detener muestra", muestraArchivo?.name ?: "") { detenerMuestra() }
+        }
+        val dir = java.io.File(filesDir, "muestras")
+        dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }?.take(10)?.forEach { f ->
+            sh.item("🎙", f.name, "${f.length() / 1024} KB · toca para compartir") {
+                val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.compartir", f)
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "audio/*"; putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }, "Compartir muestra"))
+            }
+        }
+        sh.show()
+    }
+
+    private fun grabarMuestra() {
+        runCatching {
+            val dir = java.io.File(filesDir, "muestras").apply { mkdirs() }
+            val f = java.io.File(dir, "muestra-${System.currentTimeMillis()}.m4a")
+            val rec = if (Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(this)
+                else @Suppress("DEPRECATION") android.media.MediaRecorder()
+            rec.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+            rec.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+            rec.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+            rec.setOutputFile(f.absolutePath); rec.prepare(); rec.start()
+            grabadoraMuestra = rec; muestraArchivo = f
+            toast("Grabando muestra… acerca el teléfono a la música 🎙")
+            mainHandler.postDelayed({ if (grabadoraMuestra != null) detenerMuestra() }, 12_000L)
+            showReconocer()
+        }.onFailure { toast("No pude grabar: ${it.message?.take(100)}") }
+    }
+
+    private fun detenerMuestra() {
+        runCatching { grabadoraMuestra?.stop() }; runCatching { grabadoraMuestra?.release() }
+        grabadoraMuestra = null
+        toast("Muestra guardada: ${muestraArchivo?.name} 🎙"); showReconocer()
+    }
+
+    private fun showSaludAvanzada() {
+        val m = musica()
+        if (m.isEmpty()) { toast("Tu biblioteca todavía está cargando"); return }
+        sheet().title("🩺 Salud avanzada", "${m.size} canciones · correcciones solo dentro de la app")
+            .item("🏷", "Reparar etiquetas desde nombre", "“Artista - Título” del archivo") {
+                val candidatas = m.filter { t ->
+                    val base = t.fileName.substringBeforeLast('.').ifBlank { t.title }
+                    base.contains(" - ") && (t.artist.isBlank() || t.artist.contains("desconocido", true))
+                }
+                if (candidatas.isEmpty()) { toast("Nada que reparar desde nombres"); return@item }
+                dlg().setTitle("🏷 Reparar ${candidatas.size} canciones")
+                    .setMessage("Se tomará artista y título del nombre de archivo. No se modifican tus archivos, solo Tu Music Flow.")
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Reparar") { _, _ ->
+                        val all = correccionesPro()
+                        candidatas.take(2000).forEach { t ->
+                            val base = t.fileName.substringBeforeLast('.').ifBlank { t.title }
+                            val artista = base.substringBefore(" - ").trim().take(120)
+                            val o = all.optJSONObject(t.uri) ?: org.json.JSONObject()
+                            if (artista.isNotBlank()) o.put("artist", artista)
+                            all.put(t.uri, o)
+                        }
+                        prefs.edit().putString("pro_correcciones", all.toString()).apply()
+                        toast("Etiquetas reparadas: ${minOf(candidatas.size, 2000)} 🩺"); loadLibrary()
+                    }.show()
+            }
+            .item("🖼", "Portadas locales por lote", "cover/folder/front junto a la música") {
+                val sinPortada = m.count { it.albumId <= 0 }
+                toast("Sin portada de álbum: $sinPortada · las de carpeta se usan al mostrar 🖼")
+                showLibraryHealth()
+            }
+            .item("🎶", "Duplicados por audio parecido", "Duración cercana y mismo BPM/tono") { showDupParecidos() }
+            .item("🧹", "Duplicados exactos y parecidos", "Título/artista y duración") { showDuplicates() }
+            .show()
+    }
+
+    private fun showDupParecidos() {
+        val conBpm = musica().filter { cachedBpm(it) != null }
+        if (conBpm.size < 2) { toast("Analiza BPM primero en DJ automático 🎧"); return }
+        val grupos = mutableListOf<List<Track>>()
+        val usados = mutableSetOf<String>()
+        conBpm.forEach { a ->
+            if (a.uri in usados) return@forEach
+            val grupo = conBpm.filter { b ->
+                b.uri !in usados && kotlin.math.abs(b.durationMs - a.durationMs) <= 2000 &&
+                    cachedBpm(b)?.first == cachedBpm(a)?.first &&
+                    (cachedBpm(a)?.second.isNullOrBlank() || cachedBpm(b)?.second == cachedBpm(a)?.second)
+            }
+            if (grupo.size > 1) { grupos += grupo; usados += grupo.map { it.uri } }
+        }
+        val sh = sheet().title("🎶 Audio parecido", "${grupos.size} grupos por duración+BPM · nada se borra solo")
+        if (grupos.isEmpty()) sh.item("ℹ", "Sin parecidos", "Con BPM analizado no salieron grupos") {}
+        grupos.take(40).forEach { grupo ->
+            val t = grupo.first()
+            sh.item("🎵", t.title, "${grupo.size} parecidas · ${formatTime(t.durationMs)} · ${cachedBpm(t)?.first} BPM") {
+                playAndOpen(grupo, 0)
+            }
+        }
+        sh.show()
+    }
+
+    private fun showRespaldoCarpeta() {
+        val carpeta = prefs.getString("total_respaldo_carpeta", "").orEmpty()
+        val fecha = prefs.getLong("total_respaldo_fecha", 0L)
+        sheet().title("📦 Respaldo en carpeta/SD", "ZIP con listas, favoritos, letras y ajustes")
+            .toggle("🔁", "Respaldo automático programado",
+                if (fecha > 0) "Último: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(fecha))}"
+                else "Al abrir la app según el intervalo",
+                checked = prefs.getBoolean("total_respaldo_auto", false)) { on ->
+                prefs.edit().putBoolean("total_respaldo_auto", on).apply()
+                if (on && carpeta.isBlank()) pickCarpetaRespaldo.launch(null)
+            }
+            .item("📂", if (carpeta.isBlank()) "Elegir carpeta o SD" else "Cambiar carpeta/SD",
+                if (carpeta.isBlank()) "Donde se guardará el ZIP" else "Carpeta guardada") {
+                pickCarpetaRespaldo.launch(null)
+            }
+            .item("🗓", "Cada cuánto", when (prefs.getString("total_respaldo_intervalo", "diario")) {
+                "semanal" -> "Semanal"; else -> "Diario"
+            }) {
+                showChoiceSheet("Respaldo programado", null, listOf("Diario", "Semanal"), -1) { i ->
+                    prefs.edit().putString("total_respaldo_intervalo", if (i == 0) "diario" else "semanal")
+                        .putBoolean("total_respaldo_auto", true).apply(); showRespaldoCarpeta()
+                }
+            }
+            .item("📦", "Respaldar ahora en carpeta", "ZIP fechado, no borra los anteriores") {
+                if (carpeta.isBlank()) pickCarpetaRespaldo.launch(null)
+                else Thread {
+                    val ok = escribirRespaldoCarpeta()
+                    runOnUiThread { toast(if (ok) "Respaldo guardado en tu carpeta 📦" else "No pude escribir en esa carpeta") }
+                }.start()
+            }
+            .item("📦", "Respaldo ZIP manual", "Elegir archivo cada vez") { showBackup() }
+            .show()
+    }
+
+    private fun respaldoCarpetaSiToca() {
+        if (!prefs.getBoolean("total_respaldo_auto", false)) return
+        if (prefs.getString("total_respaldo_carpeta", "").isNullOrBlank()) return
+        val intervalo = if (prefs.getString("total_respaldo_intervalo", "diario") == "semanal")
+            7 * 86_400_000L else 86_400_000L
+        if (System.currentTimeMillis() - prefs.getLong("total_respaldo_fecha", 0L) < intervalo) return
+        Thread { escribirRespaldoCarpeta() }.start()
+    }
+
+    private fun escribirRespaldoCarpeta(): Boolean = runCatching {
+        val tree = Uri.parse(prefs.getString("total_respaldo_carpeta", ""))
+        val docId = android.provider.DocumentsContract.getTreeDocumentId(tree)
+        val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+        val nombre = "tu-music-flow-respaldo-" +
+            java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date()) + ".zip"
+        val destino = android.provider.DocumentsContract.createDocument(
+            contentResolver, parent, "application/zip", nombre) ?: return false
+        escribirRespaldoZip(destino)
+        prefs.edit().putLong("total_respaldo_fecha", System.currentTimeMillis()).apply()
+        true
+    }.getOrDefault(false)
 
     private fun showQueueDrag() {
         val q = PlayerController.queue
