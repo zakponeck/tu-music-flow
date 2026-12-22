@@ -136,6 +136,19 @@ class ParsersYReglasTest {
         assertEquals(2f, PlaybackMath.finiteFloat(Float.POSITIVE_INFINITY, 1f, 0.5f, 2f))
     }
 
+    @Test fun pulidoExtinfComillasSimplesYLetraPlanaConCoro() {
+        val iptv = M3uParser.parseIptv(
+            "#EXTM3U\n#EXTINF:-1 group-title='Noticias, mundo',Canal Uno\nhttps://example.com/1.m3u8\n", "x")
+        assertEquals("Canal Uno", iptv.single().title)
+        assertEquals("Noticias, mundo", iptv.single().artist)
+        val radio = M3uParser.parse(
+            "#EXTM3U\n#EXTINF:-1 group-title='Rock, pop',Radio Uno\nhttps://example.com/uno.mp3\n")
+        assertEquals("Radio Uno", radio.single().title)
+        val letra = Lyrics.parse("[ti:Título]\n[ar:Artista]\n[Verso 1]\nPrimera línea\n[Coro]\nEstribillo")
+        assertEquals(listOf("[Verso 1]", "Primera línea", "[Coro]", "Estribillo"),
+            letra.map { it.text })
+    }
+
     @Test fun busquedaPalabrasEnCualquierOrdenSinAcentos() {
         val texto = Busqueda.normalizar("Canción del Niño · Artista Ejemplo · Álbum Azul")
         assertTrue(Busqueda.coincide(texto, Busqueda.normalizar("artista cancion")))

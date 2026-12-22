@@ -24,6 +24,7 @@ object ArtworkLoader {
     }
     private val misses = object : LruCache<String, Boolean>(512) {}
     private val folderCover = mutableMapOf<String, Uri?>()
+    private val folderScanLock = Any()
     @Volatile private var folderCoverLoaded = false
     private val pool = Executors.newFixedThreadPool(3)
     private val waiters = mutableMapOf<String, MutableList<java.lang.ref.WeakReference<ImageView>>>()
@@ -135,9 +136,20 @@ object ArtworkLoader {
     private fun folderCoverUri(context: Context, track: Track): Uri? {
         val folder = track.folder.trim('/')
         if (folder.isBlank() || Build.VERSION.SDK_INT < 29) return null
-        synchronized(folderCover) {
-            if (folderCoverLoaded) return folderCover[folder.lowercase()]
+        // Un solo escaneo aunque varias portadas lo pidan a la vez al hacer
+        // scroll: antes cada hilo re-escaneaba MediaStore por su cuenta.
+        // Candado de escaneo separado: limpiar caché desde la UI no espera
+        // a que termine la consulta a MediaStore.
+        synchronized(folderScanLock) {
+            synchronized(folderCover) {
+                if (folderCoverLoaded) return folderCover[folder.lowercase()]
+            }
+            return escanearPortadasCarpeta(context, folder)
         }
+    }
+
+    /** Debe llamarse con folderScanLock tomado (un solo escaneo a la vez). */
+    private fun escanearPortadasCarpeta(context: Context, folder: String): Uri? {
         val names = listOf(
             "cover.jpg", "cover.png", "cover.webp", "folder.jpg", "folder.png",
             "front.jpg", "front.png", "album.jpg", "album.png", "albumart.jpg"

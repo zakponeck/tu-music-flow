@@ -51,10 +51,13 @@ object Lyrics {
             }
         }
         if (out.isNotEmpty()) return out.sortedBy { it.timeMs }
-        // .txt/.lrc sin tiempos: se muestra como letra completa, sin sincronía.
+        // .txt/.lrc sin tiempos: letra completa, sin sincronía. Se quitan las
+        // etiquetas de metadatos ([ti:], [ar:], [offset:]…) pero se conservan
+        // marcadores de sección como [Coro] o [Verso 1], que antes se perdían.
+        val meta = Regex("""^\[(ti|ar|al|au|by|offset|length|re|ve|id|hash|sign):.*]$""", RegexOption.IGNORE_CASE)
         return clean.lineSequence()
             .map { it.trim() }
-            .filter { it.isNotBlank() && !it.startsWith("[") }
+            .filter { it.isNotBlank() && !meta.matches(it) }
             .mapIndexed { i, text -> LyricLine(i.toLong(), text) }
             .toList()
     }

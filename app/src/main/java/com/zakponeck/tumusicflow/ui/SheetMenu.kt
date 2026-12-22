@@ -9,6 +9,7 @@ import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
@@ -52,6 +53,14 @@ class SheetMenu(
 
     private fun dp(v: Int) = (v * context.resources.displayMetrics.density).toInt()
     private fun withAlpha(color: Int, alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
+
+    /** Respuesta táctil visible (ripple) sin tapar el fondo de tarjeta. */
+    private fun ripple(radiusDp: Int): RippleDrawable {
+        val mask = GradientDrawable().apply {
+            cornerRadius = dp(radiusDp).toFloat(); setColor(Color.WHITE)
+        }
+        return RippleDrawable(ColorStateList.valueOf(withAlpha(cAccent, 0x40)), null, mask)
+    }
 
     private fun typeface(bold: Boolean = false): Typeface {
         val base = when (fontName) {
@@ -120,6 +129,7 @@ class SheetMenu(
             }
             clipToOutline = true
         }
+        art.contentDescription = "Portada de " + track.title
         ArtworkLoader.load(context, track, art, 168)
         row.addView(art)
         val col = LinearLayout(context).apply {
@@ -190,6 +200,7 @@ class SheetMenu(
                     else setMargins(dp(12), dp(if (style == 6) 3 else 4), dp(12), dp(if (style == 6) 3 else 4))
                 }
             }
+            if (tarjeta) foreground = ripple(if (style == 6) 32 else Diseno.RADIO_CHIP)
             if (!tarjeta) {
                 val tv = TypedValue()
                 if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
@@ -252,7 +263,9 @@ class SheetMenu(
         trailing: String? = null, selected: Boolean = false, onClick: () -> Unit
     ): SheetMenu {
         val row = rowBase(icon, title, subtitle, danger)
+        row.isSelected = selected
         if (selected) {
+            row.foreground = ripple(Diseno.RADIO_CHIP)
             row.background = GradientDrawable().apply {
                 cornerRadius = dp(Diseno.RADIO_CHIP).toFloat()
                 setColor(withAlpha(cAccent, 0x2B)); setStroke(dp(1), withAlpha(cAccent, 0x88))
@@ -298,6 +311,7 @@ class SheetMenu(
                         cornerRadius = dp(Diseno.RADIO_CHIP).toFloat()
                         setColor(withAlpha(cAccent, 0x16)); setStroke(dp(1), withAlpha(cAccent, 0x45))
                     }
+                    foreground = ripple(Diseno.RADIO_CHIP)
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
                         marginStart = dp(4); marginEnd = dp(4)
                     }
@@ -333,12 +347,20 @@ class SheetMenu(
     ): SheetMenu {
         val row = rowBase(icon, title, subtitle, false)
         val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        fun describir(on: Boolean) {
+            row.contentDescription = listOf(title, subtitle,
+                if (on) "activado" else "desactivado")
+                .filter { !it.isNullOrBlank() }.joinToString(". ")
+            row.isSelected = on
+        }
+        describir(checked)
         val sw = SwitchCompat(context).apply {
-            contentDescription = title
+            // La fila ya anuncia título y estado; el interruptor no se duplica.
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             isChecked = checked
             thumbTintList = ColorStateList(states, intArrayOf(cAccent, cSoft))
             trackTintList = ColorStateList(states, intArrayOf(withAlpha(cAccent, 0x66), withAlpha(cSoft, 0x44)))
-            setOnCheckedChangeListener { _, on -> onChange(on) }
+            setOnCheckedChangeListener { _, on -> describir(on); onChange(on) }
         }
         row.addView(sw)
         row.setOnClickListener { sw.toggle() }
@@ -361,25 +383,31 @@ class SheetMenu(
             background = GradientDrawable().apply {
                 setColor(cSurface); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
-            setPadding(0, dp(10), 0, dp(16))
+            setPadding(0, dp(2), 0, dp(16))
             // Que las teclas de navegación de 3 botones no tapen la última fila.
             setOnApplyWindowInsetsListener { v, insets ->
-                v.setPadding(0, dp(10), 0, dp(16) + insets.systemWindowInsetBottom)
+                v.setPadding(0, dp(2), 0, dp(16) + insets.systemWindowInsetBottom)
                 insets
             }
         }
-        root.addView(View(context).apply {
+        // Asa visual fina, pero zona tocable de 48 dp: antes eran 4 dp de alto
+        // y casi imposible de tocar para cerrar la hoja.
+        val asaZona = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             contentDescription = "Cerrar menú"
-            isClickable = true
-            isFocusable = true
+            isClickable = true; isFocusable = true
+            foreground = ripple(24)
             setOnClickListener { dialog.dismiss() }
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10)
-            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
+        }
+        asaZona.addView(View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4))
             background = GradientDrawable().apply {
                 setColor(withAlpha(cSoft, 0x66)); cornerRadius = dp(2).toFloat()
             }
         })
+        root.addView(asaZona)
         val scroll = MaxHeightScroll(context, (context.resources.displayMetrics.heightPixels * 0.78f).toInt()).apply {
             isVerticalScrollBarEnabled = false
             addView(body)

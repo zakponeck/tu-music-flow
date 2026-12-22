@@ -50,7 +50,7 @@
         <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:scrollbars="none">
             <LinearLayout android:id="@+id/tarjetasInicio" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
         </HorizontalScrollView>
-        <Button android:id="@+id/btnPersonalizarInicio" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="end" android:maxLines="1" android:singleLine="true" android:text="⚙ Personalizar inicio" android:textSize="12sp"/>
+        <Button android:id="@+id/btnPersonalizarInicio" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:layout_gravity="end" android:maxLines="1" android:singleLine="true" android:text="⚙ Personalizar inicio" android:textSize="12sp"/>
 
     </LinearLayout>
 
@@ -66,7 +66,7 @@
     <LinearLayout android:id="@+id/filaRuta" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="8dp" android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone">
         <Button android:id="@+id/btnAtras" style="?android:attr/buttonStyleSmall"
-            android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="← Atrás"/>
+            android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:text="← Atrás"/>
         <TextView android:id="@+id/ruta" android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_marginStart="10dp" android:layout_weight="1" android:ellipsize="end" android:maxLines="2"
             android:textColor="@color/texto" android:textSize="15sp" android:textStyle="bold"/>
@@ -129,11 +129,11 @@
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:gravity="center_vertical" android:orientation="horizontal">
                 <Button android:id="@+id/btnCerrarGrande" style="?android:attr/buttonStyleSmall"
-                    android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⌄ Cerrar"/>
+                    android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:text="⌄ Cerrar"/>
                 <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
                     android:gravity="center" android:text="Reproduciendo ahora" android:textColor="@color/texto_suave" android:textSize="14sp"/>
-                <Button android:id="@+id/btnTresPuntosGrande" style="?android:attr/buttonStyleSmall" android:layout_width="56dp" android:layout_height="wrap_content" android:minWidth="56dp" android:text="⋮" android:textSize="28sp" android:contentDescription="Menú de la canción"/><Button android:id="@+id/btnDatosGrande" style="?android:attr/buttonStyleSmall"
-                    android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ℹ Datos"/>
+                <Button android:id="@+id/btnTresPuntosGrande" style="?android:attr/buttonStyleSmall" android:layout_width="56dp" android:layout_height="wrap_content" android:minWidth="56dp" android:minHeight="48dp" android:text="⋮" android:textSize="28sp" android:contentDescription="Menú de la canción"/><Button android:id="@+id/btnDatosGrande" style="?android:attr/buttonStyleSmall"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:text="ℹ Datos"/>
             </LinearLayout>
             <FrameLayout android:id="@+id/marcoVideo" android:layout_width="match_parent" android:layout_height="240dp"
                 android:layout_marginTop="14dp" android:background="#000000" android:visibility="gone">
@@ -187,11 +187,11 @@
             </LinearLayout>
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="2dp" android:gravity="center" android:orientation="horizontal">
-                <Button android:id="@+id/btnAleatorioGrande" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🔀" android:textSize="20sp"/>
-                <Button android:id="@+id/btnAnteriorGrande" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⏮" android:textSize="24sp"/>
+                <Button android:id="@+id/btnAleatorioGrande" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:minWidth="52dp" android:minHeight="52dp" android:text="🔀" android:textSize="20sp"/>
+                <Button android:id="@+id/btnAnteriorGrande" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:minWidth="52dp" android:minHeight="52dp" android:text="⏮" android:textSize="24sp"/>
                 <Button android:id="@+id/btnPlayGrande" android:layout_width="64dp" android:layout_height="64dp" android:minWidth="64dp" android:padding="0dp" android:background="@drawable/bg_circular" android:text="▶" android:textColor="#FFFFFF" android:textSize="28sp"/>
-                <Button android:id="@+id/btnSiguienteGrande" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⏭" android:textSize="24sp"/>
-                <Button android:id="@+id/btnRepetirGrande" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🔁" android:textSize="20sp"/>
+                <Button android:id="@+id/btnSiguienteGrande" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:minWidth="52dp" android:minHeight="52dp" android:text="⏭" android:textSize="24sp"/>
+                <Button android:id="@+id/btnRepetirGrande" style="?android:attr/buttonStyleSmall" android:layout_width="wrap_content" android:layout_height="wrap_content" android:minWidth="52dp" android:minHeight="52dp" android:text="🔁" android:textSize="20sp"/>
             </LinearLayout>
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="3dp" android:orientation="horizontal">
@@ -220,7 +220,7 @@
                     <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
                         android:text="🎚 Efectos Tu Music Flow" android:textColor="@color/texto" android:textSize="17sp" android:textStyle="bold"/>
                     <Button android:id="@+id/btnEqOnOff" style="?android:attr/buttonStyleSmall"
-                        android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:singleLine="true" android:text="Activado"/>
+                        android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:maxLines="1" android:singleLine="true" android:text="Activado"/>
                 </LinearLayout>
                 <TextView android:id="@+id/eqEstado" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:layout_marginTop="4dp" android:textColor="@color/texto_suave" android:textSize="12sp"/>

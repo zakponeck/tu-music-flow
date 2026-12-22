@@ -20,12 +20,17 @@ object M3uParser {
         return uri.substring(0, i).lowercase() + "://" + host.lowercase() + cola
     }
 
-    /** Título tras la primera coma fuera de comillas (group-title="a, b" no lo corta). */
+    /** Título tras la primera coma fuera de comillas: group-title="a, b" y
+     *  group-title='a, b' no lo cortan (antes solo se respetaban las dobles). */
     private fun extinfTitle(line: String): String {
-        var enComillas = false
+        var comilla: Char? = null
         for (i in line.indices) {
-            if (line[i] == '"') enComillas = !enComillas
-            else if (line[i] == ',' && !enComillas) return line.substring(i + 1).trim()
+            val c = line[i]
+            when {
+                comilla == null && (c == '"' || c == '\'') -> comilla = c
+                comilla == c -> comilla = null
+                c == ',' && comilla == null -> return line.substring(i + 1).trim()
+            }
         }
         return ""
     }

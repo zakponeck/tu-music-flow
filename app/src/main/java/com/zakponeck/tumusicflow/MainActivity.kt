@@ -1236,7 +1236,24 @@ class MainActivity : AppCompatActivity() {
             R.id.grandeProgreso to "Progreso de la canción",
             R.id.progreso to "Progreso de la canción",
             R.id.visualizador to "Visualizador de audio",
-            R.id.buscar to "Buscar música"
+            R.id.buscar to "Buscar música",
+            R.id.btnPantallaCompleta to "Pantalla completa",
+            R.id.btnVideoPantalla to "Pantalla y zoom del video",
+            R.id.btnVideoPistas to "Audio y subtítulos del video",
+            R.id.btnEcualizadorGrande to "Efectos y ecualizador",
+            R.id.btnFavoritoGrande to "Favorito",
+            R.id.btnAgregarGrande to "Agregar a una lista",
+            R.id.btnLetrasGrande to "Letras offline: toca para cambiar, mantén para ver completa",
+            R.id.btnColaGrande to "Cola de reproducción",
+            R.id.btnEstadisticasGrande to "Estadísticas de escucha",
+            R.id.btnRadioCancionGrande to "Radio de esta canción",
+            R.id.btnDlnaGrande to "Enviar por DLNA o UPnP",
+            R.id.btnCompartirGrande to "Compartir canción",
+            R.id.btnDlnaInicio to "Enviar por DLNA o UPnP",
+            R.id.btnCompartirInicio to "Compartir canción",
+            R.id.btnPersonalizarInicio to "Personalizar inicio",
+            R.id.ahoraPortada to "Portada de la canción actual",
+            R.id.grandePortada to "Portada en grande"
         )
         for ((id, label) in labels) findViewById<View>(id)?.contentDescription = label
         panelReproductor.contentDescription = "Reproductor actual, toca para abrir en grande"
@@ -2314,8 +2331,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
         scrollKeyActual = nuevaKey
+        val textoBuscado = searchBox.text?.toString()?.trim().orEmpty()
+        if (rows.isEmpty() && textoBuscado.isNotEmpty() && allRows.isNotEmpty()) {
+            // Antes se veía el vacío de la sección («sin canciones») o nada,
+            // aunque el problema era solo el filtro de búsqueda activo.
+            emptyText = "Sin resultados para «$textoBuscado» 🔍\n" +
+                "Prueba con otra palabra o mantén presionado el buscador para borrarlo."
+        }
         emptyView.text = emptyText
-        emptyView.visibility = if (rows.isEmpty() && tab != Tab.AJUSTES && !(tab == Tab.CATEGORIAS && category == null)) View.VISIBLE else View.GONE
+        emptyView.visibility = if (rows.isEmpty() && tab != Tab.AJUSTES &&
+            !(tab == Tab.CATEGORIAS && category == null && textoBuscado.isEmpty()))
+            View.VISIBLE else View.GONE
     }
 
     private fun onRowClicked(row: Row, state: RowState) {
@@ -8918,6 +8944,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showV113Menu() {
         sheet().title("✨ Novedades", "Todo sin Spotify · letras solo offline")
+            .item("✨", "Pulido v1.38.8", "Toques más grandes, búsqueda sin resultados clara, menús con respuesta táctil") {
+                dlg().setTitle("✨ Pulido v1.38.8")
+                    .setMessage("• Botones del reproductor grande y «Personalizar inicio» con zona tocable de 48 dp o más.\n• Si una búsqueda no encuentra nada, ahora lo dice y cómo borrarla (mantén presionado el buscador).\n• Menús y hojas: respuesta táctil visible, asa para cerrar fácil de tocar y estado activado/desactivado claro.\n• Listas IPTV/radio con atributos entre comillas simples ya no cortan el título del canal.\n• Letra offline en texto plano conserva [Coro] y [Verso].\n\nSin Spotify, letras solo offline e IPTV solo con tus listas.")
+                    .setPositiveButton("Entendido", null).show()
+            }
             .item("📺", "IPTV", "Importa tu M3U y mira tus canales") { go(Tab.IPTV) }
             .item("🎛", "EQ paramétrico", "5 bandas frecuencia/Q/ganancia/tipo") { showParametricEq() }
             .item("🎤", "Karaoke por palabra", "Enhanced .lrc local <mm:ss.xx>palabra, sin internet") {
@@ -8947,6 +8978,7 @@ class MainActivity : AppCompatActivity() {
         var ultimoSubtitulo: String? = null
         var ultimoDato: String? = null
         var ultimoActual: Int? = null
+        var ultimaDescripcion: String? = null
         val titulo: TextView = view.findViewById(R.id.itemTitulo)
         val subtitulo: TextView = view.findViewById(R.id.itemSubtitulo)
         val dato: TextView = view.findViewById(R.id.itemDato)
@@ -9064,6 +9096,17 @@ class MainActivity : AppCompatActivity() {
             }
             if (holder.portada.visibility == View.VISIBLE) {
                 ArtworkLoader.load(this@MainActivity, track, holder.portada, if (estiloBib == 2) 288 else 144)
+            }
+            // TalkBack lee la fila como una sola descripción clara (con estado
+            // si es la que suena), no título/subtítulo/dato por separado.
+            val descripcion = buildString {
+                append(row.title)
+                if (row.subtitle.isNotBlank()) append(". ").append(row.subtitle)
+                if (esActual) append(if (currentPlaying) ". Sonando ahora" else ". En pausa")
+            }
+            if (holder.ultimaDescripcion != descripcion) {
+                holder.ultimaDescripcion = descripcion
+                view.contentDescription = descripcion
             }
             return view
         }

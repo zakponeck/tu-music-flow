@@ -7,7 +7,12 @@ Reproductor de música **offline y ligero para Android**, creado desde cero.
 👑 **Creador: Brandon Alberto Mendoza Morales (zakponeck)** · ✉ vargvikernes05@gmail.com
 Sin anuncios, sin suscripciones, sin cuenta y sin copiar código de ninguna otra app.
 
-> Estado: **v1.38.7** — corrección IPTV: tocar el nombre de tu lista en
+> Estado: **v1.38.8** — pulido: zonas tocables de 48 dp+ en reproductor
+> grande e inicio, mensaje claro cuando una búsqueda no encuentra nada
+> (☰ Menú → ✨ Novedades → Pulido v1.38.8), menús/hojas con respuesta
+> táctil y asa de cierre fácil de tocar, títulos IPTV/radio con atributos
+> entre comillas simples sin cortarse y letra plana offline que conserva
+> [Coro]/[Verso]. Base v1.38.7 — corrección IPTV: tocar el nombre de tu lista en
 > Mis listas la abre de inmediato con aviso «Abriendo…/cargando», sin
 > quedarse en blanco ni parecer que no pasa nada; abrir una lista apaga
 > «solo favoritos» y limpia la búsqueda que la ocultaba, y entrar a la
