@@ -7038,6 +7038,7 @@ class MainActivity : AppCompatActivity() {
     private val recargaRunnable = Runnable { loadLibrary() }
     private val mediaObserver = object : android.database.ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
+            if (!prefs.getBoolean("pro_vigilar", true)) return
             mainHandler.removeCallbacks(recargaRunnable); mainHandler.postDelayed(recargaRunnable, 4000)
         }
     }
