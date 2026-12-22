@@ -3519,7 +3519,7 @@ class MainActivity : AppCompatActivity() {
         })
         val visBox = findViewById<android.widget.LinearLayout>(R.id.eqVisualizador)
         visBox.removeAllViews()
-        listOf("Barras", "Espejo", "Círculo").forEachIndexed { i, nombre ->
+        listOf("Barras", "Espejo", "Círculo", "Degradado", "Anillos", "Neón").forEachIndexed { idx, nombre -> val i = if (idx < 3) idx else idx + 3
             visBox.addView(chip(nombre, prefs.getInt("vis_modo", 0) == i) {
                 prefs.edit().putInt("vis_modo", i).apply()
                 visualizador.mode = i
@@ -4144,6 +4144,7 @@ class MainActivity : AppCompatActivity() {
             MenuEntry("✨", "Paquete Pro", "Cola arrastrar, salud biblioteca, ZIP, audio") { showPaquetePro() },
             MenuEntry("🚀", "Paquete Total", "DJ energía, SMB, QR/Sender, capítulos, respaldo SD") { showPaqueteTotal() },
             MenuEntry("🆕", "Paquete Nuevo v1.42", "Transiciones DJ, capítulos, inventario offline, coche noche") { showPaqueteNuevo() },
+            MenuEntry("🆕", "Paquete v1.44", "Reconocer, LRCLIB opcional, cloud, DJ voz, Auto") { showPaquete144() },
             MenuEntry("🧹", "Duplicados") { showDuplicates() },
             MenuEntry("🎤", "Editor karaoke", "Sincroniza tu .lrc línea y palabra") { showKaraokeEditor() },
             MenuEntry("⌚", "Wear OS y gestos", "Reloj, audífonos y pantalla apagada") { showWearGestures() },
@@ -4247,6 +4248,7 @@ class MainActivity : AppCompatActivity() {
             .item("✨", "Paquete Pro", "Cola arrastrar, salud biblioteca, ZIP, audio") { showPaquetePro() }
             .item("🚀", "Paquete Total", "DJ energía, SMB, QR/Sender, capítulos, respaldo SD") { showPaqueteTotal() }
             .item("🆕", "Paquete Nuevo v1.42", "Transiciones DJ, capítulos, inventario offline, coche noche") { showPaqueteNuevo() }
+            .item("🆕", "Paquete v1.44", "Reconocer, LRCLIB opcional, cloud, DJ voz, Auto") { showPaquete144() }
             .item("🧹", "Duplicados", "Canciones repetidas en tu biblioteca") { showDuplicates() }
             .item("🎤", "Editor karaoke", "Sincroniza .lrc local, sin internet") { showKaraokeEditor() }
             .item("⌚", "Wear OS y gestos", "Reloj y pantalla apagada") { showWearGestures() }
@@ -5928,10 +5930,13 @@ class MainActivity : AppCompatActivity() {
         if (!saved.isNullOrBlank()) { showLyricsDialog(track, saved, "guardada offline en la app"); return }
         dlg().setTitle("🎤 Letra offline")
             .setMessage("Esta canción no tiene letra guardada.\n\n" +
-                "Tu Music Flow no busca letras solo ni en internet. Puedes importar un .lrc " +
-                "o buscar manualmente un .lrc ya guardado en tu teléfono.")
+                if (prefs.getBoolean("letras_comunidad_on", false))
+                    "Comunidad LRCLIB está activada por ti: solo busca si tocas el botón y guarda offline. También puedes importar un .lrc local."
+                else "Tu Music Flow no busca letras solo ni en internet. Puedes importar un .lrc o buscar manualmente un .lrc ya guardado en tu teléfono.")
             .setNegativeButton("Cerrar", null)
-            .setNeutralButton("Buscar .lrc en teléfono") { _, _ -> buscarLrcManual(track) }
+            .setNeutralButton(if (prefs.getBoolean("letras_comunidad_on", false)) "LRCLIB comunidad" else "Buscar .lrc en teléfono") { _, _ ->
+                if (prefs.getBoolean("letras_comunidad_on", false)) buscarLetraComunidad(track) else buscarLrcManual(track)
+            }
             .setPositiveButton("Importar .lrc") { _, _ ->
                 pendienteLetra = track
                 importLyrics.launch(arrayOf("*/*"))
@@ -6400,8 +6405,8 @@ class MainActivity : AppCompatActivity() {
         sheet().title("Personalizar reproductor", "A tu voluntad, estilo Poweramp")
             .section("Visualizador")
             .item("📊", "Estilo del visualizador", null,
-                trailing = listOf("Barras", "Espejo", "Círculo", "Onda", "Puntos", "Apagado")[prefs.getInt("vis_modo", 0).coerceIn(0, 5)]) {
-                val modos = listOf("Barras", "Espejo", "Círculo", "Onda", "Puntos que laten", "Apagado")
+                trailing = listOf("Barras", "Espejo", "Círculo", "Onda", "Puntos", "Apagado", "Degradado", "Anillos", "Neón")[prefs.getInt("vis_modo", 0).coerceIn(0, 8)]) {
+                val modos = listOf("Barras", "Espejo", "Círculo", "Onda", "Puntos que laten", "Apagado", "Espectro degradado", "Anillos", "Onda neón")
                 showChoiceSheet("Visualizador", null, modos, prefs.getInt("vis_modo", 0)) { i ->
                     prefs.edit().putInt("vis_modo", i).apply(); applyPlayerStyle(); attachVisualizer(); showPlayerCustomize()
                 }
@@ -8870,7 +8875,7 @@ class MainActivity : AppCompatActivity() {
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "es-MX")
-            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Di: reproduce, pausa, siguiente, anterior, radio, buscar…")
+            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Di: DJ subida, mezcla, reconocer, letra, nube, estadísticas, pausa…")
             putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         runCatching { vozLauncher.launch(intent) }
@@ -8879,6 +8884,13 @@ class MainActivity : AppCompatActivity() {
     private fun ejecutarComandoVoz(texto: String) {
         toast("🎙 $texto")
         when {
+            texto.contains("dj") || texto.contains("mezcla dj") -> showDjEnergia()
+            texto.contains("mezcla") -> showMezcla144()
+            texto.contains("reconoc") -> showReconocer()
+            texto.contains("letra") -> PlayerController.current?.let { showLyrics(it) } ?: toast("Elige una canción primero")
+            texto.contains("nube") || texto.contains("cloud") -> showCloudDashboard()
+            texto.contains("estad") -> showStats144()
+            texto.contains("visual") -> showVisualizadores144()
             texto.contains("pausa") || texto.contains("detén") || texto.contains("deten") ->
                 if (PlayerController.isPlaying) PlayerController.toggle()
             texto.contains("siguiente") -> PlayerController.next()
@@ -8900,7 +8912,7 @@ class MainActivity : AppCompatActivity() {
             }
             texto.contains("reproduce") || texto.contains("play") || texto.contains("sigue") ->
                 if (!PlayerController.isPlaying) PlayerController.toggle()
-            else -> toast("Comando no reconocido: reproduce, pausa, siguiente, anterior, radio, busca…")
+            else -> toast("Comando no reconocido: DJ subida, mezcla, reconocer, letra, nube, pausa, busca…")
         }
         updatePlayerUi()
     }
@@ -8941,7 +8953,7 @@ class MainActivity : AppCompatActivity() {
                 "i" -> editor.putInt(key, e.optInt("v").let { v -> when (key) {
                     "estilo_menu" -> v.coerceIn(0, 6)
                     "estilo_biblioteca", "inicio_estilo" -> v.coerceIn(0, 3)
-                    "vis_modo" -> v.coerceIn(0, 5)
+                    "vis_modo" -> v.coerceIn(0, 8)
                     "portada_overlay_intensidad" -> v.coerceIn(0, 2)
                     "icon_size" -> v.coerceIn(24, 96)
                     else -> v
@@ -9423,6 +9435,165 @@ class MainActivity : AppCompatActivity() {
     }
 
 
+    // ---------- v1.44: reconocer, comunidad opcional, cloud, DJ voz, mezclas, stats, visual, Auto ----------
+    private fun showPaquete144() {
+        val letrasComunidad = prefs.getBoolean("letras_comunidad_on", false)
+        sheet().title("🆕 Paquete v1.44", "Sin Spotify · IPTV solo tus listas · 23 radios · letras offline/manual por defecto")
+            .section("Reconocer y letras")
+            .item("🎙", "Reconocer canción", "Graba 12 s y AudD identifica; token propio opcional") { showReconocer() }
+            .toggle("🌐", "Letras de comunidad LRCLIB", "Apagado por defecto; solo busca si tocas y guarda offline", checked = letrasComunidad) { on ->
+                prefs.edit().putBoolean("letras_comunidad_on", on).apply(); showPaquete144()
+            }
+            .item("🎤", "Buscar letra comunidad de la actual", if (letrasComunidad) "Manual, eliges candidato y queda offline" else "Activa primero el interruptor") {
+                val cur = PlayerController.current
+                if (!letrasComunidad) toast("Activa letras de comunidad primero")
+                else if (cur == null || cur.isRadio || cur.isVideo) toast("Reproduce una canción local primero")
+                else buscarLetraComunidad(cur)
+            }
+            .section("Nube y DJ")
+            .item("☁", "Panel cloud directo", "Estado de nubes, offline y accesos de sync") { showCloudDashboard() }
+            .item("🎙", "DJ por voz", "Di: DJ subida, DJ bajada, mezcla, reconocer, letra…") { startVoiceControl() }
+            .item("🎧", "Mezcla inteligente v1.44", "Favoritos + recientes + género/década, crossfade") { showMezcla144() }
+            .section("Datos y coche")
+            .item("📊", "Estadísticas avanzadas", "Nunca escuchadas, géneros, décadas, tendencia mensual") { showStats144() }
+            .item("🌈", "Visualizadores nuevos", "Degradado, anillos y onda neón") { showVisualizadores144() }
+            .item("🚗", "Android Auto completo", "Listas, mezclas, décadas, aleatorio, favorito/repetir") { showAuto144() }
+            .show()
+    }
+    private fun buscarLetraComunidad(track: Track) {
+        if (!prefs.getBoolean("letras_comunidad_on", false)) { toast("Letras de comunidad apagadas"); return }
+        toast("Buscando en LRCLIB…")
+        Thread {
+            val res = OnlineApi.communityLyrics(track.title, track.artist, track.durationMs)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (res.isEmpty()) { toast("LRCLIB no encontró letra para esta canción"); return@runOnUiThread }
+                val sh = sheet().title("🌐 Letras LRCLIB", "Elige una; se guarda offline y no se vuelve a buscar sola")
+                res.forEach { r ->
+                    val tipo = when { r.instrumental -> "instrumental"; r.synced.isNotBlank() -> "sincronizada"; else -> "texto" }
+                    sh.item("🎤", r.title.ifBlank { track.title },
+                        listOf(r.artist, r.album, if (r.durationSec > 0) formatTime(r.durationSec * 1000L) else "", tipo)
+                            .filter { it.isNotBlank() }.joinToString(" · ")) {
+                        val raw = r.synced.ifBlank { r.plain }
+                        if (raw.isBlank()) toast("Es instrumental, sin letra")
+                        else {
+                            prefs.edit().putString(lyricsKey(track), raw.take(200_000)).apply()
+                            if (overlayUri == track.uri) { overlayUri = null; overlayLines = emptyList(); overlayLastText = "" }
+                            showLyricsDialog(track, raw, "LRCLIB comunidad, guardada offline")
+                        }
+                    }
+                }
+                sh.show()
+            }
+        }.start()
+    }
+    private fun showCloudDashboard() {
+        val providers = CloudProvider.values()
+        val connected = providers.filter { CloudStore.isConnected(this, it) }
+        val offline = listOf("nube-offline", "podcast-offline", "smb-offline")
+            .flatMap { java.io.File(filesDir, it).listFiles()?.toList().orEmpty() }
+            .filter { it.isFile && !it.name.endsWith(".part") }
+        val mb = offline.sumOf { it.length() } / 1024 / 1024
+        val sh = sheet().title("☁ Panel cloud", "${connected.size}/${providers.size} nubes conectadas · ${offline.size} offline · $mb MB")
+        providers.forEach { prov ->
+            val ok = CloudStore.isConnected(this, prov)
+            sh.item(prov.icon, prov.label, if (ok) "Conectado · música, sync y offline" else "No conectado · toca para configurar") {
+                cloudProviderMenu(prov)
+            }
+        }
+        sh.section("Acciones")
+        if (cloudTracks.isNotEmpty()) sh.item("🎵", "Nube visible: $cloudLabel", "${cloudTracks.size} canciones cargadas") { showCloudOffline() }
+        sh.item("⬇", "Offline cloud/SMB/podcast", "${offline.size} archivos · $mb MB") { showCloudOffline() }
+        connected.firstOrNull()?.let { prov ->
+            sh.item("⬆", "Sync listas a ${prov.label}", "Sube listas, favoritos y ajustes") { syncPlaylistsCloud(prov, true) }
+            sh.item("⬇", "Sync listas desde ${prov.label}", "Baja la copia guardada") { syncPlaylistsCloud(prov, false) }
+        }
+        sh.item("🖥", "Servidores propios", "Subsonic, Jellyfin, Plex, SMB/WebDAV") { showMediaServers() }
+        sh.show()
+    }
+    private fun showMezcla144() {
+        val m = musica(); if (m.isEmpty()) { toast("Tu biblioteca todavía está cargando"); return }
+        val counts = store.playCounts(); val fav = store.tracks(PlaylistStore.FAVORITES).map { it.uri }.toSet()
+        val recientes = store.recents().map { it.uri }.toSet()
+        fun score(t: Track): Int = (counts[t.uri] ?: 0) * 3 + (if (t.uri in fav) 25 else 0) +
+            (if (t.uri in recientes) 12 else 0) + (if ((counts[t.uri] ?: 0) == 0) 4 else 0)
+        fun crear(nombre: String, pool: List<Track>) {
+            val orden = pool.distinctBy { it.uri }.sortedByDescending { score(it) }.take(80)
+                .chunked(8).flatMap { it.shuffled() }.take(50)
+            if (orden.isEmpty()) { toast("Sin canciones para esa mezcla"); return }
+            val sh = sheet().title("🎧 $nombre", "${orden.size} canciones · crossfade 6 s")
+            sh.item("▶", "Reproducir mezcla", orden.take(3).joinToString(" · ") { it.title }) {
+                prefs.edit().putInt("crossfade_sec", 6).apply(); applyPlaybackSettings(); playAndOpen(orden, 0)
+            }
+            sh.item("💾", "Guardar como lista", "Queda en tus listas") {
+                val n = store.createImported(nombre, orden, "Mezcla inteligente v1.44")
+                toast(if (n != null) "Lista guardada: $n 🎧" else "No pude guardar la lista")
+            }
+            orden.take(15).forEachIndexed { i, t -> sh.item("🎵", "${i + 1}. ${t.title}", t.artist) { playAndOpen(orden, i) } }
+            sh.show()
+        }
+        val genero = m.filter { it.genre.isNotBlank() }.groupingBy { it.genre }.eachCount().maxByOrNull { it.value }?.key
+        val decada = m.filter { it.year > 0 }.groupingBy { it.year / 10 * 10 }.eachCount().maxByOrNull { it.value }?.key
+        sheet().title("🎧 Mezcla inteligente v1.44", "Local y offline, sin Spotify")
+            .item("⭐", "Favoritos + recientes + top", "Tu núcleo de escucha") { crear("Mezcla núcleo", m) }
+            .item("🔎", "Descubrir olvidadas", "Nunca o poco escuchadas") { crear("Descubrir olvidadas", m.filter { (counts[it.uri] ?: 0) <= 1 }) }
+            .item("🎸", "Género fuerte: ${genero ?: "—"}", "El género con más canciones") {
+                if (genero == null) toast("Sin géneros en etiquetas") else crear("Mezcla $genero", m.filter { it.genre == genero })
+            }
+            .item("💿", "Década fuerte: ${decada?.let { "${it}s" } ?: "—"}", "La década con más canciones") {
+                if (decada == null) toast("Sin años en etiquetas") else crear("Mezcla ${decada}s", m.filter { it.year / 10 * 10 == decada })
+            }
+            .item("🎙", "Pedir DJ por voz", "DJ subida / bajada / estable") { startVoiceControl() }
+            .show()
+    }
+    private fun showStats144() {
+        val m = musica(); val counts = store.playCounts()
+        val byUri = m.associateBy { it.uri }; val played = counts.entries.mapNotNull { (u, n) -> byUri[u]?.let { it to n } }
+        val totalPlays = counts.values.sum(); val never = m.count { (counts[it.uri] ?: 0) == 0 }
+        val fav = store.tracks(PlaylistStore.FAVORITES).size
+        val libraryHours = m.sumOf { it.durationMs } / 3_600_000.0
+        val weightedMin = if (totalPlays > 0) played.sumOf { it.first.durationMs * it.second } / totalPlays / 60_000.0 else 0.0
+        fun top(label: String, key: (Track) -> String): String {
+            val totals = mutableMapOf<String, Int>()
+            played.forEach { (t, n) -> val k = key(t).ifBlank { "Sin dato" }; totals[k] = (totals[k] ?: 0) + n }
+            val best = totals.entries.sortedByDescending { it.value }.take(5)
+            return if (best.isEmpty()) "$label: sin datos" else label + ":\n" + best.joinToString("\n") {
+                "• ${it.key} — ${it.value} (${if (totalPlays > 0) it.value * 100 / totalPlays else 0}%)"
+            }
+        }
+        val months = store.listenByMonth().entries.toList().takeLast(6)
+        val trend = if (months.size >= 2) {
+            val a = months[months.lastIndex - 1].value; val b = months.last().value
+            when { b > a -> "subiendo 📈"; b < a -> "bajando 📉"; else -> "estable" }
+        } else "sin tendencia todavía"
+        val msg = buildString {
+            append("🎵 ${m.size} canciones · ${"%.1f".format(libraryHours)} h de biblioteca\n")
+            append("▶ $totalPlays reproducciones · duración media escuchada ${"%.1f".format(weightedMin)} min\n")
+            append("🆕 Nunca escuchadas: $never (${if (m.isNotEmpty()) never * 100 / m.size else 0}%)\n")
+            append("⭐ Favoritos: $fav (${if (m.isNotEmpty()) fav * 100 / m.size else 0}% de la biblioteca)\n")
+            append("📅 Tendencia mensual: $trend\n")
+            if (months.isNotEmpty()) append(months.joinToString("\n") { "• ${it.key}: ${it.value / 60000} min" }).append("\n")
+            append("\n").append(top("🎸 Géneros", { it.genre })).append("\n\n")
+            append(top("💿 Décadas", { if (it.year > 0) "${it.year / 10 * 10}s" else "Sin año" })).append("\n\n")
+            append(top("📁 Carpetas", { it.folder }))
+            append("\n\nTodo local, sin Spotify ni nube.")
+        }
+        dlg().setTitle("📊 Estadísticas avanzadas").setMessage(msg)
+            .setNeutralButton("Exportar CSV") { _, _ -> exportStats.launch("tu-music-flow-estadisticas.csv") }
+            .setPositiveButton("Cerrar", null).show()
+    }
+    private fun showVisualizadores144() {
+        val modos = listOf("Barras", "Espejo", "Círculo", "Onda", "Puntos que laten", "Apagado",
+            "Espectro degradado", "Anillos", "Onda neón")
+        showChoiceSheet("🌈 Visualizador", "Nuevos: degradado, anillos y neón", modos, prefs.getInt("vis_modo", 0)) { i ->
+            prefs.edit().putInt("vis_modo", i).apply(); applyPlayerStyle(); attachVisualizer(); toast("Visualizador: ${modos[i]} 🌈")
+        }
+    }
+    private fun showAuto144() {
+        dlg().setTitle("🚗 Android Auto completo")
+            .setMessage("En el coche verás: Recientes, Favoritos, Listas, Mezclas (top, descubrir, aleatorio), Canciones, Álbumes, Artistas, Géneros, Carpetas, Décadas y Radio (23 estaciones).\n\nControles: reproducir/pausar, siguiente/anterior, buscar por voz, cola, y acciones favorito, aleatorio y repetir según soporte del coche.\n\nSin Spotify; IPTV no va en Auto por seguridad, solo tus listas en el teléfono.")
+            .setPositiveButton("Entendido", null).show()
+    }
     // ---------- v1.42 Paquete Nuevo ----------
     private fun showPaqueteNuevo() {
         sheet().title("🆕 Paquete Nuevo v1.42", "Sin Spotify · letras offline · IPTV solo tus listas · 23 radios")
@@ -10149,9 +10320,65 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    private fun reconocerMuestra(file: java.io.File) {
+        val token = CloudStore.secret(this, "audd_token").orEmpty()
+        toast("Reconociendo con AudD… 🎙")
+        Thread {
+            val res = OnlineApi.recognize(file, token)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                res.onFailure { dlg().setTitle("🎙 Reconocer").setMessage("No pude reconocer: ${it.message}\n\nEl token de prueba tiene límite diario; puedes pegar tu token gratis de AudD (300/14 días, sin tarjeta) en Reconocer → Token AudD.")
+                    .setPositiveButton("OK", null).show() }
+                res.onSuccess { r ->
+                    if (r == null || r.title.isBlank()) {
+                        dlg().setTitle("🎙 Reconocer").setMessage("No encontré coincidencia. Acerca el teléfono, sube volumen y graba otra muestra de 12 s.")
+                            .setPositiveButton("OK", null).show(); return@onSuccess
+                    }
+                    val linea = "${r.artist} — ${r.title}"
+                    val hist = (listOf(linea) + (prefs.getString("reconocidas_hist", "") ?: "").lines().filter { it.isNotBlank() })
+                        .distinct().take(30)
+                    prefs.edit().putString("reconocidas_hist", hist.joinToString("\n")).apply()
+                    val local = library.firstOrNull {
+                        it.title.equals(r.title, true) && (r.artist.isBlank() || it.artist.contains(r.artist, true) || r.artist.contains(it.artist, true))
+                    } ?: library.firstOrNull { it.title.contains(r.title, true) }
+                    val sh = sheet().title("🎙 ${r.title}", listOf(r.artist, r.album, r.releaseDate, r.timecode).filter { it.isNotBlank() }.joinToString(" · "))
+                    if (local != null) sh.item("▶", "Reproducir en tu biblioteca", "${local.artist} · ${local.album}") {
+                        playAndOpen(listOf(local), 0)
+                    }
+                    sh.item("🔎", "Buscar en tu biblioteca", linea) {
+                        go(Tab.BUSCAR); searchBox.setText(r.title); refresh()
+                    }
+                    if (prefs.getBoolean("letras_comunidad_on", false) && local != null)
+                        sh.item("🎤", "Letra comunidad LRCLIB", "Manual y guardada offline") { buscarLetraComunidad(local) }
+                    sh.item("📋", "Copiar nombre", linea) {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("canción reconocida", linea)); toast("Copiado 📋")
+                    }
+                    if (r.link.isNotBlank()) sh.item("🌐", "Abrir enlace AudD", "Sin Spotify") {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.link))) }
+                            .onFailure { toast("No se pudo abrir el enlace") }
+                    }
+                    sh.show()
+                }
+            }
+        }.start()
+    }
+    private fun pedirTokenAudD() {
+        val input = EditText(this).apply {
+            hint = "Token AudD (vacío = prueba limitada)"; isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        dlg().setTitle("🔑 Token AudD opcional")
+            .setMessage("Sin token usa el de prueba de AudD, con límite diario compartido. Tu token gratis (dashboard.audd.io, 300 en 14 días, sin tarjeta) queda cifrado en este teléfono y nunca va al repo.")
+            .setView(input).setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar cifrado") { _, _ ->
+                CloudStore.putSecret(this, "audd_token", input.text.toString().trim())
+                toast("Token AudD guardado cifrado 🔑"); showReconocer()
+            }.show()
+    }
     private fun showReconocer() {
-        val sh = sheet().title("🎙 Reconocer canción", "Sin tarjeta ni llaves de pago")
-            .item("ℹ", "Servicio gratuito: no disponible", "Los reconocedores piden llave/cuenta; no te pido tarjeta ni contraseña") {}
+        val sh = sheet().title("🎙 Reconocer canción", "AudD · graba 12 s · sin tarjeta · sin Spotify")
+            .item("🔑", "Token AudD opcional", if (CloudStore.secret(this, "audd_token").isNullOrBlank()) "Prueba limitada; pega el tuyo gratis" else "Token propio guardado cifrado") { pedirTokenAudD() }
         if (grabadoraMuestra == null) {
             sh.item("⏺", "Grabar muestra 12 s", "Con micrófono, queda en tu teléfono") {
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -10164,13 +10391,14 @@ class MainActivity : AppCompatActivity() {
         }
         val dir = java.io.File(filesDir, "muestras")
         dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }?.take(10)?.forEach { f ->
-            sh.item("🎙", f.name, "${f.length() / 1024} KB · toca para compartir") {
-                val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.compartir", f)
-                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                    type = "audio/*"; putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }, "Compartir muestra"))
-            }
+            sh.item("🎙", f.name, "${f.length() / 1024} KB · toca para reconocer") { reconocerMuestra(f) }
+        }
+        val hist = (prefs.getString("reconocidas_hist", "") ?: "").lines().filter { it.isNotBlank() }
+        if (hist.isNotEmpty()) {
+            sh.section("Reconocidas")
+            hist.take(10).forEach { h -> sh.item("🎵", h, "Toca para buscar en biblioteca") {
+                go(Tab.BUSCAR); searchBox.setText(h.substringAfter("—").trim()); refresh()
+            } }
         }
         sh.show()
     }
@@ -10195,7 +10423,9 @@ class MainActivity : AppCompatActivity() {
     private fun detenerMuestra() {
         runCatching { grabadoraMuestra?.stop() }; runCatching { grabadoraMuestra?.release() }
         grabadoraMuestra = null
-        toast("Muestra guardada: ${muestraArchivo?.name} 🎙"); showReconocer()
+        val f = muestraArchivo
+        toast("Muestra guardada: ${f?.name} 🎙")
+        if (f != null && f.isFile && f.length() > 0) reconocerMuestra(f) else showReconocer()
     }
 
     private fun showSaludAvanzada() {

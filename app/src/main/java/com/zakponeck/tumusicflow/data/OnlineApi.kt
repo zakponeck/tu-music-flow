@@ -1,19 +1,21 @@
 package com.zakponeck.tumusicflow.data
 
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
 /**
- * Datos y carátulas (MusicBrainz / Cover Art Archive), solo cuando el usuario
- * toca "Buscar datos y carátula en internet". Se envía únicamente título y
- * artista de la canción elegida. Las letras NO se buscan en internet:
- * siguen siendo solo offline/manuales (.lrc local).
+ * Datos opcionales solo por toque explícito: MusicBrainz/Cover Art, letras
+ * comunitarias LRCLIB (desactivadas por defecto en la app y guardadas offline
+ * tras elegirlas) y reconocimiento AudD de una muestra grabada por el usuario.
+ * Nunca se busca letra automáticamente ni se pide metadata de Spotify.
  */
 object OnlineApi {
-    private const val UA = "TuMusicFlow/1.16 (https://github.com/zakponeck/tu-music-flow)"
+    private const val UA = "TuMusicFlow/1.44 (https://github.com/zakponeck/tu-music-flow)"
     private const val MAX_JSON = 2 * 1024 * 1024
     private const val MAX_COVER = 8 * 1024 * 1024
 
@@ -76,5 +78,61 @@ object OnlineApi {
             (bytes.copyOfRange(0, 4).toString(Charsets.US_ASCII) == "RIFF" &&
                 bytes.copyOfRange(8, 12).toString(Charsets.US_ASCII) == "WEBP"))
         return if (esImagen) bytes else null
+    }
+
+    data class CommunityLyrics(val title: String, val artist: String, val album: String,
+        val durationSec: Int, val synced: String, val plain: String, val instrumental: Boolean)
+    /** LRCLIB: solo llamada manual desde la UI; devuelve candidatos, no guarda nada. */
+    fun communityLyrics(title: String, artist: String, durationMs: Long): List<CommunityLyrics> {
+        if (title.isBlank() || artist.isBlank()) return emptyList()
+        val url = "https://lrclib.net/api/search?track_name=${enc(title)}&artist_name=${enc(artist)}"
+        val txt = get(url, MAX_JSON)?.toString(Charsets.UTF_8) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(txt); val target = (durationMs / 1000L).toInt()
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val synced = o.optString("syncedLyrics").take(200_000)
+                val plain = o.optString("plainLyrics").take(200_000)
+                val inst = o.optBoolean("instrumental")
+                if (synced.isBlank() && plain.isBlank() && !inst) null else CommunityLyrics(
+                    o.optString("trackName"), o.optString("artistName"), o.optString("albumName"),
+                    o.optInt("duration"), synced, plain, inst)
+            }.sortedWith(compareBy<CommunityLyrics> { if (it.synced.isBlank()) 1 else 0 }
+                .thenBy { if (target > 0 && it.durationSec > 0) kotlin.math.abs(it.durationSec - target) else 9999 })
+                .take(10)
+        }.getOrDefault(emptyList())
+    }
+
+    data class Recognized(val title: String, val artist: String, val album: String,
+        val releaseDate: String, val link: String, val timecode: String)
+    /** AudD: sube solo la muestra elegida/grabada. Sin metadata Spotify. */
+    fun recognize(file: File, token: String): Result<Recognized?> = runCatching {
+        require(file.isFile && file.length() in 1..10_000_000L) { "Muestra vacía o mayor de 10 MB" }
+        val boundary = "TuMusicFlow" + System.currentTimeMillis()
+        val c = URL("https://api.audd.io/").openConnection() as HttpURLConnection
+        c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 15000; c.readTimeout = 30000
+        c.setRequestProperty("User-Agent", UA)
+        c.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+        try {
+            c.outputStream.use { out ->
+                fun field(name: String, value: String) {
+                    out.write("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n".toByteArray())
+                }
+                field("api_token", token.ifBlank { "test" }); field("return", "musicbrainz")
+                out.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"muestra.m4a\"\r\nContent-Type: audio/mp4\r\n\r\n".toByteArray())
+                file.inputStream().use { it.copyTo(out) }
+                out.write("\r\n--$boundary--\r\n".toByteArray())
+            }
+            val stream = if (c.responseCode in 200..299) c.inputStream else c.errorStream
+            val txt = stream?.bufferedReader()?.use { it.readText().take(MAX_JSON) }.orEmpty()
+            val obj = JSONObject(txt)
+            if (obj.optString("status") != "success") {
+                val err = obj.optJSONObject("error")
+                error(err?.optString("error_message")?.ifBlank { null } ?: "AudD respondió HTTP ${c.responseCode}")
+            }
+            val r = obj.optJSONObject("result") ?: return@runCatching null
+            Recognized(r.optString("title"), r.optString("artist"), r.optString("album"),
+                r.optString("release_date"), r.optString("song_link"), r.optString("timecode"))
+        } finally { c.disconnect() }
     }
 }

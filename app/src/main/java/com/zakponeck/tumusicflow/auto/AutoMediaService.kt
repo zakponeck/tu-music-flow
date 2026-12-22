@@ -14,7 +14,7 @@ import com.zakponeck.tumusicflow.data.Track
 import com.zakponeck.tumusicflow.player.PlayerController
 import java.util.concurrent.Executors
 
-/** Android Auto: canciones, álbumes, artistas, géneros, carpetas y radio. Sin Spotify. */
+/** Android Auto completo: listas, mezclas, décadas, biblioteca y radio. Sin Spotify/IPTV. */
 class AutoMediaService : MediaBrowserServiceCompat() {
     private lateinit var session: MediaSessionCompat
     private val executor = Executors.newSingleThreadExecutor()
@@ -40,7 +40,7 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                         loadAll()
                         val found = (songs + radios).filter {
                             q.isBlank() || sinAcentos(it.title).contains(q) ||
-                                sinAcentos(it.artist).contains(q) || sinAcentos(it.album).contains(q)
+                                sinAcentos(it.artist).contains(q) || sinAcentos(it.album).contains(q) || sinAcentos(it.genre).contains(q) || sinAcentos(it.folder).contains(q)
                         }
                         if (found.isNotEmpty()) {
                             android.os.Handler(mainLooper).post {
@@ -51,6 +51,19 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                     } }
                 }
                 override fun onStop() { if (PlayerController.isPlaying) PlayerController.toggle(); updateState() }
+                override fun onCustomAction(action: String?, extras: Bundle?) {
+                    when (action) {
+                        ACTION_FAVORITE -> PlayerController.current?.let { track ->
+                            val store = com.zakponeck.tumusicflow.data.PlaylistStore(this@AutoMediaService)
+                            if (store.isFavorite(track)) store.removeFrom(
+                                com.zakponeck.tumusicflow.data.PlaylistStore.FAVORITES, track.uri)
+                            else store.addFavorite(track)
+                        }
+                        ACTION_SHUFFLE -> PlayerController.shuffle = !PlayerController.shuffle
+                        ACTION_REPEAT -> PlayerController.cycleRepeat()
+                    }
+                    updateState()
+                }
                 override fun onSkipToQueueItem(id: Long) {
                     com.zakponeck.tumusicflow.core.PlaybackMath
                         .queueIndex(id, PlayerController.queue.size)
@@ -85,7 +98,10 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                     items += browsable(ARTISTS, "Artistas", "Por artista")
                     items += browsable(GENRES, "Géneros", "Por género")
                     items += browsable(FOLDERS, "Carpetas", "Por carpeta")
-                    items += browsable(RADIOS, "Radio", "Estaciones incluidas")
+                    items += browsable(PLAYLISTS, "Listas", "Favoritos y tus listas")
+                    items += browsable(MIXES, "Mezclas", "Top, descubrir y aleatorio")
+                    items += browsable(DECADES, "Décadas", "Por década")
+                    items += browsable(RADIOS, "Radio", "23 estaciones incluidas")
                 }
                 parentId == SONGS -> { loadAll(); songs.take(500).forEach { items += playable("song:" + it.uri, it) } }
                 parentId == RECENT -> {
@@ -98,6 +114,32 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                         .take(500).forEach { items += playable("song:" + it.uri, it) }
                 }
                 parentId == RADIOS -> { loadAll(); radios.forEach { items += playable("radio:" + it.uri, it) } }
+                parentId == PLAYLISTS -> {
+                    val store = com.zakponeck.tumusicflow.data.PlaylistStore(this)
+                    store.names().take(100).forEach { name ->
+                        items += browsable("playlist:" + Uri.encode(name), name, "${store.tracks(name).size} canciones",
+                            store.tracks(name).firstOrNull())
+                    }
+                }
+                parentId.startsWith("playlist:") -> {
+                    val name = Uri.decode(parentId.removePrefix("playlist:"))
+                    com.zakponeck.tumusicflow.data.PlaylistStore(this).tracks(name).take(500)
+                        .forEach { items += playable("song:" + it.uri, it) }
+                }
+                parentId == MIXES -> {
+                    items += playable("mix:top", Track(id="mix:top", title="Mezcla top", artist="Más escuchadas", uri="mix:top"))
+                    items += playable("mix:discover", Track(id="mix:discover", title="Descubrir olvidadas", artist="Poco escuchadas", uri="mix:discover"))
+                    items += playable("mix:shuffle", Track(id="mix:shuffle", title="Aleatorio total", artist="Toda tu biblioteca", uri="mix:shuffle"))
+                    items += playable("mix:favorites", Track(id="mix:favorites", title="Favoritos mezclados", artist="Tus favoritos", uri="mix:favorites"))
+                }
+                parentId == DECADES -> {
+                    loadAll(); songs.filter { it.year > 0 }.groupingBy { it.year / 10 * 10 }.eachCount()
+                        .toSortedMap().forEach { (d, n) -> items += browsable("decade:$d", "${d}s", "$n canciones") }
+                }
+                parentId.startsWith("decade:") -> {
+                    loadAll(); val d = parentId.removePrefix("decade:").toIntOrNull() ?: 0
+                    songs.filter { it.year / 10 * 10 == d }.take(500).forEach { items += playable("song:" + it.uri, it) }
+                }
                 parentId in listOf(ALBUMS, ARTISTS, GENRES, FOLDERS) -> {
                     loadAll()
                     groupValues(parentId).take(300).forEach { (value, count, cover) ->
@@ -153,6 +195,20 @@ class AutoMediaService : MediaBrowserServiceCompat() {
     private fun playMediaId(mediaId: String) {
         runCatching { executor.execute {
             loadAll()
+            if (mediaId.startsWith("mix:")) {
+                val store = com.zakponeck.tumusicflow.data.PlaylistStore(this)
+                val counts = store.playCounts()
+                val list = when (mediaId) {
+                    "mix:top" -> songs.sortedByDescending { counts[it.uri] ?: 0 }.take(100)
+                    "mix:discover" -> songs.filter { (counts[it.uri] ?: 0) <= 1 }.shuffled().take(100)
+                    "mix:favorites" -> store.tracks(com.zakponeck.tumusicflow.data.PlaylistStore.FAVORITES).shuffled()
+                    else -> songs.shuffled().take(200)
+                }
+                if (list.isNotEmpty()) android.os.Handler(mainLooper).post {
+                    PlayerController.playQueue(this, list, 0); updateState()
+                }
+                return@execute
+            }
             val uri = mediaId.substringAfter(':', "")
             val store = com.zakponeck.tumusicflow.data.PlaylistStore(this)
             val track = (songs + radios).firstOrNull { it.uri == uri }
@@ -213,6 +269,9 @@ class AutoMediaService : MediaBrowserServiceCompat() {
                         PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH or
                         PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM or PlaybackStateCompat.ACTION_STOP
                 )
+                .addCustomAction(ACTION_FAVORITE, "Favorito", android.R.drawable.btn_star_big_on)
+                .addCustomAction(ACTION_SHUFFLE, "Aleatorio", android.R.drawable.ic_menu_sort_by_size)
+                .addCustomAction(ACTION_REPEAT, "Repetir", android.R.drawable.ic_menu_revert)
                 .setState(
                     if (PlayerController.isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
                     PlayerController.positionMs.toLong(),
@@ -252,5 +311,11 @@ class AutoMediaService : MediaBrowserServiceCompat() {
         private const val ARTISTS = "artists"
         private const val GENRES = "genres"
         private const val FOLDERS = "folders"
+        private const val PLAYLISTS = "playlists"
+        private const val MIXES = "mixes"
+        private const val DECADES = "decades"
+        private const val ACTION_FAVORITE = "com.zakponeck.tumusicflow.FAVORITE"
+        private const val ACTION_SHUFFLE = "com.zakponeck.tumusicflow.SHUFFLE"
+        private const val ACTION_REPEAT = "com.zakponeck.tumusicflow.REPEAT"
     }
 }

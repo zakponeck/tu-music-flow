@@ -26,9 +26,9 @@ class VisualizerView @JvmOverloads constructor(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#4FC3F7") }
     private val rect = RectF()
     private val path = android.graphics.Path()
-    /** 0 barras, 1 espejo, 2 círculo, 3 onda, 4 puntos, 5 apagado. */
+    /** 0 barras, 1 espejo, 2 círculo, 3 onda, 4 puntos, 5 apagado, 6 degradado, 7 anillos, 8 neón. */
     var mode: Int = 0
-        set(value) { val v = value.coerceIn(0, 5); if (field != v) { field = v; invalidate() } }
+        set(value) { val v = value.coerceIn(0, 8); if (field != v) { field = v; invalidate() } }
     /** Animación suave mientras suena, aunque no haya permiso de visualizador. */
     var playing: Boolean = false
     private var phase: Float = 0f
@@ -125,6 +125,30 @@ class VisualizerView @JvmOverloads constructor(
                     val r = (3f + level(b) * h * 0.22f).coerceAtMost(slot * 0.45f)
                     canvas.drawCircle(b * slot + slot / 2, h / 2, r, paint)
                 }
+            }
+            6 -> { // espectro degradado con picos
+                val slot=w/BARS; val barW=slot*0.66f
+                for(b in 0 until BARS){ val lv=level(b); val barH=(h*lv).coerceAtLeast(4f); val x=b*slot+(slot-barW)/2
+                    paint.color=android.graphics.Color.HSVToColor(floatArrayOf(190f+130f*b/BARS,0.75f,0.55f+0.45f*lv))
+                    rect.set(x,h-barH,x+barW,h); canvas.drawRoundRect(rect,barW/2,barW/2,paint)
+                    canvas.drawCircle(x+barW/2,(h-barH-5f).coerceAtLeast(3f),3f,paint) }
+                paint.color=accentColor
+            }
+            7 -> { // anillos que laten por bandas
+                val cx=w/2; val cy=h/2; paint.style=Paint.Style.STROKE; paint.strokeCap=Paint.Cap.ROUND
+                for(ring in 0 until 5){ val from=ring*BARS/5; val to=(ring+1)*BARS/5
+                    val avg=(from until to).map{level(it)}.average().toFloat()
+                    paint.strokeWidth=4f+avg*8f; paint.alpha=90+ring*35
+                    val radius=minOf(w,h)*(0.10f+ring*0.085f+avg*0.035f)
+                    canvas.drawCircle(cx,cy,radius,paint) }
+                paint.alpha=255; paint.style=Paint.Style.FILL
+            }
+            8 -> { // onda neón doble
+                paint.style=Paint.Style.STROKE; paint.strokeCap=Paint.Cap.ROUND
+                for(pass in 0..1){ paint.strokeWidth=if(pass==0)11f else 4f; paint.alpha=if(pass==0)55 else 255
+                    path.reset(); for(b in 0 until BARS){ val x=w*b/(BARS-1); val y=h/2-(level(b)-0.35f)*h*0.95f
+                        if(b==0)path.moveTo(x,y)else path.lineTo(x,y) }; canvas.drawPath(path,paint) }
+                paint.alpha=255; paint.style=Paint.Style.FILL
             }
             else -> {
                 val slot = w / BARS; val barW = slot * 0.62f

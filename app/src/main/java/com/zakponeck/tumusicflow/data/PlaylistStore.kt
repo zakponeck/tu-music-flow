@@ -460,7 +460,7 @@ fun recents(): List<Track> {
                         "estilo_biblioteca", "inicio_estilo" -> v.coerceIn(0, 3)
                         "vol_limite" -> v.coerceIn(0, 100)
                         "alarma_fundido_s" -> v.coerceIn(0, 120)
-                        "vis_modo" -> v.coerceIn(0, 5)
+                        "vis_modo" -> v.coerceIn(0, 8)
                         "portada_overlay_intensidad" -> v.coerceIn(0, 2)
                         "icon_size" -> v.coerceIn(24, 96)
                         "crossfade_sec", "sleep_fade_sec" -> v.coerceIn(0, 120)
