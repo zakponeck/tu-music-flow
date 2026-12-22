@@ -255,8 +255,8 @@ object PlayerController {
         if (isPlaying && t != null && t.uri == abUri && abA >= 0 && abB > abA) {
             val hastaB = abB - positionMs
             val esperaAb = when {
-                hastaB <= 1_000 -> 250L
-                else -> minOf(5_000L, (hastaB - 1_000).coerceAtLeast(250L))
+                hastaB <= 1_000L -> 250L
+                else -> minOf(5_000L, (hastaB - 1_000L).coerceAtLeast(250L))
             }
             espera = minOf(espera, esperaAb)
         }
