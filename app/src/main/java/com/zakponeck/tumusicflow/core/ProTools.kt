@@ -44,10 +44,10 @@ object ProTools {
 
     /** Capítulos Podcasting 2.0 JSON sin depender de org.json en pruebas. */
     fun parseChaptersJson(json: String): List<Pair<Long, String>> =
-        Regex("\"startTime\"\s*:\s*([0-9]+(?:\.[0-9]+)?)[^}]*?\"title\"\s*:\s*\"((?:\\.|[^\"])*)\"")
+        Regex("\\u0022startTime\\u0022\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)[^}]*?\\u0022title\\u0022\\s*:\\s*\\u0022((?:\\\\.|[^\\u0022])*)\\u0022")
             .findAll(json).mapNotNull {
                 val sec = it.groupValues[1].toDoubleOrNull() ?: return@mapNotNull null
-                val title = it.groupValues[2].replace("\"", """).replace("\\", "\").trim()
+                val title = it.groupValues[2].replace("\"", """).trim()
                 if (sec < 0 || sec > 86400) null else (sec * 1000).toLong() to title.ifBlank { "Capítulo" }
             }.distinctBy { it.first }.sortedBy { it.first }.take(200).toList()
 
