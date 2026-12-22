@@ -369,6 +369,7 @@ class SheetMenu(
         val sw = SwitchCompat(context).apply {
             // La fila ya anuncia título y estado; el interruptor no se duplica.
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            minimumHeight = dp(48); minimumWidth = dp(48)
             isChecked = checked
             thumbTintList = ColorStateList(states, intArrayOf(cAccent, cSoft))
             trackTintList = ColorStateList(states, intArrayOf(withAlpha(cAccent, 0x66), withAlpha(cSoft, 0x44)))

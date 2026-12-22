@@ -31,10 +31,14 @@ class VisualizerView @JvmOverloads constructor(
         set(value) { val v = value.coerceIn(0, 8); if (field != v) { field = v; invalidate() } }
     /** Animación suave mientras suena, aunque no haya permiso de visualizador. */
     var playing: Boolean = false
+        set(value) { if (field != value) { field = value; invalidate() } }
     private var phase: Float = 0f
+    // Color guardado aparte: el modo degradado pinta cada barra con su propio
+    // color y antes el acento se perdía (quedaba el último color del degradado).
+    private var accent: Int = paint.color
     var accentColor: Int
-        get() = paint.color
-        set(value) { if (paint.color != value) { paint.color = value; invalidate() } }
+        get() = accent
+        set(value) { if (accent != value) { accent = value; paint.color = value; invalidate() } }
 
     fun attach(session: Int) {
         if (session == 0 || session == sessionId && visualizer != null) return
@@ -82,7 +86,10 @@ class VisualizerView @JvmOverloads constructor(
         val w = width.toFloat(); val h = height.toFloat()
         if (w <= 0 || h <= 0) return
         if (mode == 5) return
-        if (playing) { phase += 0.18f; postInvalidateDelayed(50) }
+        paint.color = accent
+        // Batería: con visualizador real el redibujo lo marca el FFT; el
+        // temporizador de 50 ms solo hace falta en la animación de respaldo.
+        if (playing && visualizer == null) { phase += 0.18f; postInvalidateDelayed(50) }
         fun level(b: Int) = if (visualizer != null) bars[b]
             else if (playing) 0.35f + 0.30f * kotlin.math.sin(phase + b * 0.55f)
             else 0.10f + 0.05f * kotlin.math.sin(b * 0.9f)
@@ -132,7 +139,7 @@ class VisualizerView @JvmOverloads constructor(
                     paint.color=android.graphics.Color.HSVToColor(floatArrayOf(190f+130f*b/BARS,0.75f,0.55f+0.45f*lv))
                     rect.set(x,h-barH,x+barW,h); canvas.drawRoundRect(rect,barW/2,barW/2,paint)
                     canvas.drawCircle(x+barW/2,(h-barH-5f).coerceAtLeast(3f),3f,paint) }
-                paint.color=accentColor
+                paint.color=accent
             }
             7 -> { // anillos que laten por bandas
                 val cx=w/2; val cy=h/2; paint.style=Paint.Style.STROKE; paint.strokeCap=Paint.Cap.ROUND

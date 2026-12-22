@@ -32,6 +32,10 @@ class Eq10View(context: Context, private var cAccent: Int, private var cText: In
     private val value = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cText; textSize = 11f * d; textAlign = Paint.Align.CENTER }
 
     private val padT = 18 * d; private val padB = 22 * d; private val padX = 14 * d
+    // Degradado cacheado: antes se creaba uno nuevo en cada redibujo (arrastre).
+    private var fillShader: LinearGradient? = null
+    private var fillShaderKey: Long = 0L
+    init { contentDescription = "Ecualizador de 10 bandas, arrastra cada punto para ajustar" }
     private fun colX(i: Int) = padX + (width - 2 * padX) * (i + 0.5f) / 10f
     private fun gainY(g: Float): Float {
         val h = height - padT - padB
@@ -92,7 +96,12 @@ class Eq10View(context: Context, private var cAccent: Int, private var cText: In
             if (k == 0) { path.moveTo(x, y); area.moveTo(x, gainY(0f)); area.lineTo(x, y) } else { path.lineTo(x, y); area.lineTo(x, y) }
         }
         area.lineTo(right, gainY(0f)); area.close()
-        fill.shader = LinearGradient(0f, padT, 0f, height - padB, (cAccent and 0x00FFFFFF) or 0x55000000, (cAccent and 0x00FFFFFF) or 0x08000000, Shader.TileMode.CLAMP)
+        val key = (height.toLong() shl 32) or (cAccent.toLong() and 0xFFFFFFFFL)
+        if (fillShader == null || key != fillShaderKey) {
+            fillShaderKey = key
+            fillShader = LinearGradient(0f, padT, 0f, height - padB, (cAccent and 0x00FFFFFF) or 0x55000000, (cAccent and 0x00FFFFFF) or 0x08000000, Shader.TileMode.CLAMP)
+        }
+        fill.shader = fillShader
         c.drawPath(area, fill)
         c.drawPath(path, curve)
         for (i in 0 until 10) {

@@ -9348,6 +9348,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showV113Menu() {
         sheet().title("✨ Novedades", "Todo sin Spotify · letras solo offline")
+            .item("✨", "Pulido v1.44.1", "Visualizador y portada con menos batería, color correcto") {
+                dlg().setTitle("✨ Pulido v1.44.1")
+                    .setMessage("• El visualizador degradado ya no pierde tu color de acento al cambiar de estilo.\n• Con visualizador real ya no hay doble redibujo: menos batería y movimiento más fluido.\n• La animación sobre la portada va a unos 30 fps, suficiente y más ligera.\n• Ecualizador de 10 bandas con menos trabajo al arrastrar y descripción accesible.\n• Interruptores de las hojas con zona tocable de 48 dp.\n\nSin Spotify, letras offline/manuales, IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")
+                    .setPositiveButton("Entendido", null).show()
+            }
             .item("🌍", "Compatibilidad v1.43.0", "Universal: teléfono, tablet, TV y foldable · créditos en Ajustes") {
                 dlg().setTitle("🌍 Compatibilidad v1.43.0")
                     .setMessage("• Un solo APK universal: sin código nativo, sirve en ARM y x86, teléfono, tablet, TV y foldable, horizontal o vertical.\n• Ya no se filtra en equipos sin micrófono (el visualizador es opcional).\n• Idioma por app en Android 13+ (español, inglés, portugués, polaco y francés).\n• Con poca memoria, la app suelta portadas cacheadas en vez de que Android la cierre y corte la música.\n• 👑 Créditos de zakponeck visibles al pie de Ajustes.\n\nSin Spotify, letras solo offline, IPTV solo con tus listas y 23 radios.")

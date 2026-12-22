@@ -139,6 +139,8 @@ class CoverOverlayView @JvmOverloads constructor(
             }
         }
         paint.alpha = 255
-        if (playing && visibility == VISIBLE) postInvalidateOnAnimation()
+        // ~30 fps basta para partículas/ondas y gasta menos batería que
+        // redibujar a cada vsync (60/90/120 Hz según el teléfono).
+        if (playing && visibility == VISIBLE) postInvalidateDelayed(33)
     }
 }
