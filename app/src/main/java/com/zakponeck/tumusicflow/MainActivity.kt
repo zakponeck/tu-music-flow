@@ -10059,7 +10059,7 @@ class MainActivity : AppCompatActivity() {
                 val nombres = store.names().ifEmpty { listOf(PlaylistStore.FAVORITES) }
                 showChoiceSheet("✈ Lista a enviar", null, nombres, -1) { i ->
                     iniciarSender(nombres[i])
-                    prefs.edit().putString("sender_historial",(prefs.getString("sender_historial","")+"\nEnvío $nombreLista ${java.text.SimpleDateFormat("dd/MM HH:mm",java.util.Locale.US).format(java.util.Date())}").takeLast(2000)).apply(); toast("Sender activo: $ip:${senderServer?.localPort} · PIN $senderPin ✈")
+                    prefs.edit().putString("sender_historial",(prefs.getString("sender_historial","")+"\nEnvío ${nombres[i]} ${java.text.SimpleDateFormat("dd/MM HH:mm",java.util.Locale.US).format(java.util.Date())}").takeLast(2000)).apply(); toast("Sender activo: $ip:${senderServer?.localPort} · PIN $senderPin ✈")
                     showSender()
                 }
             }
