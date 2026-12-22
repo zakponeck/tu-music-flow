@@ -11,8 +11,8 @@ android {
         applicationId = "com.zakponeck.tumusicflow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 81
-        versionName = "1.42.0"
+        versionCode = 82
+        versionName = "1.43.0"
     }
 
     // Dos sabores, mismo applicationId: normal (Cast + Drive con GMS, el de
@@ -57,6 +57,34 @@ android {
                 "proguard-rules.pro"
             )
         }
+    }
+    // Universal: sin codigo nativo propio ni .so de dependencias hoy; si
+    // alguna dependencia trae .so manana, va sin comprimir y alineado a
+    // pagina (16 KB) en vez de extraerse, y sin splits por ABI: un solo
+    // APK sirve para ARM/x86, telefono, tablet, TV y foldable.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+        resources {
+            excludes += setOf(
+                "META-INF/*.version",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+            )
+        }
+    }
+    // Sin bloque de dependencias incrustado: APK un poco mas ligero.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+    buildFeatures {
+        buildConfig = false
+        aidl = false
+        renderScript = false
+        shaders = false
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

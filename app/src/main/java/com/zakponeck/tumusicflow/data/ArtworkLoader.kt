@@ -56,6 +56,28 @@ object ArtworkLoader {
         synchronized(folderCover) { folderCover.clear(); folderCoverLoaded = false }
     }
 
+    /**
+     * Presion de memoria del sistema: nivel moderado suelta la mitad de la
+     * cache (las menos usadas), nivel critico la vacia. Sin esto, en
+     * telefonos/TV con poca RAM Android mata el proceso y corta la musica.
+     */
+    fun trim(level: Int) {
+        // Ojo: los niveles no son una escala unica (RUNNING_* 5-15,
+        // UI_HIDDEN 20, BACKGROUND/MODERATE/COMPLETE 40/60/80).
+        when {
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ->
+                clearCache()
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
+                cache.trimToSize(cache.maxSize() / 2)
+                albumCache.trimToSize(albumCache.maxSize() / 2)
+                misses.trimToSize(misses.maxSize() / 2)
+            }
+        }
+    }
+
     /** Borra solo portadas en memoria; no toca listas ni ajustes. */
     fun clearCache() {
         cache.evictAll(); albumCache.evictAll(); misses.evictAll()

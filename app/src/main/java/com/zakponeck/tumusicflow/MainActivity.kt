@@ -900,6 +900,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.ajAlmacenamiento).setOnClickListener { showStorage() }
         findViewById<Button>(R.id.ajCopia).setOnClickListener { showBackup() }
         findViewById<Button>(R.id.ajAcerca).setOnClickListener { showAbout() }
+        // Creditos visibles al pie de Ajustes (zakponeck); tocar abre Acerca de.
+        findViewById<View>(R.id.ajCreditos)?.setOnClickListener { showAbout() }
         findViewById<Button>(R.id.btnPersonalizarInicio).setOnClickListener { showHomeCustomize() }
         findViewById<Button>(R.id.btnAjustes).setOnClickListener { showMainMenu() }
         findViewById<androidx.mediarouter.app.MediaRouteButton>(R.id.btnCast)?.let { btn ->
@@ -1153,6 +1155,16 @@ class MainActivity : AppCompatActivity() {
                 PackageManager.PERMISSION_GRANTED ||
              ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) ==
                 PackageManager.PERMISSION_GRANTED)) loadLibrary()
+    }
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Presion de memoria (multitarea, foldable, TV con poca RAM): soltar
+        // portadas cacheadas en vez de que Android mate la app y la musica.
+        ArtworkLoader.trim(level)
+    }
+    override fun onLowMemory() {
+        super.onLowMemory()
+        ArtworkLoader.clearCache()
     }
     override fun onPause() {
         mainHandler.removeCallbacks(recargaRunnable)
@@ -3953,7 +3965,7 @@ class MainActivity : AppCompatActivity() {
         val suaves = setOf(R.id.resumen, R.id.ahoraArtista, R.id.ahoraDatos,
             R.id.grandeArtista, R.id.grandeDatos, R.id.grandeTiempoActual,
             R.id.grandeTiempoTotal, R.id.eqEstado, R.id.eqReverbEtiqueta,
-            R.id.eqVolumenEtiqueta, R.id.eqVelocidadEtiqueta, R.id.eqTonoEtiqueta)
+            R.id.eqVolumenEtiqueta, R.id.eqVelocidadEtiqueta, R.id.eqTonoEtiqueta, R.id.ajCreditos)
         fun walk(v: View) {
             when (v) {
                 is Button -> if (v.id != View.NO_ID) {
@@ -9324,6 +9336,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showV113Menu() {
         sheet().title("✨ Novedades", "Todo sin Spotify · letras solo offline")
+            .item("🌍", "Compatibilidad v1.43.0", "Universal: teléfono, tablet, TV y foldable · créditos en Ajustes") {
+                dlg().setTitle("🌍 Compatibilidad v1.43.0")
+                    .setMessage("• Un solo APK universal: sin código nativo, sirve en ARM y x86, teléfono, tablet, TV y foldable, horizontal o vertical.\n• Ya no se filtra en equipos sin micrófono (el visualizador es opcional).\n• Idioma por app en Android 13+ (español, inglés, portugués, polaco y francés).\n• Con poca memoria, la app suelta portadas cacheadas en vez de que Android la cierre y corte la música.\n• 👑 Créditos de zakponeck visibles al pie de Ajustes.\n\nSin Spotify, letras solo offline, IPTV solo con tus listas y 23 radios.")
+                    .setPositiveButton("Entendido", null).show()
+            }
             .item("✨", "Pulido v1.41.3", "48 dp reales, texto completo, rotación y fluidez") {
                 dlg().setTitle("✨ Pulido v1.41.3")
                     .setMessage("• Chips de búsqueda/EQ/ajustes y sliders con zona tocable de 48 dp.\n• Tarjetas de inicio más altas: título y subtítulo ya no se cortan a una línea.\n• Hojas y reproductor se reajustan al girar sin tapar controles ni salirse por el cutout.\n• Biblioteca y portadas con menos redibujos al hacer scroll.\n\nSin Spotify, letras solo offline e IPTV solo con tus listas.")
