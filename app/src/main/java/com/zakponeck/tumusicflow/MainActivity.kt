@@ -1440,7 +1440,10 @@ class MainActivity : AppCompatActivity() {
         val metrics = resources.displayMetrics
         val landscape = metrics.widthPixels > metrics.heightPixels
         val panelH = if (::panelGrande.isInitialized && panelGrande.height > 0) panelGrande.height else metrics.heightPixels
-        val byWidth = metrics.widthPixels - dp(28)
+        // Ancho real ya sin insets/cutout: en horizontal la portada no se
+        // sale por el lado de la cámara ni queda cortada al girar.
+        val panelW = if (::panelGrande.isInitialized && panelGrande.width > 0) panelGrande.width else metrics.widthPixels
+        val byWidth = (panelW - dp(32)).coerceAtLeast(dp(140))
         // Alto fijo aprox: cabecera, visualizador, títulos, progreso, controles y acciones.
         val fixed = dp(if (landscape) 332 else 374)
         val byHeight = panelH - fixed
@@ -1766,7 +1769,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun videoHeightForRatio(): Int {
-        val width = resources.displayMetrics.widthPixels - dp(36)
+        val panelW = if (::panelGrande.isInitialized && panelGrande.width > 0) panelGrande.width
+            else resources.displayMetrics.widthPixels
+        val width = (panelW - dp(32)).coerceAtLeast(dp(160))
         val track = PlayerController.current
         val ratio = when (prefs.getString("video_ratio", "ORIGINAL")) {
             "16:9" -> 16f / 9f
@@ -3141,7 +3146,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         val btn = Button(this).apply {
-            textSize = 12f; maxLines = 1; isSingleLine = true
+            textSize = 12f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; minWidth = dp(48); setPadding(dp(12), dp(4), dp(12), dp(4))
             setBackgroundResource(R.drawable.bg_chip)
         }
         fun paintBtn() {
@@ -3155,7 +3160,7 @@ class MainActivity : AppCompatActivity() {
         val head = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
             addView(titulo, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(btn, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
+            addView(btn, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
         }
         box.addView(head)
         val vista = com.zakponeck.tumusicflow.ui.Eq10View(this, p.accent, p.text, p.soft)
@@ -3186,8 +3191,8 @@ class MainActivity : AppCompatActivity() {
         val fila = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
         for ((nombre, curva) in eqPresetsPropios) {
             val chip = Button(this).apply {
-                text = nombre; textSize = 13f; maxLines = 1; isSingleLine = true
-                layoutParams = android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { marginEnd = dp(8) }
+                text = nombre; textSize = 13f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; minWidth = dp(48); setPadding(dp(12), dp(4), dp(12), dp(4))
+                layoutParams = android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(8) }
                 setBackgroundResource(R.drawable.bg_chip)
                 setOnClickListener {
                     preset = nombre; on = true; paintBtn(); paintChips()
@@ -3204,6 +3209,7 @@ class MainActivity : AppCompatActivity() {
         fun paintPre() { etiqueta.text = "Preamp: %+.1f dB".format(java.util.Locale.US, pre) }
         paintPre()
         val barra = SeekBar(this).apply {
+            minHeight = dp(48)
             max = 240; progress = ((pre + 12f) * 10).toInt()
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
@@ -3220,7 +3226,8 @@ class MainActivity : AppCompatActivity() {
             setTextColor(p.soft); textSize = 12f
             fun t() { text = if (Eq10.protect) "🛡 Protección contra distorsión: activada (toca para cambiar)" else "🛡 Protección contra distorsión: apagada (toca para cambiar)" }
             t()
-            setPadding(0, dp(6), 0, dp(6))
+            minHeight = dp(48); gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(8), dp(4), dp(8))
             setOnClickListener {
                 Eq10.setProtect(!Eq10.protect); prefs.edit().putBoolean("eq10_protect", Eq10.protect).apply()
                 t()
@@ -3240,6 +3247,7 @@ class MainActivity : AppCompatActivity() {
         }
         paintBalance()
         val balanceBarra = SeekBar(this).apply {
+            minHeight = dp(48)
             max = 200; progress = ((balance + 1f) * 100).toInt().coerceIn(0, 200)
             contentDescription = "Balance izquierda derecha"
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -3256,7 +3264,7 @@ class MainActivity : AppCompatActivity() {
             })
         }
         val balanceCentro = Button(this).apply {
-            text = "Centro"; textSize = 12f; maxLines = 1; isSingleLine = true
+            text = "Centro"; textSize = 12f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; minWidth = dp(48); setPadding(dp(12), dp(4), dp(12), dp(4))
             setBackgroundResource(R.drawable.bg_chip)
             backgroundTintList = ColorStateList.valueOf(p.surface); setTextColor(p.text)
             setOnClickListener {
@@ -3270,7 +3278,7 @@ class MainActivity : AppCompatActivity() {
             addView(TextView(this@MainActivity).apply { text = "L"; setTextColor(p.soft); textSize = 12f })
             addView(balanceBarra, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(TextView(this@MainActivity).apply { text = "R"; setTextColor(p.soft); textSize = 12f })
-            addView(balanceCentro, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginStart = dp(8) })
+            addView(balanceCentro, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginStart = dp(8) })
         }
         box.addView(balanceEtiqueta, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
         box.addView(balanceFila)
@@ -3320,9 +3328,9 @@ class MainActivity : AppCompatActivity() {
         presetsBox.removeAllViews()
         for ((nombre, _) in eqPresetsPropios) {
             val chip = Button(this).apply {
-                text = nombre; textSize = 13f; maxLines = 1; isSingleLine = true
+                text = nombre; textSize = 13f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; minWidth = dp(48); setPadding(dp(12), dp(4), dp(12), dp(4))
                 layoutParams = android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)
                 ).apply { marginEnd = dp(8) }
                 setBackgroundResource(R.drawable.bg_chip)
                 val activo = prefs.getString("eq_own_preset", null) == nombre &&
@@ -3353,7 +3361,7 @@ class MainActivity : AppCompatActivity() {
                 val etiqueta = TextView(this).apply {
                     text = if (freqHz >= 1000) "${freqHz / 1000}k" else "$freqHz"
                     setTextColor(p.soft); textSize = 12f
-                    layoutParams = android.widget.LinearLayout.LayoutParams(dp(44),
+                    layoutParams = android.widget.LinearLayout.LayoutParams(dp(48),
                         android.widget.LinearLayout.LayoutParams.WRAP_CONTENT)
                 }
                 val valor = TextView(this).apply {
@@ -3363,6 +3371,7 @@ class MainActivity : AppCompatActivity() {
                     text = "%.1f dB".format(eq.getBandLevel(band.toShort()) / 100.0)
                 }
                 val seekBar = SeekBar(this).apply {
+                    minHeight = dp(48)
                     this.max = max - min
                     progress = eq.getBandLevel(band.toShort()).toInt() - min
                     layoutParams = android.widget.LinearLayout.LayoutParams(0,
@@ -3410,9 +3419,9 @@ class MainActivity : AppCompatActivity() {
 
         // ---- Más efectos al reproducir: reverb, loudness, velocidad, tono, visualizador ----
         fun chip(texto: String, activo: Boolean, onClick: () -> Unit) = Button(this).apply {
-            text = texto; textSize = 13f; maxLines = 1; isSingleLine = true
+            text = texto; textSize = 13f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; minWidth = dp(48); setPadding(dp(12), dp(4), dp(12), dp(4))
             layoutParams = android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)
             ).apply { marginEnd = dp(8) }
             setBackgroundResource(R.drawable.bg_chip)
             backgroundTintList = null
@@ -4301,8 +4310,17 @@ class MainActivity : AppCompatActivity() {
             fun walk(v: View) {
                 when (v) {
                     is EditText -> { v.setTextColor(p.text); v.setHintTextColor(p.soft); v.minHeight = dp(52) }
-                    is TextView -> if (v !is Button) {
+                    is Button -> {
+                        v.minHeight = dp(48); v.minWidth = dp(48)
+                        if (!v.isSingleLine && v.maxLines < 2) {
+                            v.maxLines = 2; v.ellipsize = android.text.TextUtils.TruncateAt.END
+                        }
+                    }
+                    is SeekBar -> v.minHeight = dp(48)
+                    is android.widget.CompoundButton -> v.minHeight = dp(48)
+                    is TextView -> {
                         v.setTextColor(p.text); v.setLineSpacing(0f, 1.18f)
+                        if (v.isClickable && v.minHeight < dp(48)) v.minHeight = dp(48)
                     }
                 }
                 if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
@@ -4368,10 +4386,10 @@ class MainActivity : AppCompatActivity() {
         val estiloInicio = prefs.getInt("inicio_estilo", 0).coerceIn(0, 3)
         fun card(title: String, sub: String, track: Track?, onClick: () -> Unit) {
             val (ancho, alto, imgAlto, pad, tituloSp) = when (estiloInicio) {
-                1 -> listOf(88, 112, 64, 4, 11)      // Compacto
-                2 -> listOf(140, 184, 128, 8, 13)    // Tarjetas grandes
-                3 -> listOf(104, 128, 76, 2, 12)     // Minimalista
-                else -> listOf(112, 148, 92, 6, 12)   // Hoja clásica
+                1 -> listOf(88, 136, 64, 4, 11)      // Compacto
+                2 -> listOf(140, 208, 128, 8, 13)    // Tarjetas grandes
+                3 -> listOf(104, 140, 76, 2, 12)     // Minimalista
+                else -> listOf(112, 172, 92, 6, 12)   // Hoja clásica
             }
             val col = android.widget.LinearLayout(this).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
@@ -4398,8 +4416,8 @@ class MainActivity : AppCompatActivity() {
             }
             ArtworkLoader.load(this, track, img, 288)
             col.addView(img)
-            col.addView(TextView(this).apply { text = title; setTextColor(p.text); textSize = tituloSp.toFloat(); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-            if (estiloInicio != 3) col.addView(TextView(this).apply { text = sub; setTextColor(p.soft); textSize = 11f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            col.addView(TextView(this).apply { text = title; setTextColor(p.text); textSize = tituloSp.toFloat(); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.08f) })
+            if (estiloInicio != 3) col.addView(TextView(this).apply { text = sub; setTextColor(p.soft); textSize = 11f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.08f) })
             box.addView(col)
         }
         if (prefs.getBoolean("inicio_continuar", true)) {
@@ -4486,8 +4504,8 @@ class MainActivity : AppCompatActivity() {
         filtros.removeAllViews()
         listOf("Todo", "Pistas", "Álbumes", "Artistas", "Géneros", "Radios", "Videos").forEach { f ->
             filtros.addView(Button(this).apply {
-                text = f; isSingleLine = true; textSize = 12f
-                layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(44)).apply { marginEnd = dp(Diseno.ESPACIO_S) }
+                text = f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; minWidth = dp(48); setPadding(dp(12), dp(4), dp(12), dp(4)); textSize = 12f
+                layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(Diseno.ESPACIO_S) }
                 backgroundTintList = null
                 background = if (f == searchFilter) GradientDrawable().apply {
                     cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(p.accent)
@@ -4500,8 +4518,8 @@ class MainActivity : AppCompatActivity() {
         rec.removeAllViews()
         recentSearches().forEach { q ->
             rec.addView(Button(this).apply {
-                text = "🕘 $q"; isSingleLine = true; textSize = 12f
-                layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(44)).apply { marginEnd = dp(Diseno.ESPACIO_S) }
+                text = "🕘 $q"; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; minWidth = dp(48); setPadding(dp(12), dp(4), dp(12), dp(4)); textSize = 12f
+                layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(Diseno.ESPACIO_S) }
                 backgroundTintList = ColorStateList.valueOf(p.surface); setTextColor(p.soft)
                 setOnClickListener { searchBox.setText(q); searchBox.setSelection(q.length); refresh() }
             })
@@ -4838,8 +4856,8 @@ class MainActivity : AppCompatActivity() {
             listOf("Todo", "Apariencia", "Interfaz", "Reproductor", "Sonido", "Biblioteca", "Datos", "App")
                 .forEach { cat ->
                     chips.addView(Button(this).apply {
-                        text = cat; textSize = 12f; isSingleLine = true
-                        layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(44))
+                        text = cat; textSize = 12f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; minWidth = dp(48); setPadding(dp(12), dp(4), dp(12), dp(4))
+                        layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(48))
                             .apply { marginEnd = dp(Diseno.ESPACIO_S) }
                         backgroundTintList = null
                         background = if (cat == categoria) GradientDrawable().apply {
@@ -4911,8 +4929,8 @@ class MainActivity : AppCompatActivity() {
             chips.removeAllViews()
             pages.forEach { name ->
                 chips.addView(Button(this).apply {
-                    text = name; textSize = 12f; isSingleLine = true
-                    layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(44)).apply { marginEnd = dp(Diseno.ESPACIO_S) }
+                    text = name; textSize = 12f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; minWidth = dp(48); setPadding(dp(12), dp(4), dp(12), dp(4))
+                    layoutParams = android.widget.LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(Diseno.ESPACIO_S) }
                     backgroundTintList = null
                     background = if (name == page) GradientDrawable().apply {
                         cornerRadius = dp(Diseno.RADIO_CHIP).toFloat(); setColor(p.accent)
@@ -5716,7 +5734,7 @@ class MainActivity : AppCompatActivity() {
             backgroundTintList = android.content.res.ColorStateList.valueOf(p.surface); setTextColor(p.text)
             setOnClickListener { accion() }
             layoutParams = android.widget.LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)).apply { topMargin = dp(8) }
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(8) }
         }
         col.addView(boton("1 · Autorizar en last.fm") {
             if (!guardarCampos()) return@boton
@@ -8206,7 +8224,7 @@ class MainActivity : AppCompatActivity() {
             val title = TextView(this).apply { setTextColor(p.text); textSize = 14f; setTypeface(typeface, Typeface.BOLD) }
             fun paint() { title.text = "Banda ${i+1} · ${band.freq.toInt()} Hz · Q ${"%.2f".format(band.q)} · ${"%+.1f".format(band.gainDb)} dB · ${tipos[band.type.coerceIn(0,2)]}" }
             paint(); col.addView(title)
-            val typeBtn = Button(this).apply { text = "Tipo: ${tipos[band.type.coerceIn(0,2)]}"; textSize = 12f }
+            val typeBtn = Button(this).apply { text = "Tipo: ${tipos[band.type.coerceIn(0,2)]}"; textSize = 12f; minHeight = dp(48); minWidth = dp(48); maxLines = 2 }
             typeBtn.setOnClickListener {
                 band = band.copy(type = (band.type + 1) % 3); bands[i] = band
                 typeBtn.text = "Tipo: ${tipos[band.type.coerceIn(0,2)]}"; paint(); saveParametric(bands)
@@ -8215,6 +8233,7 @@ class MainActivity : AppCompatActivity() {
             fun slider(label: String, max: Int, progress: Int, onChange: (Int) -> Unit) {
                 col.addView(TextView(this).apply { text = label; setTextColor(p.soft); textSize = 12f })
                 col.addView(SeekBar(this).apply {
+                    minHeight = dp(48)
                     this.max = max; this.progress = progress
                     setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                         override fun onProgressChanged(sb: SeekBar?, v: Int, fromUser: Boolean) {
@@ -9195,7 +9214,7 @@ class MainActivity : AppCompatActivity() {
         val row2 = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
         fun btn(parent: android.widget.LinearLayout, label: String, action: () -> Unit) {
             parent.addView(Button(this).apply {
-                text = label; setOnClickListener { action() }
+                text = label; minHeight = dp(48); maxLines = 2; setOnClickListener { action() }
                 layoutParams = android.widget.LinearLayout.LayoutParams(0,
                     android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
@@ -9303,6 +9322,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showV113Menu() {
         sheet().title("✨ Novedades", "Todo sin Spotify · letras solo offline")
+            .item("✨", "Pulido v1.41.3", "48 dp reales, texto completo, rotación y fluidez") {
+                dlg().setTitle("✨ Pulido v1.41.3")
+                    .setMessage("• Chips de búsqueda/EQ/ajustes y sliders con zona tocable de 48 dp.\n• Tarjetas de inicio más altas: título y subtítulo ya no se cortan a una línea.\n• Hojas y reproductor se reajustan al girar sin tapar controles ni salirse por el cutout.\n• Biblioteca y portadas con menos redibujos al hacer scroll.\n\nSin Spotify, letras solo offline e IPTV solo con tus listas.")
+                    .setPositiveButton("Entendido", null).show()
+            }
             .item("✨", "Pulido v1.38.8", "Toques más grandes, búsqueda sin resultados clara, menús con respuesta táctil") {
                 dlg().setTitle("✨ Pulido v1.38.8")
                     .setMessage("• Botones del reproductor grande y «Personalizar inicio» con zona tocable de 48 dp o más.\n• Si una búsqueda no encuentra nada, ahora lo dice y cómo borrarla (mantén presionado el buscador).\n• Menús y hojas: respuesta táctil visible, asa para cerrar fácil de tocar y estado activado/desactivado claro.\n• Listas IPTV/radio con atributos entre comillas simples ya no cortan el título del canal.\n• Letra offline en texto plano conserva [Coro] y [Verso].\n\nSin Spotify, letras solo offline e IPTV solo con tus listas.")
@@ -10523,6 +10547,12 @@ class MainActivity : AppCompatActivity() {
         var ultimoDato: String? = null
         var ultimoActual: Int? = null
         var ultimaDescripcion: String? = null
+        var ultimoColorTitulo: Int? = null
+        var ultimoColorSuave: Int? = null
+        var ultimaFuenteTitulo: Typeface? = null
+        var ultimaFuenteSub: Typeface? = null
+        var ultimaVisibilidadPortada: Int? = null
+        var ultimoSeleccionado: Boolean? = null
         val titulo: TextView = view.findViewById(R.id.itemTitulo)
         val subtitulo: TextView = view.findViewById(R.id.itemSubtitulo)
         val dato: TextView = view.findViewById(R.id.itemDato)
@@ -10606,9 +10636,20 @@ class MainActivity : AppCompatActivity() {
             if (holder.ultimoSubtitulo != row.subtitle) {
                 holder.ultimoSubtitulo = row.subtitle; holder.subtitulo.text = row.subtitle
             }
-            holder.titulo.setTextColor(if (esActual) p.accent else p.text)
-            holder.titulo.typeface = if (esActual) cachedTypefaceActual else cachedTypefaceTitulo
-            holder.subtitulo.setTextColor(p.soft); holder.subtitulo.typeface = cachedTypefaceSub
+            val colorTitulo = if (esActual) p.accent else p.text
+            if (holder.ultimoColorTitulo != colorTitulo) {
+                holder.ultimoColorTitulo = colorTitulo; holder.titulo.setTextColor(colorTitulo)
+            }
+            val fuenteTitulo = if (esActual) cachedTypefaceActual else cachedTypefaceTitulo
+            if (holder.ultimaFuenteTitulo !== fuenteTitulo) {
+                holder.ultimaFuenteTitulo = fuenteTitulo; holder.titulo.typeface = fuenteTitulo
+            }
+            if (holder.ultimoColorSuave != p.soft) {
+                holder.ultimoColorSuave = p.soft; holder.subtitulo.setTextColor(p.soft)
+            }
+            if (holder.ultimaFuenteSub !== cachedTypefaceSub) {
+                holder.ultimaFuenteSub = cachedTypefaceSub; holder.subtitulo.typeface = cachedTypefaceSub
+            }
             val esGrupo = state.tab == Tab.CATEGORIAS && state.category?.grouped == true &&
                 state.categoryValue == null
             val dato = when {
@@ -10618,7 +10659,8 @@ class MainActivity : AppCompatActivity() {
                 else -> row.datoText
             }
             if (holder.ultimoDato != dato) { holder.ultimoDato = dato; holder.dato.text = dato }
-            holder.dato.setTextColor(if (esActual) p.accent else p.soft)
+            val colorDato = if (esActual) p.accent else p.soft
+            if (holder.dato.currentTextColor != colorDato) holder.dato.setTextColor(colorDato)
             val claveActual = if (esActual) p.accent else 0
             if (holder.ultimoActual != claveActual) {
                 holder.ultimoActual = claveActual
@@ -10626,8 +10668,11 @@ class MainActivity : AppCompatActivity() {
                     p.accent, dp(Diseno.RADIO_TARJETA).toFloat(), dp(1)) else null
             }
             val estiloBib = cachedEstiloBib
-            holder.portada.visibility =
-                if (cachedPortadas && estiloBib != 3) View.VISIBLE else View.GONE
+            val visibilidadPortada = if (cachedPortadas && estiloBib != 3) View.VISIBLE else View.GONE
+            if (holder.ultimaVisibilidadPortada != visibilidadPortada) {
+                holder.ultimaVisibilidadPortada = visibilidadPortada
+                holder.portada.visibility = visibilidadPortada
+            }
             val coverDp = when (estiloBib) { 1 -> 38; 2 -> 76; else -> 54 }
             val coverPx = dp(coverDp)
             if (holder.portada.layoutParams.width != coverPx || holder.portada.layoutParams.height != coverPx) {
@@ -10647,7 +10692,9 @@ class MainActivity : AppCompatActivity() {
             }
             // TalkBack lee la fila como una sola descripción clara (con estado
             // si es la que suena), no título/subtítulo/dato por separado.
-            view.isSelected = esActual
+            if (holder.ultimoSeleccionado != esActual) {
+                holder.ultimoSeleccionado = esActual; view.isSelected = esActual
+            }
             val descripcion = buildString {
                 append(row.title)
                 if (row.subtitle.isNotBlank()) append(". ").append(row.subtitle)

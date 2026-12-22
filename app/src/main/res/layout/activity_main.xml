@@ -17,7 +17,7 @@
             android:layout_width="48dp" android:layout_height="48dp"
             android:contentDescription="Enviar a Chromecast"/>
         <Button android:id="@+id/btnAjustes" style="?android:attr/buttonStyleSmall"
-            android:layout_width="92dp" android:layout_height="48dp" android:minWidth="92dp" android:paddingStart="8dp" android:paddingEnd="8dp" android:maxLines="1" android:singleLine="true" android:textSize="14sp" android:background="@drawable/bg_chip" android:text="☰ Menú"/>
+            android:layout_width="92dp" android:layout_height="wrap_content" android:minHeight="48dp" android:minWidth="92dp" android:paddingStart="8dp" android:paddingEnd="8dp" android:paddingTop="4dp" android:paddingBottom="4dp" android:maxLines="2" android:ellipsize="end" android:textSize="14sp" android:background="@drawable/bg_chip" android:text="☰ Menú"/>
     </LinearLayout>
 
 
@@ -101,7 +101,7 @@
                 <TextView android:id="@+id/ahoraArtista" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:ellipsize="end" android:maxLines="2" android:lineSpacingMultiplier="1.05" android:textColor="@color/texto_suave" android:textSize="13sp"/>
                 <TextView android:id="@+id/ahoraDatos" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:ellipsize="end" android:maxLines="1" android:textColor="@color/texto_suave" android:textSize="12sp"/>
+                    android:ellipsize="end" android:maxLines="2" android:lineSpacingMultiplier="1.08" android:textColor="@color/texto_suave" android:textSize="12sp"/>
             </LinearLayout>
             <Button android:id="@+id/btnPlay" android:layout_width="56dp" android:layout_height="56dp"
                 android:background="@drawable/bg_circular" android:text="▶" android:textColor="#FFFFFF" android:textSize="22sp"
@@ -147,7 +147,7 @@
                 <TextView android:id="@+id/ayudaVideo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|center_horizontal"
                     android:layout_marginBottom="8dp" android:background="@drawable/bg_panel" android:paddingStart="10dp" android:paddingEnd="10dp"
                     android:paddingTop="4dp" android:paddingBottom="4dp" android:text="☀ izquierda · 🔊 derecha · doble toque ±10 s · desliza para buscar"
-                    android:textColor="#E8ECF8" android:textSize="11sp"/>
+                    android:textColor="#E8ECF8" android:textSize="11sp" android:maxLines="2" android:ellipsize="end" android:gravity="center"/>
             </FrameLayout>
             <LinearLayout android:id="@+id/filaVideoOpciones" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="8dp" android:orientation="horizontal" android:visibility="gone">
@@ -220,7 +220,7 @@
                     <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
                         android:text="🎚 Efectos Tu Music Flow" android:textColor="@color/texto" android:textSize="17sp" android:textStyle="bold"/>
                     <Button android:id="@+id/btnEqOnOff" style="?android:attr/buttonStyleSmall"
-                        android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:maxLines="1" android:singleLine="true" android:text="Activado"/>
+                        android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:minWidth="48dp" android:maxLines="2" android:ellipsize="end" android:text="Activado"/>
                 </LinearLayout>
                 <TextView android:id="@+id/eqEstado" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:layout_marginTop="4dp" android:textColor="@color/texto_suave" android:textSize="12sp"/>
@@ -234,10 +234,10 @@
                     android:layout_marginTop="10dp" android:orientation="vertical"/>
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
                     android:text="🔊 Graves extra (BassBoost)" android:textColor="@color/texto" android:textSize="13sp"/>
-                <SeekBar android:id="@+id/eqGraves" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="1000"/>
+                <SeekBar android:id="@+id/eqGraves" android:layout_width="match_parent" android:layout_height="48dp" android:minHeight="48dp" android:max="1000"/>
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:text="🎧 Espacial (Virtualizer)" android:textColor="@color/texto" android:textSize="13sp"/>
-                <SeekBar android:id="@+id/eqEspacial" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="1000"/>
+                <SeekBar android:id="@+id/eqEspacial" android:layout_width="match_parent" android:layout_height="48dp" android:minHeight="48dp" android:max="1000"/>
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
                     android:text="🏛 Reverberación (ambiente)" android:textColor="@color/texto" android:textSize="13sp"/>
                 <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -246,16 +246,16 @@
                 </HorizontalScrollView>
                 <TextView android:id="@+id/eqReverbEtiqueta" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
                     android:text="🏛 Cantidad de reverberación: 50%" android:textColor="@color/texto" android:textSize="13sp"/>
-                <SeekBar android:id="@+id/eqReverbCantidad" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="100"/>
+                <SeekBar android:id="@+id/eqReverbCantidad" android:layout_width="match_parent" android:layout_height="48dp" android:minHeight="48dp" android:max="100"/>
                 <TextView android:id="@+id/eqVolumenEtiqueta" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
                     android:text="🔊 Volumen extra (loudness)" android:textColor="@color/texto" android:textSize="13sp"/>
-                <SeekBar android:id="@+id/eqVolumen" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="30"/>
+                <SeekBar android:id="@+id/eqVolumen" android:layout_width="match_parent" android:layout_height="48dp" android:minHeight="48dp" android:max="30"/>
                 <TextView android:id="@+id/eqVelocidadEtiqueta" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
                     android:text="⏩ Velocidad" android:textColor="@color/texto" android:textSize="13sp"/>
-                <SeekBar android:id="@+id/eqVelocidad" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="150"/>
+                <SeekBar android:id="@+id/eqVelocidad" android:layout_width="match_parent" android:layout_height="48dp" android:minHeight="48dp" android:max="150"/>
                 <TextView android:id="@+id/eqTonoEtiqueta" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
                     android:text="🎼 Tono (pitch)" android:textColor="@color/texto" android:textSize="13sp"/>
-                <SeekBar android:id="@+id/eqTono" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="100"/>
+                <SeekBar android:id="@+id/eqTono" android:layout_width="match_parent" android:layout_height="48dp" android:minHeight="48dp" android:max="100"/>
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
                     android:text="📊 Visualizador" android:textColor="@color/texto" android:textSize="13sp"/>
                 <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"

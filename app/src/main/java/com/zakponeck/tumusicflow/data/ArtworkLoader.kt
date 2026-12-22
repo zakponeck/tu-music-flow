@@ -85,11 +85,15 @@ object ArtworkLoader {
         // Bucket de tamano: lista y reproductor comparten decodificacion cercana.
         val bucket = when { sizePx <= 160 -> 160; sizePx <= 320 -> 320; else -> 640 }
         val key = track.uri + "@" + bucket
-        if (view.tag == key && cache.get(key) != null) return
+        if (view.tag == key && (cache.get(key) != null || misses.get(key) == true)) return
+        val mismaVista = view.tag == key
         view.tag = key
         cache.get(key)?.let { view.setImageBitmap(it); return }
-        view.setImageResource(R.drawable.ic_portada)
-        if (misses.get(key) == true) return
+        if (misses.get(key) == true) {
+            if (!mismaVista) view.setImageResource(R.drawable.ic_portada)
+            return
+        }
+        if (!mismaVista) view.setImageResource(R.drawable.ic_portada)
         synchronized(waiters) {
             val existing = waiters[key]
             if (existing != null) {

@@ -380,8 +380,13 @@ class SheetMenu(
         return this
     }
 
-    private class MaxHeightScroll(context: Context, private val maxPx: Int) : ScrollView(context) {
+    private class MaxHeightScroll(context: Context) : ScrollView(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            // Alto máximo según orientación actual: si Brandon gira con la
+            // hoja abierta, no conserva el alto de vertical ni se sale.
+            val metrics = context.resources.displayMetrics
+            val fraccion = if (metrics.widthPixels > metrics.heightPixels) 0.92f else 0.78f
+            val maxPx = (metrics.heightPixels * fraccion).toInt()
             super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxPx, MeasureSpec.AT_MOST))
         }
     }
@@ -424,9 +429,7 @@ class SheetMenu(
             }
         })
         root.addView(asaZona)
-        val metrics = context.resources.displayMetrics
-        val fraccion = if (metrics.widthPixels > metrics.heightPixels) 0.92f else 0.78f
-        val scroll = MaxHeightScroll(context, (metrics.heightPixels * fraccion).toInt()).apply {
+        val scroll = MaxHeightScroll(context).apply {
             isVerticalScrollBarEnabled = false
             isScrollbarFadingEnabled = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
