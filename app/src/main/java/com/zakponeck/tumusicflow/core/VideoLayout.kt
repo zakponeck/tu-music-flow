@@ -8,4 +8,11 @@ object VideoLayout {
         val safeMax = maxPx.coerceAtLeast(safeMin)
         return (widthPx.coerceAtLeast(1) / safeRatio).toInt().coerceIn(safeMin, safeMax)
     }
+
+    /** Ciclo del botón en pantalla completa: ajustar → recortar → estirar. */
+    fun nextMode(current: String?): String = when (current) {
+        "AJUSTAR" -> "LLENAR"
+        "LLENAR" -> "ESTIRAR"
+        else -> "AJUSTAR"
+    }
 }

@@ -102,6 +102,13 @@ class ParsersYReglasTest {
         assertTrue(VideoLayout.height(0, Float.NaN, 450, 0) >= 450)
     }
 
+    @Test fun fullscreenModosCiclo() {
+        assertEquals("LLENAR", VideoLayout.nextMode("AJUSTAR"))
+        assertEquals("ESTIRAR", VideoLayout.nextMode("LLENAR"))
+        assertEquals("AJUSTAR", VideoLayout.nextMode("ESTIRAR"))
+        assertEquals("AJUSTAR", VideoLayout.nextMode(null))
+    }
+
     @Test fun estadisticasTopEstable() {
         val tracks = listOf(track("1"), track("2"), track("3"))
         assertEquals(listOf("2", "1"), ReglasYEstadisticas.masEscuchadas(tracks, mapOf("1" to 3, "2" to 9, "3" to 0)).map { it.uri })

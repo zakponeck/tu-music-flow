@@ -28,6 +28,7 @@ import android.text.SpannableString
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -36,6 +37,7 @@ import android.widget.BaseAdapter
 import android.widget.CheckBox
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.ListView
@@ -51,6 +53,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
@@ -225,6 +228,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var marcoVideo: View
     private lateinit var indicadorVideo: TextView
     private lateinit var filaVideoOpciones: View
+    private lateinit var ayudaVideo: View
+    private lateinit var controlesFullscreen: View
+    private lateinit var tituloFullscreen: TextView
+    private lateinit var btnPlayFullscreen: Button
+    private lateinit var btnModoFullscreen: Button
+    private var marcoPadrePrevio: ViewGroup? = null
+    private var marcoIndicePrevio = -1
+    private var marcoParamsPrevios: ViewGroup.LayoutParams? = null
+    private val ocultarControlesFullscreen = Runnable {
+        if (pantallaCompleta && ::controlesFullscreen.isInitialized) {
+            controlesFullscreen.animate().alpha(0f).setDuration(220)
+                .withEndAction { if (pantallaCompleta) controlesFullscreen.visibility = View.GONE }.start()
+        }
+    }
     private lateinit var visualizador: VisualizerView
     private lateinit var marcoPortada: View
     private lateinit var portadaOverlay: com.zakponeck.tumusicflow.ui.CoverOverlayView
@@ -846,6 +863,8 @@ class MainActivity : AppCompatActivity() {
         btnRepeatGrande = findViewById(R.id.btnRepetirGrande); btnFavoritoGrande = findViewById(R.id.btnFavoritoGrande); grandeVideo = findViewById(R.id.grandeVideo)
         marcoVideo = findViewById(R.id.marcoVideo); indicadorVideo = findViewById(R.id.indicadorVideo)
         filaVideoOpciones = findViewById(R.id.filaVideoOpciones); visualizador = findViewById(R.id.visualizador)
+        ayudaVideo = findViewById(R.id.ayudaVideo)
+        setupFullscreenControls()
         setupVideoGestures()
         setupPlayerGestures()
         radio = mergedRadio()
@@ -1098,6 +1117,12 @@ class MainActivity : AppCompatActivity() {
         if (::root.isInitialized) {
             ViewCompat.requestApplyInsets(root)
             root.post {
+                if (pantallaCompleta) {
+                    root.setPadding(0, 0, 0, 0)
+                    marcoVideo.layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    applyImmersive(force = true)
+                }
                 fitFullPlayer()
                 if (::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE) {
                     updatePlayerUi()
@@ -1368,17 +1393,37 @@ class MainActivity : AppCompatActivity() {
      * barra de estado; deslizar desde el borde las muestra temporalmente.
      * Ajuste "mantener barras visibles" lo apaga.
      */
-    private fun applyImmersive() {
-        if (prefs.getBoolean("barras_siempre_visibles", false)) { showSystemBars(); return }
+    private fun applyImmersive(force: Boolean = false) {
+        if (!force && prefs.getBoolean("barras_siempre_visibles", false)) { showSystemBars(); return }
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        if (force) { window.statusBarColor = Color.BLACK; window.navigationBarColor = Color.BLACK }
         val controller = WindowInsetsControllerCompat(window, root)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
+        ViewCompat.requestApplyInsets(root)
     }
     private fun showSystemBars() {
         val controller = WindowInsetsControllerCompat(window, root)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         controller.show(WindowInsetsCompat.Type.systemBars())
+        if (!pantallaCompleta) {
+            if (Build.VERSION.SDK_INT >= 28) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+            }
+            if (::root.isInitialized) {
+                val p = palette(); window.statusBarColor = p.bg; window.navigationBarColor = p.bg
+            }
+        }
         ViewCompat.requestApplyInsets(root)
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1386,7 +1431,7 @@ class MainActivity : AppCompatActivity() {
         // Al volver (notificación, diálogo de permiso) reaplica inmersivo sin
         // tapar controles: los insets de root dejan el espacio de las barras.
         if (hasFocus && ::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE) {
-            fitFullPlayer(); applyImmersive()
+            fitFullPlayer(); applyImmersive(pantallaCompleta)
         }
     }
     /** Portada adaptable: aprovecha el alto libre para que no quede hueco abajo. */
@@ -1441,8 +1486,8 @@ class MainActivity : AppCompatActivity() {
     /** Atrás por niveles: reproductor grande → grupo → categorías → lista. */
     private fun closeFullPlayer() {
         aplicarPantallaEncendida(false)
-        showSystemBars()
         if (pantallaCompleta) toggleFullscreen()
+        showSystemBars()
         brilloOriginal?.let { window.attributes = window.attributes.apply { screenBrightness = it } }
         brilloOriginal = null
         if (::grandeVideo.isInitialized) grandeVideo.player = null
@@ -1453,24 +1498,168 @@ class MainActivity : AppCompatActivity() {
                 panelGrande.scaleX = 1f; panelGrande.scaleY = 1f
             }.start()
     }
-    private fun toggleFullscreen() {
-        pantallaCompleta = !pantallaCompleta
-        val controller = WindowInsetsControllerCompat(window, root)
-        if (pantallaCompleta) {
-            applyImmersive()
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            marcoVideo.layoutParams = marcoVideo.layoutParams.apply {
-                height = (resources.displayMetrics.heightPixels * 0.72f).toInt()
+    private fun botonFullscreen(texto: String, descripcion: String, accion: () -> Unit): Button =
+        Button(this).apply {
+            text = texto; contentDescription = descripcion
+            setTextColor(Color.WHITE); textSize = 15f; minWidth = dp(56); minHeight = dp(56)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat(); setColor(0x99000000.toInt())
             }
+            setOnClickListener { accion(); mostrarControlesFullscreen() }
+        }
+
+    private fun setupFullscreenControls() {
+        val marco = marcoVideo as FrameLayout
+        tituloFullscreen = TextView(this).apply {
+            tag = "fullscreen"; setTextColor(Color.WHITE); textSize = 17f; maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setShadowLayer(6f, 0f, 2f, Color.BLACK)
+        }
+        btnPlayFullscreen = botonFullscreen("⏸", "Pausar") {
+            PlayerController.toggle(); actualizarControlesFullscreen()
+        }
+        btnModoFullscreen = botonFullscreen("Ajustar", "Cambiar ajuste de pantalla") {
+            val siguiente = VideoLayout.nextMode(prefs.getString("video_modo", "AJUSTAR"))
+            prefs.edit().putString("video_modo", siguiente).apply()
+            applyVideoScreenMode(); actualizarControlesFullscreen()
+            showVideoIndicator(when (siguiente) {
+                "LLENAR" -> "Llenar / recortar"; "ESTIRAR" -> "Estirar"; else -> "Ajustar"
+            })
+        }
+        val arriba = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(botonFullscreen("⌄", "Salir de pantalla completa") { toggleFullscreen() })
+            addView(tituloFullscreen, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(12); marginEnd = dp(12)
+            })
+            addView(botonFullscreen("🪟 PiP", "Ventana flotante") { enterVideoPip() })
+        }
+        val abajo = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            addView(botonFullscreen("⏮", "Canal o video anterior") { PlayerController.previous() })
+            addView(btnPlayFullscreen, LinearLayout.LayoutParams(dp(72), dp(64)).apply {
+                marginStart = dp(14); marginEnd = dp(14)
+            })
+            addView(botonFullscreen("⏭", "Canal o video siguiente") { PlayerController.next() })
+            addView(btnModoFullscreen, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(56)).apply { marginStart = dp(14) })
+        }
+        controlesFullscreen = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            isClickable = false; isFocusable = false
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+            addView(arriba, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(1, 0, 1f))
+            addView(abajo, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(controlesFullscreen) { v, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
+                WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(dp(16) + safe.left, dp(12) + safe.top,
+                dp(16) + safe.right, dp(16) + safe.bottom)
+            insets
+        }
+        marco.addView(controlesFullscreen, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    private fun actualizarControlesFullscreen() {
+        if (!::controlesFullscreen.isInitialized) return
+        tituloFullscreen.text = PlayerController.current?.title.orEmpty()
+        btnPlayFullscreen.text = if (PlayerController.isPlaying) "⏸" else "▶"
+        btnPlayFullscreen.contentDescription = if (PlayerController.isPlaying) "Pausar" else "Reproducir"
+        btnModoFullscreen.text = when (prefs.getString("video_modo", "AJUSTAR")) {
+            "LLENAR" -> "Recortar"; "ESTIRAR" -> "Estirar"; else -> "Ajustar"
+        }
+    }
+
+    private fun mostrarControlesFullscreen() {
+        if (!pantallaCompleta || !::controlesFullscreen.isInitialized) return
+        actualizarControlesFullscreen()
+        mainHandler.removeCallbacks(ocultarControlesFullscreen)
+        controlesFullscreen.animate().cancel()
+        controlesFullscreen.visibility = View.VISIBLE; controlesFullscreen.alpha = 1f
+        mainHandler.postDelayed(ocultarControlesFullscreen, 3_000L)
+    }
+
+    private fun alternarControlesFullscreen() {
+        if (::controlesFullscreen.isInitialized &&
+            controlesFullscreen.visibility == View.VISIBLE && controlesFullscreen.alpha > 0.5f) {
+            mainHandler.removeCallbacks(ocultarControlesFullscreen)
+            controlesFullscreen.visibility = View.GONE
+        } else mostrarControlesFullscreen()
+    }
+
+    private fun enterVideoPip() {
+        if (Build.VERSION.SDK_INT < 26 || PlayerController.current?.isVideo != true) {
+            toast("Reproduce un video primero 🎬"); return
+        }
+        if (::controlesFullscreen.isInitialized) controlesFullscreen.visibility = View.GONE
+        val exo = PlayerController.exoPlayer
+        val track = PlayerController.current
+        val w = exo?.videoSize?.width?.takeIf { it > 0 } ?: track?.width?.takeIf { it > 0 } ?: 16
+        val h = exo?.videoSize?.height?.takeIf { it > 0 } ?: track?.height?.takeIf { it > 0 } ?: 9
+        val ratio = (w.toFloat() / h.toFloat()).coerceIn(0.42f, 2.39f)
+        runCatching {
+            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(android.util.Rational((ratio * 1000).toInt(), 1000)).build())
+        }.onFailure { toast("PiP no disponible en este teléfono") }
+    }
+
+    private fun toggleFullscreen() {
+        if (!pantallaCompleta && PlayerController.current?.isVideo != true) {
+            // Música: inmersivo horizontal sin mover el marco de video oculto.
+            pantallaCompleta = true
+            applyImmersive(force = true)
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            ViewCompat.requestApplyInsets(root)
+            return
+        }
+        pantallaCompleta = !pantallaCompleta
+        if (pantallaCompleta) {
+            if (panelGrande.visibility != View.VISIBLE) openFullPlayer()
+            val padre = marcoVideo.parent as? ViewGroup
+            if (padre != null && padre !== root) {
+                marcoPadrePrevio = padre
+                marcoIndicePrevio = padre.indexOfChild(marcoVideo)
+                marcoParamsPrevios = marcoVideo.layoutParams
+                padre.removeView(marcoVideo)
+                (root as ViewGroup).addView(marcoVideo, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            } else {
+                marcoVideo.layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+            marcoVideo.visibility = View.VISIBLE
+            marcoVideo.setBackgroundColor(Color.BLACK)
+            if (::ayudaVideo.isInitialized) ayudaVideo.visibility = View.GONE
+            root.setPadding(0, 0, 0, 0)
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            applyImmersive(force = true)
+            mostrarControlesFullscreen()
         } else {
-            // Al salir de pantalla completa de video se queda el inmersivo del
-            // reproductor grande (si el ajuste no pide barras siempre visibles).
+            mainHandler.removeCallbacks(ocultarControlesFullscreen)
+            if (::controlesFullscreen.isInitialized) controlesFullscreen.visibility = View.GONE
+            if (::ayudaVideo.isInitialized) ayudaVideo.visibility = View.VISIBLE
+            val padreActual = marcoVideo.parent as? ViewGroup
+            val destino = marcoPadrePrevio ?: ((panelGrande as? ViewGroup)?.getChildAt(0) as? ViewGroup)
+            if (padreActual != null && destino != null && padreActual !== destino) {
+                padreActual.removeView(marcoVideo)
+                val indice = marcoIndicePrevio.coerceIn(0, destino.childCount)
+                destino.addView(marcoVideo, indice)
+            }
+            marcoVideo.layoutParams = (marcoParamsPrevios as? LinearLayout.LayoutParams)?.apply {
+                width = ViewGroup.LayoutParams.MATCH_PARENT; height = videoHeightForRatio(); topMargin = dp(14)
+            } ?: LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, videoHeightForRatio()).apply { topMargin = dp(14) }
+            marcoPadrePrevio = null; marcoIndicePrevio = -1; marcoParamsPrevios = null
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             if (::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE) applyImmersive()
             else showSystemBars()
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            marcoVideo.layoutParams = marcoVideo.layoutParams.apply {
-                height = videoHeightForRatio()
-            }
+            ViewCompat.requestApplyInsets(root)
         }
         marcoVideo.requestLayout(); applyVideoScreenMode()
     }
@@ -1552,13 +1741,17 @@ class MainActivity : AppCompatActivity() {
                                 mainHandler.postDelayed({
                                     if (ultimoToqueVideo == now && PlayerController.current?.isVideo == true &&
                                         panelGrande.visibility == View.VISIBLE) {
-                                        PlayerController.toggle()
-                                        showVideoIndicator(if (PlayerController.isPlaying) "▶" else "⏸")
+                                        if (pantallaCompleta) alternarControlesFullscreen()
+                                        else {
+                                            PlayerController.toggle()
+                                            showVideoIndicator(if (PlayerController.isPlaying) "▶" else "⏸")
+                                        }
                                     }
                                 }, 330)
                             }
                         }
                     }
+                    if (pantallaCompleta && gestoModo != 0) mostrarControlesFullscreen()
                     gestoModo = 0
                     true
                 }
@@ -3772,7 +3965,7 @@ class MainActivity : AppCompatActivity() {
                         v.background = Diseno.fondoChip(p.accent, dp(Diseno.RADIO_CHIP).toFloat(), dp(1))
                     }
                 }
-                is TextView -> if (v.id != R.id.letrasOverlay && v.id != R.id.indicadorVideo) {
+                is TextView -> if (v.tag != "fullscreen" && v.id != R.id.letrasOverlay && v.id != R.id.indicadorVideo) {
                     v.setTextColor(if (v.id in suaves) p.soft else p.text)
                 }
                 is SeekBar -> {
@@ -3837,7 +4030,8 @@ class MainActivity : AppCompatActivity() {
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(base + bars.left, base + bars.top,
+            if (pantallaCompleta) v.setPadding(0, 0, 0, 0)
+            else v.setPadding(base + bars.left, base + bars.top,
                 base + bars.right, base + bars.bottom)
             insets
         }
@@ -6916,16 +7110,26 @@ class MainActivity : AppCompatActivity() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT >= 26 && PlayerController.current?.isVideo == true && PlayerController.isPlaying &&
             ::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE) {
-            runCatching {
-                enterPictureInPictureMode(android.app.PictureInPictureParams.Builder()
-                    .setAspectRatio(android.util.Rational(16, 9)).build())
-            }
+            enterVideoPip()
         }
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (!::panelGrande.isInitialized) return
+        if (pantallaCompleta) {
+            if (isInPictureInPictureMode) {
+                mainHandler.removeCallbacks(ocultarControlesFullscreen)
+                if (::controlesFullscreen.isInitialized) controlesFullscreen.visibility = View.GONE
+                if (::ayudaVideo.isInitialized) ayudaVideo.visibility = View.GONE
+            } else {
+                marcoVideo.layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                root.setPadding(0, 0, 0, 0)
+                applyImmersive(force = true); mostrarControlesFullscreen()
+            }
+            marcoVideo.requestLayout(); applyVideoScreenMode(); return
+        }
         val marco = findViewById<View>(R.id.marcoVideo) ?: return
         val inner = (panelGrande as? ViewGroup)?.getChildAt(0) as? ViewGroup ?: return
         if (isInPictureInPictureMode) {
@@ -7887,7 +8091,9 @@ class MainActivity : AppCompatActivity() {
             }.orEmpty()
             if (grandeDatos.text.toString() != grandeDatosUi) grandeDatos.text = grandeDatosUi
             val esVideo = track?.isVideo == true
+            if (pantallaCompleta && !esVideo) toggleFullscreen()
             marcoVideo.visibility = if (esVideo) View.VISIBLE else View.GONE
+            if (pantallaCompleta) actualizarControlesFullscreen()
             filaVideoOpciones.visibility = if (esVideo) View.VISIBLE else View.GONE
             grandePortada.visibility = if (esVideo) View.GONE else View.VISIBLE
             if (esVideo) {
@@ -9504,7 +9710,7 @@ class MainActivity : AppCompatActivity() {
         val cur = PlayerController.current
         sheet().title("🎬 Video flotante y subtítulos", "PiP y pistas del video")
             .item("🪟", "Mini ventana flotante PiP", "Sigue viendo fuera de la app") {
-                if (cur?.isVideo == true) runCatching { enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build()) } else toast("Reproduce un video primero 🎬")
+                if (cur?.isVideo == true) enterVideoPip() else toast("Reproduce un video primero 🎬")
             }
             .item("💬", "Subtítulos y pistas", "Audio, .srt/.vtt incrustados o externos") { showVideoTracksMenu() }
             .item("🎬", "Mis videos", "Videos del teléfono") { go(Tab.VIDEOS) }
