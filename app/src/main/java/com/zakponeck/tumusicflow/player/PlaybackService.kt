@@ -178,15 +178,21 @@ class PlaybackService : Service() {
             .takeIf { it > 0 } ?: (track?.durationMs ?: 0L)
         // Portada: caché o hilo de fondo; onStartCommand no se bloquea
         // decodificando (antes pausar desde la notificación se sentía lento).
-        val artKey = artworkUri ?: uri
+        val override = track?.takeIf { !it.isRadio }?.let {
+            com.zakponeck.tumusicflow.data.ArtworkLoader.overrideFile(this, it)
+        }?.takeIf { it.exists() }
+        val artKey = when {
+            override != null -> "override:" + track!!.uri + ":" + override.lastModified()
+            else -> artworkUri ?: uri
+        }
         val art = if (artKey != null && artKey == cachedArtKey) cachedArt else null
         if (art == null && artKey != null) {
             artExecutor.execute {
-                val loaded = loadArtwork(uri, artworkUri)
+                val loaded = loadArtwork(uri, artworkUri, override)
                 if (loaded != null) {
                     cachedArtKey = artKey; cachedArt = loaded
                     // Solo actualiza si sigue sonando la misma pista.
-                    if (PlayerController.current?.let { it.artworkUri == artKey || it.uri == artKey } == true) {
+                    if (PlayerController.current?.uri == track?.uri) {
                         // ExoPlayer solo se toca en main: usar valores capturados antes del hilo.
                         updateMediaSession(title, artist, album, duration, position, playing, loaded)
                         val updated = buildNotification(title, subtitle, playing, position, duration, loaded)
@@ -250,6 +256,11 @@ class PlaybackService : Service() {
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
                 .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, album)
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, title)
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, artist)
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_DESCRIPTION, album)
+                .putString(MediaMetadataCompat.METADATA_KEY_GENRE,
+                    PlayerController.current?.genre.orEmpty())
                 .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, duration)
                 .apply {
                     if (art != null) putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
@@ -273,7 +284,11 @@ class PlaybackService : Service() {
                         PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM or
                         PlaybackStateCompat.ACTION_SET_RATING
                 )
-                .addCustomAction(ACTION_WEAR_TOGGLE, "Reproducir o pausar", android.R.drawable.ic_media_play)
+                .setActiveQueueItemId(PlayerController.index.toLong())
+                .addCustomAction(ACTION_WEAR_TOGGLE,
+                    if (playing) "Pausar" else "Reproducir",
+                    if (playing) android.R.drawable.ic_media_pause
+                    else android.R.drawable.ic_media_play)
                 .addCustomAction(ACTION_WEAR_NEXT, "Siguiente", android.R.drawable.ic_media_next)
                 .addCustomAction(ACTION_WEAR_PREVIOUS, "Anterior", android.R.drawable.ic_media_previous)
                 .setState(
@@ -284,7 +299,21 @@ class PlaybackService : Service() {
         )
     }
 
-    private fun loadArtwork(uri: String?, artworkUri: String?): Bitmap? {
+    private fun loadArtwork(uri: String?, artworkUri: String?,
+                            override: java.io.File? = null): Bitmap? {
+        if (override != null && override.exists()) {
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                override.inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= 384 &&
+                    bounds.outHeight / (sample * 2) >= 384) sample *= 2
+                override.inputStream().use {
+                    BitmapFactory.decodeStream(it, null,
+                        BitmapFactory.Options().apply { inSampleSize = sample })
+                }
+            }.getOrNull()?.let { return it }
+        }
         if (Build.VERSION.SDK_INT >= 29 && uri != null) {
             runCatching { contentResolver.loadThumbnail(Uri.parse(uri), Size(384, 384), null) }
                 .getOrNull()?.let { return it }
@@ -335,6 +364,10 @@ class PlaybackService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_music)
             .setContentTitle(title).setContentText(subtitle).setContentIntent(openApp)
+            .apply {
+                val album = PlayerController.current?.album.orEmpty()
+                if (album.isNotBlank() && !subtitle.contains(album)) setSubText(album)
+            }
             .setOngoing(playing).setOnlyAlertOnce(true).setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

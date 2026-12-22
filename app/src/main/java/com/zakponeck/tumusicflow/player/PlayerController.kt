@@ -219,14 +219,48 @@ object PlayerController {
             checkCrossfade()
             val t = current
             if (t != null && t.uri == abUri && abA >= 0 && abB > abA && isPlaying && positionMs >= abB) seekTo(abA)
-            // Adaptativo: 250 ms solo si hay algo que vigilar de cerca
-            // (sonando, sueno, crossfade o A-B); en pausa 2 s, no 4/s eternos.
-            // En pausa no vigilar crossfade/A-B cada 250 ms: solo sueño o
-            // reproducción activa necesitan precisión; ahorra batería.
-            val cerca = sleepEndsAtMs > 0L ||
-                (isPlaying && (crossfadeSec > 0 || (abUri != null && abB > abA)))
-            handler.postDelayed(this, if (cerca) 250L else 2_000L)
+            handler.postDelayed(this, siguienteEsperaTicker())
         }
+    }
+
+    /**
+     * Batería: precisión de 250 ms solo cerca del crossfade, del punto B
+     * o del fundido de sueño. Lejos de esos momentos basta despertar cada
+     * pocos segundos; antes crossfade/A-B despertaban 4 veces por segundo
+     * durante toda la canción.
+     */
+    private fun siguienteEsperaTicker(): Long {
+        var espera = 2_000L
+        if (sleepEndsAtMs > 0L) {
+            val restante = sleepEndsAtMs - System.currentTimeMillis()
+            val fundidoMs = sleepFadeSec * 1_000L
+            espera = when {
+                restante <= fundidoMs -> 250L
+                else -> minOf(5_000L, (restante - fundidoMs).coerceAtLeast(250L))
+            }
+        }
+        if (isPlaying && crossfadeSec > 0 && current?.isRadio != true &&
+            current?.isVideo != true && repeat != Repeat.ONE) {
+            val dur = durationMs
+            if (dur > 0) {
+                val hastaFundido = dur - positionMs - crossfadeSec * 1_000L
+                val esperaCrossfade = when {
+                    hastaFundido <= 0L -> 250L
+                    else -> minOf(5_000L, hastaFundido.coerceAtLeast(250L))
+                }
+                espera = minOf(espera, esperaCrossfade)
+            }
+        }
+        val t = current
+        if (isPlaying && t != null && t.uri == abUri && abA >= 0 && abB > abA) {
+            val hastaB = abB - positionMs
+            val esperaAb = when {
+                hastaB <= 1_000 -> 250L
+                else -> minOf(5_000L, (hastaB - 1_000).coerceAtLeast(250L))
+            }
+            espera = minOf(espera, esperaAb)
+        }
+        return espera.coerceIn(250L, 5_000L)
     }
 
     fun configure(crossfade: Int, fade: Boolean, speedValue: Float, normalizeValue: Boolean,

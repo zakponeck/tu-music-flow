@@ -44,6 +44,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.ScrollView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -251,12 +252,17 @@ class MainActivity : AppCompatActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var seeking = false
+    private var ultimoTickerMs = 0L
     private val ticker = object : Runnable {
         override fun run() {
-            if (PlayerController.isPlaying) ultimoSonandoMs = System.currentTimeMillis()
+            val ahoraTicker = System.currentTimeMillis()
+            val deltaTicker = if (ultimoTickerMs == 0L) 500L
+                else (ahoraTicker - ultimoTickerMs).coerceIn(250L, 2_000L)
+            ultimoTickerMs = ahoraTicker
+            if (PlayerController.isPlaying) ultimoSonandoMs = ahoraTicker
             if (PlayerController.isPlaying && PlayerController.current?.isVideo != true) {
-                escuchaPendienteMs += 500L
-                scrobbleTick()
+                escuchaPendienteMs += deltaTicker
+                scrobbleTick(deltaTicker)
                 saltarTick()
                 val ahora = System.currentTimeMillis()
                 if (ahora - ultimaEscuchaGuardadaMs >= 30_000L && ::store.isInitialized) {
@@ -310,8 +316,15 @@ class MainActivity : AppCompatActivity() {
                     if (grandeTiempoTotal.text.toString() != tTotal) grandeTiempoTotal.text = tTotal
                 }
             }
-            // En pausa sin reproductor grande no hace falta medio segundo.
-            mainHandler.postDelayed(this, if (PlayerController.isPlaying) 500L else 2000L)
+            // Batería: 500 ms solo con reproductor grande visible (letras/
+            // progreso fino); mini sonando 1 s y pausa 2 s.
+            val grandeVisible = ::panelGrande.isInitialized &&
+                panelGrande.visibility == View.VISIBLE
+            mainHandler.postDelayed(this, when {
+                PlayerController.isPlaying && grandeVisible -> 500L
+                PlayerController.isPlaying -> 1_000L
+                else -> 2_000L
+            })
         }
     }
 
@@ -1050,6 +1063,14 @@ class MainActivity : AppCompatActivity() {
             }
         }.start()
         setupAccessibility()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!goBack()) {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
         applyWindowInsets()
         setupSwipeTabs()
         runCatching {
@@ -1074,6 +1095,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (::root.isInitialized) {
+            ViewCompat.requestApplyInsets(root)
+            root.post {
+                fitFullPlayer()
+                if (::panelGrande.isInitialized && panelGrande.visibility == View.VISIBLE) {
+                    updatePlayerUi()
+                }
+            }
+        }
         if (prefs.getString("tema", "oscuro") == "sistema" && ::root.isInitialized) {
             applyTheme(); refresh()
         }
@@ -1277,8 +1307,8 @@ class MainActivity : AppCompatActivity() {
             R.id.btnDlnaInicio to "Enviar por DLNA o UPnP",
             R.id.btnCompartirInicio to "Compartir canción",
             R.id.btnPersonalizarInicio to "Personalizar inicio",
-            R.id.ahoraPortada to "Portada de la canción actual",
-            R.id.grandePortada to "Portada en grande"
+            R.id.btnAjustes to "Abrir menú principal",
+            R.id.btnCast to "Enviar a Chromecast"
         )
         for ((id, label) in labels) findViewById<View>(id)?.contentDescription = label
         panelReproductor.contentDescription = "Reproductor actual, toca para abrir en grande"
@@ -1691,8 +1721,6 @@ class MainActivity : AppCompatActivity() {
             else -> false
         }
     }
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { if (!goBack()) super.onBackPressed() }
 
 
     /** Acciones de cola: guardar como lista o mezclar siguientes. */
@@ -3785,6 +3813,14 @@ class MainActivity : AppCompatActivity() {
                 cornerRadius = dp(Diseno.RADIO_CHIP).toFloat()
                 setColor(if (active) Diseno.conAlfa(p.accent, 0x38) else Color.TRANSPARENT)
             }
+            b.isSelected = active
+            b.contentDescription = when (t) {
+                Tab.INICIO -> "Inicio"; Tab.CATEGORIAS -> "Biblioteca"
+                Tab.BUSCAR -> "Buscar"; else -> "Ajustes"
+            } + if (active) ", seleccionado" else ""
+            if (Build.VERSION.SDK_INT >= 30) {
+                b.stateDescription = if (active) "Seleccionado" else null
+            }
             b.setTextColor(if (active) p.accent else p.soft)
             b.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
             b.alpha = 1f
@@ -3798,8 +3834,11 @@ class MainActivity : AppCompatActivity() {
     private fun applyWindowInsets() {
         val base = dp(Diseno.ESPACIO_L)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(base, base + bars.top, base, base + bars.bottom)
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(base + bars.left, base + bars.top,
+                base + bars.right, base + bars.bottom)
             insets
         }
         ViewCompat.requestApplyInsets(root)
@@ -5291,7 +5330,7 @@ class MainActivity : AppCompatActivity() {
         !prefs.getString("lastfm_shared_secret", "").isNullOrBlank() &&
         !prefs.getString("lastfm_session_secret", "").isNullOrBlank()
 
-    private fun scrobbleTick() {
+    private fun scrobbleTick(deltaMs: Long = 500L) {
         val lb = prefs.getBoolean("lb_on", false)
         val lfm = lastFmReady()
         if (!lb && !lfm) return
@@ -5302,7 +5341,7 @@ class MainActivity : AppCompatActivity() {
             scrobStart = System.currentTimeMillis() / 1000
             if (lfm && nowPlayingUri != t.uri) { nowPlayingUri = t.uri; enviarLastFmNowPlaying(t) }
         }
-        scrobMs += 500L
+        scrobMs += deltaMs
         // Regla Last.fm/ListenBrainz: mitad de la canción o 4 minutos, mínimo 30 s.
         val need = if (t.durationMs > 0) minOf(t.durationMs / 2, 240_000L).coerceAtLeast(30_000L) else 60_000L
         if (!scrobSent && scrobMs >= need) {
@@ -7808,19 +7847,37 @@ class MainActivity : AppCompatActivity() {
         if (nowTitle.text.toString() != tituloUi) nowTitle.text = tituloUi
         val artistaUi = track?.subtitle.orEmpty()
         if (nowArtist.text.toString() != artistaUi) nowArtist.text = artistaUi
-        nowData.text = track?.let {
+        val datosUi = track?.let {
             listOf(it.formatLabel, if (it.durationMs > 0) formatTime(it.durationMs) else "",
                 if (it.year > 0) it.year.toString() else "")
                 .filter { s -> s.isNotBlank() }.joinToString(" · ")
         } ?: "Toca una canción para reproducir"
+        if (nowData.text.toString() != datosUi) nowData.text = datosUi
         ArtworkLoader.load(this, track, nowArt, 288)
-        btnPlay.text = if (PlayerController.isPlaying) "⏸" else "▶"
+        val iconoPlay = if (PlayerController.isPlaying) "⏸" else "▶"
+        if (btnPlay.text.toString() != iconoPlay) btnPlay.text = iconoPlay
+        if (uiCambio) {
+            val accionPlay = if (PlayerController.isPlaying) "Pausar" else "Reproducir"
+            btnPlay.contentDescription = accionPlay
+            panelReproductor.contentDescription = if (track == null)
+                "Reproductor actual, toca para abrir en grande"
+            else buildString {
+                append("Reproduciendo ").append(track.title)
+                if (track.subtitle.isNotBlank()) append(". ").append(track.subtitle)
+                append(". Toca para abrir en grande")
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                btnPlay.stateDescription = if (PlayerController.isPlaying) "Sonando" else "En pausa"
+            }
+        }
         seek.isEnabled = false
         if (track?.isRadio == true) { seek.max = 100; seek.progress = 100 }
         if (::grandeTitulo.isInitialized) {
-            grandeTitulo.text = track?.title ?: getString(R.string.reproduciendo_nada)
-            grandeArtista.text = track?.subtitle.orEmpty()
-            grandeDatos.text = track?.let {
+            val grandeTituloUi = track?.title ?: getString(R.string.reproduciendo_nada)
+            if (grandeTitulo.text.toString() != grandeTituloUi) grandeTitulo.text = grandeTituloUi
+            val grandeArtistaUi = track?.subtitle.orEmpty()
+            if (grandeArtista.text.toString() != grandeArtistaUi) grandeArtista.text = grandeArtistaUi
+            val grandeDatosUi = track?.let {
                 listOf(it.formatLabel, it.genre,
                     if (it.isVideo && it.width > 0) "${it.width}x${it.height}" else "",
                     if (it.year > 0) it.year.toString() else "",
@@ -7828,6 +7885,7 @@ class MainActivity : AppCompatActivity() {
                     if (it.folder.isNotBlank()) "📁 ${it.folder}" else "")
                     .filter { s -> s.isNotBlank() }.joinToString(" · ")
             }.orEmpty()
+            if (grandeDatos.text.toString() != grandeDatosUi) grandeDatos.text = grandeDatosUi
             val esVideo = track?.isVideo == true
             marcoVideo.visibility = if (esVideo) View.VISIBLE else View.GONE
             filaVideoOpciones.visibility = if (esVideo) View.VISIBLE else View.GONE
@@ -7841,10 +7899,24 @@ class MainActivity : AppCompatActivity() {
                 mainHandler.postDelayed({ refrescarAcentoPortada() }, 350)
                 mainHandler.postDelayed({ refrescarAcentoPortada() }, 1200)
             }
-            btnPlayGrande.text = btnPlay.text
+            if (btnPlayGrande.text.toString() != btnPlay.text.toString()) {
+                btnPlayGrande.text = btnPlay.text
+            }
+            btnPlayGrande.contentDescription =
+                if (PlayerController.isPlaying) "Pausar" else "Reproducir"
             btnShuffleGrande.alpha = if (PlayerController.shuffle) 1f else 0.45f
+            btnShuffleGrande.isSelected = PlayerController.shuffle
+            btnShuffleGrande.contentDescription =
+                if (PlayerController.shuffle) "Aleatorio activado" else "Aleatorio apagado"
             btnRepeatGrande.alpha = if (PlayerController.repeat == PlayerController.Repeat.OFF) 0.45f else 1f
-            btnRepeatGrande.text = if (PlayerController.repeat == PlayerController.Repeat.ONE) "🔂" else "🔁"
+            btnRepeatGrande.isSelected = PlayerController.repeat != PlayerController.Repeat.OFF
+            btnRepeatGrande.contentDescription = when (PlayerController.repeat) {
+                PlayerController.Repeat.OFF -> "Repetir apagado"
+                PlayerController.Repeat.ALL -> "Repetir todo activado"
+                PlayerController.Repeat.ONE -> "Repetir esta canción activado"
+            }
+            val iconoRepetir = if (PlayerController.repeat == PlayerController.Repeat.ONE) "🔂" else "🔁"
+            if (btnRepeatGrande.text.toString() != iconoRepetir) btnRepeatGrande.text = iconoRepetir
             grandeSeek.isEnabled = track != null && !track.isRadio
             if (panelGrande.visibility == View.VISIBLE && track?.isVideo != true) attachVisualizer()
             if (panelGrande.visibility == View.VISIBLE) applyPlayerStyle()
@@ -7855,8 +7927,12 @@ class MainActivity : AppCompatActivity() {
                     .setInterpolator(DecelerateInterpolator()).start()
             }
             if (track?.isRadio == true) { grandeSeek.max = 100; grandeSeek.progress = 100 }
-            val esFav = track != null && store.tracks(PlaylistStore.FAVORITES).any { it.uri == track.uri }
-            btnFavoritoGrande.text = if (esFav) "⭐\nEn favs." else "⭐\nFavorito"
+            val esFav = track != null && store.isFavorite(track)
+            val textoFav = if (esFav) "⭐\nEn favs." else "⭐\nFavorito"
+            if (btnFavoritoGrande.text.toString() != textoFav) btnFavoritoGrande.text = textoFav
+            btnFavoritoGrande.isSelected = esFav
+            btnFavoritoGrande.contentDescription =
+                if (esFav) "Quitar de Favoritos" else "Agregar a Favoritos"
             findViewById<Button>(R.id.btnRadioCancionGrande)?.apply {
                 visibility = if (track?.isRadio == true) View.VISIBLE else View.GONE
                 text = if (PlayerController.radioNowPlaying.isNullOrBlank()) "📻\nCanción" else "🎵\nCanción"
@@ -10365,9 +10441,12 @@ class MainActivity : AppCompatActivity() {
             }
             // TalkBack lee la fila como una sola descripción clara (con estado
             // si es la que suena), no título/subtítulo/dato por separado.
+            view.isSelected = esActual
             val descripcion = buildString {
                 append(row.title)
                 if (row.subtitle.isNotBlank()) append(". ").append(row.subtitle)
+                if (row.datoText.isNotBlank()) append(". ")
+                    .append(row.datoText.replace("\n", ", "))
                 if (esActual) append(if (currentPlaying) ". Sonando ahora" else ". En pausa")
             }
             if (holder.ultimaDescripcion != descripcion) {

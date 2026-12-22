@@ -22,6 +22,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.zakponeck.tumusicflow.R
 import com.zakponeck.tumusicflow.data.ArtworkLoader
 import com.zakponeck.tumusicflow.data.Track
@@ -102,6 +104,7 @@ class SheetMenu(
             setPadding(dp(20), dp(2), dp(20), dp(8))
         }
         col.addView(TextView(context).apply {
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
             text = Idioma.t(title); setTextColor(cText); textSize = Diseno.TEXTO_TITULO * textScale
             typeface = typeface(true); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.08f)
         })
@@ -129,7 +132,8 @@ class SheetMenu(
             }
             clipToOutline = true
         }
-        art.contentDescription = "Portada de " + track.title
+        art.contentDescription = null
+        art.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         ArtworkLoader.load(context, track, art, 168)
         row.addView(art)
         val col = LinearLayout(context).apply {
@@ -154,6 +158,7 @@ class SheetMenu(
 
     fun section(label: String): SheetMenu {
         body.addView(TextView(context).apply {
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
             text = Idioma.t(label).uppercase(); setTextColor(cAccent)
             textSize = Diseno.TEXTO_MINI * textScale
             letterSpacing = 0.08f
@@ -266,6 +271,11 @@ class SheetMenu(
     ): SheetMenu {
         val row = rowBase(icon, title, subtitle, danger)
         row.isSelected = selected
+        if (selected) {
+            row.contentDescription = listOf(title, subtitle, "seleccionado")
+                .filter { !it.isNullOrBlank() }.joinToString(". ")
+            if (android.os.Build.VERSION.SDK_INT >= 30) row.stateDescription = "Seleccionado"
+        }
         if (selected) {
             row.foreground = ripple(Diseno.RADIO_CHIP)
             row.background = GradientDrawable().apply {
@@ -386,9 +396,13 @@ class SheetMenu(
                 setColor(cSurface); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
             setPadding(0, dp(2), 0, dp(16))
-            // Que las teclas de navegación de 3 botones no tapen la última fila.
-            setOnApplyWindowInsetsListener { v, insets ->
-                v.setPadding(0, dp(2), 0, dp(16) + insets.systemWindowInsetBottom)
+            // Navegación de 3 botones/gestos y cutout lateral en horizontal:
+            // que no tapen la última fila ni los bordes de la hoja.
+            ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
+                val bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or
+                        WindowInsetsCompat.Type.displayCutout())
+                v.setPadding(bars.left, dp(2), bars.right, dp(16) + bars.bottom)
                 insets
             }
         }
@@ -410,8 +424,12 @@ class SheetMenu(
             }
         })
         root.addView(asaZona)
-        val scroll = MaxHeightScroll(context, (context.resources.displayMetrics.heightPixels * 0.78f).toInt()).apply {
+        val metrics = context.resources.displayMetrics
+        val fraccion = if (metrics.widthPixels > metrics.heightPixels) 0.92f else 0.78f
+        val scroll = MaxHeightScroll(context, (metrics.heightPixels * fraccion).toInt()).apply {
             isVerticalScrollBarEnabled = false
+            isScrollbarFadingEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             addView(body)
         }
         root.addView(scroll)
@@ -423,6 +441,7 @@ class SheetMenu(
             setDimAmount(0.55f)
         }
         dialog.setCanceledOnTouchOutside(true)
+        root.post { ViewCompat.requestApplyInsets(root) }
         runCatching { dialog.show() }.getOrElse { return dialog }
         // Entrada escalonada de las filas (máximo 10 para no alargar la animación).
         animated.forEachIndexed { i, v ->
