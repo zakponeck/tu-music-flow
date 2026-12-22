@@ -703,6 +703,29 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+
+    private val exportZip = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
+        if (uri != null) Thread {
+            val r = runCatching { escribirRespaldoZip(uri) }
+            runOnUiThread { toast(if (r.isSuccess) "Respaldo ZIP guardado 📦" else "No se pudo guardar el ZIP") }
+        }.start()
+    }
+    private val importZip = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) Thread {
+            val ok = runCatching { leerRespaldoZip(uri) }.getOrDefault(false)
+            runOnUiThread {
+                toast(if (ok) "Respaldo ZIP restaurado 📦" else "Ese ZIP no es válido de Tu Music Flow")
+                if (ok) { applyTheme(); refresh(); loadLibrary() }
+            }
+        }.start()
+    }
+    private val exportStats = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri: Uri? ->
+        if (uri != null) runCatching {
+            contentResolver.openOutputStream(uri)?.use { it.write(estadisticasCsv().toByteArray()) }
+        }.onSuccess { toast("Estadísticas CSV guardadas 📊") }
+            .onFailure { toast("No se pudo guardar el CSV") }
+    }
+
     // Borrar con permiso del sistema (Android 11+): el usuario confirma en el diálogo de Android.
     private val deleteRequest = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         val track = pendienteArchivo; pendienteArchivo = null
@@ -1690,6 +1713,7 @@ class MainActivity : AppCompatActivity() {
                         toast(if (creada != null) "Lista guardada: $creada 💾" else "No pude guardar la cola")
                     }.show()
             }
+            .item("↕", "Reordenar arrastrando", "Mantén presionada una canción y muévela") { showQueueDrag() }
             .item("🔀", "Mezclar siguientes", "La canción actual no se mueve") {
                 toast(if (PlayerController.shuffleUpcoming()) "Siguientes mezcladas 🔀" else "Necesitas al menos 2 siguientes")
                 refresh(); updatePlayerUi()
@@ -1776,7 +1800,7 @@ class MainActivity : AppCompatActivity() {
             carpetasConocidas = loaded.map { it.folder }.filter { it.isNotBlank() }.distinct().sorted()
             val ocultas = prefs.getStringSet("carpetas_ocultas", emptySet()) ?: emptySet()
             val minMs = prefs.getInt("duracion_min_s", 0) * 1000L
-            val filtradas = loaded.filter { it.folder !in ocultas && (minMs == 0L || it.durationMs == 0L || it.durationMs >= minMs) }
+            val filtradas = loaded.filter { it.folder !in ocultas && (minMs == 0L || it.durationMs == 0L || it.durationMs >= minMs) }.map { aplicarCorreccionPro(it) }
             runOnUiThread {
                 if (gen != cargaBibliotecaGen || isFinishing || isDestroyed) return@runOnUiThread
                 if (relinked > 0) toast("Se re-vincularon $relinked canciones de la copia con tus archivos 🔗")
@@ -3861,6 +3885,7 @@ class MainActivity : AppCompatActivity() {
             MenuEntry("➕", "Nueva lista") { askNewPlaylist() },
             MenuEntry("📥", "Importar listas", "M3U, PLS, XSPF, iTunes, Rekordbox o Musicolet") { importPlaylists.launch(arrayOf("*/*")) },
             MenuEntry("⏰", "Alarma musical") { showAlarm() },
+            MenuEntry("✨", "Paquete Pro", "Cola arrastrar, salud biblioteca, ZIP, audio") { showPaquetePro() },
             MenuEntry("🧹", "Duplicados") { showDuplicates() },
             MenuEntry("🎤", "Editor karaoke", "Sincroniza tu .lrc línea y palabra") { showKaraokeEditor() },
             MenuEntry("⌚", "Wear OS y gestos", "Reloj, audífonos y pantalla apagada") { showWearGestures() },
@@ -3961,6 +3986,7 @@ class MainActivity : AppCompatActivity() {
             .item("📥", "Importar listas", "M3U, PLS, XSPF, iTunes, Rekordbox o Musicolet") { importPlaylists.launch(arrayOf("*/*")) }
             .item("🎨", "Personalizar reproductor", "Visualizador, fondo, botones, animaciones") { showPlayerCustomize() }
             .item("🔁", "Repetir un tramo (A–B)", "Para practicar o aprender una parte") { showAB() }
+            .item("✨", "Paquete Pro", "Cola arrastrar, salud biblioteca, ZIP, audio") { showPaquetePro() }
             .item("🧹", "Duplicados", "Canciones repetidas en tu biblioteca") { showDuplicates() }
             .item("🎤", "Editor karaoke", "Sincroniza .lrc local, sin internet") { showKaraokeEditor() }
             .item("⌚", "Wear OS y gestos", "Reloj y pantalla apagada") { showWearGestures() }
@@ -4317,6 +4343,8 @@ class MainActivity : AppCompatActivity() {
         val auto = prefs.getBoolean("backup_auto", false)
         val fecha = prefs.getLong("backup_auto_fecha", 0L)
         sheet().title("Copia de seguridad", "Listas, favoritos, recientes, conteos y ajustes. No incluye tu música.")
+            .item("📦", "Exportar respaldo ZIP", "Listas, favoritos, letras .lrc, ajustes y estadísticas") { exportZip.launch("tu-music-flow-respaldo.zip") }
+            .item("📦", "Importar respaldo ZIP") { importZip.launch(arrayOf("application/zip", "*/*")) }
             .item("☁", "Exportar copia JSON") { exportBackup.launch("tu-music-flow-copia.json") }
             .item("📥", "Importar copia JSON") { importBackup.launch(arrayOf("application/json", "*/*")) }
             .item("📥", "Importar listas", "M3U, PLS o XSPF; se emparejan con tu biblioteca") {
@@ -5944,6 +5972,7 @@ class MainActivity : AppCompatActivity() {
         }
         dlg().setTitle("📊 Estadísticas de escucha")
             .setMessage(message)
+            .setNeutralButton("Exportar CSV") { _, _ -> exportStats.launch("tu-music-flow-estadisticas.csv") }
             .setPositiveButton("Cerrar", null)
             .show()
     }
@@ -8967,6 +8996,371 @@ class MainActivity : AppCompatActivity() {
             .item("⌚", "Wear OS y gestos", "Reloj y pantalla apagada") { showWearGestures() }
             .item("🎧", "USB DAC bit-perfect", "Android 14+, mejor esfuerzo") { showUsbDac() }
             .show()
+    }
+
+    // ---------- v1.39.0 Paquete Pro ----------
+    private fun showPaquetePro() {
+        val cur = PlayerController.current
+        sheet().title("✨ Paquete Pro", "Sin Spotify · letras offline · IPTV solo tus listas · 23 radios")
+            .section("Cola y listas")
+            .item("↕", "Cola: reordenar arrastrando", "${PlayerController.queue.size} canciones") { showQueueDrag() }
+            .item("⏭", "Cola siguiente", "Subir, bajar, siguiente, quitar, guardar") { go(Tab.COLA) }
+            .item("🧠", "Listas inteligentes", "Favoritas, nunca, recientes, año y más") { showSmartLists() }
+            .item("🗂", "Listas por década, género y carpeta", "Se arman con tu biblioteca") { showSmartExtra() }
+            .item("📊", "Estadísticas y exportar CSV", "Tiempo, artistas top e historial") { showStats() }
+            .section("Sonido")
+            .item("🎚", "Ecualizador 10 bandas y efectos", "Graves, espacial, presets") { showEqualizer() }
+            .item("🎛", "EQ paramétrico", "5 bandas frecuencia/Q/ganancia") { showParametricEq() }
+            .item("🔊", "EQ por salida", "Bocina, cable o Bluetooth") { showOutputEq() }
+            .item("▶", "Crossfade, gapless, velocidad y pitch", "Transiciones y fundidos") { showPlaybackSettings() }
+            .item("🌙", "Temporizador de sueño") { showSleepTimer() }
+            .item("🔁", "Repetir A–B") { showAB() }
+            .item("🎤", "Letras .lrc y karaoke", "Offline/manual, tamaño/color/fondo") {
+                cur?.let { showLyrics(it) } ?: showLyricsCustomize()
+            }
+            .section("Biblioteca y respaldo")
+            .item("🩺", "Salud de biblioteca", "Sin portada/etiquetas y editor por lote") { showLibraryHealth() }
+            .item("🧹", "Duplicados", "Exactos y parecidos, nada se borra solo") { showDuplicates() }
+            .item("📁", "Carpetas vigiladas y excluidas", "Reescaneo y carpetas ocultas") { showWatchedFolders() }
+            .item("📦", "Respaldo ZIP completo", "Listas, favoritos, letras, ajustes") { showBackup() }
+            .item("✂", "Convertir / cortar / tono / normalizar", "Copia WAV en Descargas, original intacto") { showAudioTools() }
+            .section("Pantallas y envío")
+            .item("🚗", "Modo coche", "Botones grandes") { showCarMode() }
+            .item("🎨", "Visualizador y temas del reproductor") { showPlayerCustomize() }
+            .item("📺", "DLNA / TV", "Enviar a televisor o receptor") { showDlna() }
+            .item("⌚", "Widget, notificación, Wear y Auto", "Controles fuera de la app") { showWearGestures() }
+            .show()
+    }
+
+    private fun showQueueDrag() {
+        val q = PlayerController.queue
+        if (q.size < 2) { toast("Reproduce una lista para reordenar la cola"); return }
+        val labels = q.mapIndexed { i, t ->
+            (if (i == PlayerController.index) "▶ " else "${i + 1}. ") + t.title + " · " + t.artist
+        }.toMutableList()
+        val adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
+        val list = ListView(this).apply { this.adapter = adapter; choiceMode = ListView.CHOICE_MODE_SINGLE }
+        var drag = -1
+        list.setOnItemLongClickListener { _, _, pos, _ ->
+            if (pos == PlayerController.index) { toast("La canción actual no se mueve"); true }
+            else { drag = pos; list.setItemChecked(pos, true); toast("Arrastra ${q[pos].title}"); true }
+        }
+        list.setOnTouchListener { v, e ->
+            if (drag >= 0) {
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> {
+                        val target = list.pointToPosition(e.x.toInt(), e.y.toInt())
+                        if (target in labels.indices && target != drag && target != PlayerController.index) {
+                            if (PlayerController.moveQueue(drag, target)) {
+                                labels.add(target, labels.removeAt(drag)); drag = target
+                                adapter.notifyDataSetChanged(); list.setItemChecked(drag, true)
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        drag = -1; refresh(); updatePlayerUi(); toast("Cola reordenada ↕"); true
+                    }
+                    else -> true
+                }
+            } else false
+        }
+        dlg().setTitle("↕ Reordenar cola").setMessage("Mantén presionada una canción y arrástrala. La actual queda fija.")
+            .setView(list).setPositiveButton("Listo") { _, _ -> refresh(); updatePlayerUi() }.show()
+    }
+
+    private fun showSmartExtra() {
+        val m = musica()
+        if (m.isEmpty()) { toast("Tu biblioteca todavía está cargando"); return }
+        val sh = sheet().title("🗂 Listas por década, género y carpeta", "Toca para reproducir")
+        fun addGroup(title: String, groups: Map<String, List<Track>>) {
+            sh.section(title)
+            groups.entries.sortedByDescending { it.value.size }.take(12).forEach { (name, tracks) ->
+                sh.item("🎵", name, "${tracks.size} canciones") { playAndOpen(tracks.shuffled().take(200), 0) }
+            }
+        }
+        addGroup("Décadas", m.groupBy { com.zakponeck.tumusicflow.core.ProTools.decade(it.year) })
+        addGroup("Géneros", m.filter { it.genre.isNotBlank() }.groupBy { it.genre })
+        addGroup("Carpetas", m.filter { it.folder.isNotBlank() }.groupBy { it.folder })
+        sh.show()
+    }
+
+    private fun correccionesPro(): org.json.JSONObject =
+        runCatching { org.json.JSONObject(prefs.getString("pro_correcciones", "{}")) }
+            .getOrDefault(org.json.JSONObject())
+
+    private fun aplicarCorreccionPro(t: Track): Track {
+        val o = correccionesPro().optJSONObject(t.uri) ?: return t
+        return t.copy(
+            artist = o.optString("artist", t.artist).ifBlank { t.artist },
+            album = o.optString("album", t.album).ifBlank { t.album },
+            genre = o.optString("genre", t.genre).ifBlank { t.genre },
+            year = o.optInt("year", t.year).takeIf { it in 1900..2100 } ?: t.year
+        )
+    }
+
+    private fun showLibraryHealth() {
+        val m = musica()
+        if (m.isEmpty()) { toast("Tu biblioteca todavía está cargando"); return }
+        val groups = listOf(
+            "Sin artista" to m.filter { it.artist.isBlank() || it.artist.contains("desconocido", true) },
+            "Sin álbum" to m.filter { it.album.isBlank() },
+            "Sin género" to m.filter { it.genre.isBlank() },
+            "Sin año" to m.filter { it.year !in 1900..2100 },
+            "Sin portada de álbum" to m.filter { it.albumId <= 0 }
+        )
+        val sh = sheet().title("🩺 Salud de biblioteca", "${m.size} canciones · correcciones solo dentro de Tu Music Flow")
+        groups.forEach { (name, tracks) ->
+            sh.item("🎵", name, "${tracks.size} canciones · toca para corregir por lote") {
+                if (tracks.isEmpty()) toast("Nada que corregir aquí") else showBatchFix(name, tracks)
+            }
+        }
+        sh.item("🖼", "Portadas locales de carpeta", "Usa cover/folder/front junto a la música si existe") {
+            toast("Las portadas locales de carpeta se usan al mostrar la biblioteca")
+        }.show()
+    }
+
+    private fun showBatchFix(group: String, tracks: List<Track>) {
+        val fields = listOf("Artista", "Álbum", "Género", "Año")
+        showChoiceSheet("✏ Corregir $group", "${tracks.size} canciones · no modifica tus archivos", fields, -1) { fi ->
+            val input = EditText(this).apply {
+                hint = fields[fi]; if (fi == 3) inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            }
+            dlg().setTitle("${fields[fi]} para ${tracks.size} canciones").setView(input)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Aplicar") { _, _ ->
+                    val value = input.text.toString().trim().take(120)
+                    if (value.isBlank() || (fi == 3 && value.toIntOrNull() !in 1900..2100)) {
+                        toast("Escribe un valor válido"); return@setPositiveButton
+                    }
+                    val all = correccionesPro(); val key = listOf("artist", "album", "genre", "year")[fi]
+                    tracks.take(2000).forEach { t ->
+                        val o = all.optJSONObject(t.uri) ?: org.json.JSONObject()
+                        if (fi == 3) o.put(key, value.toInt()) else o.put(key, value)
+                        all.put(t.uri, o)
+                    }
+                    prefs.edit().putString("pro_correcciones", all.toString()).apply()
+                    toast("Corregidas ${minOf(tracks.size, 2000)} canciones 🩺"); loadLibrary()
+                }.show()
+        }
+    }
+
+    private fun showWatchedFolders() {
+        sheet().title("📁 Carpetas vigiladas", "Android avisa cambios de música/video y la app reescanea")
+            .toggle("👁", "Vigilar biblioteca", "Reescaneo automático al agregar o borrar archivos",
+                checked = prefs.getBoolean("pro_vigilar", true)) { on ->
+                prefs.edit().putBoolean("pro_vigilar", on).apply()
+                toast(if (on) "Vigilancia activada" else "Vigilancia pausada")
+            }
+            .item("🔄", "Reescanear ahora", "${library.size} canciones · ${videos.size} videos") { loadLibrary(); toast("Reescaneando biblioteca…") }
+            .item("🙈", "Excluir carpetas", "WhatsApp, notas de voz y demás") { showHiddenFolders() }
+            .item("📂", "Carpetas conocidas", carpetasConocidas.take(8).joinToString(", ").ifBlank { "Cargando…" }) { showHiddenFolders() }
+            .show()
+    }
+
+    private fun salidaActual(): String {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        return when {
+            devices.any { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == 26 } -> "bluetooth"
+            devices.any { it.type in setOf(android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET, android.media.AudioDeviceInfo.TYPE_USB_HEADSET) } -> "cable"
+            else -> "bocina"
+        }
+    }
+
+    private fun showOutputEq() {
+        val salida = salidaActual()
+        val nombre = mapOf("bluetooth" to "Bluetooth", "cable" to "Cable/USB", "bocina" to "Bocina")[salida]
+        sheet().title("🔊 EQ por salida", "Salida actual: $nombre")
+            .item("💾", "Guardar EQ actual para $nombre", "Bandas y preamp de ahora") {
+                prefs.edit().putString("pro_eq_$salida",
+                    eq10Gains().joinToString(",") + ";" + prefs.getFloat("eq10_pre", 0f)).apply()
+                toast("EQ guardado para $nombre 🔊")
+            }
+            .item("▶", "Aplicar EQ guardado de $nombre", null) {
+                val raw = prefs.getString("pro_eq_$salida", null)
+                if (raw.isNullOrBlank()) toast("Aún no guardas EQ para $nombre")
+                else {
+                    val parts = raw.split(";")
+                    prefs.edit().putString("eq10_gains", parts[0])
+                        .putFloat("eq10_pre", parts.getOrNull(1)?.toFloatOrNull() ?: 0f)
+                        .putBoolean("eq10_on", true).apply(); loadEq10(); toast("EQ de $nombre aplicado 🔊")
+                }
+            }
+            .item("🎚", "Abrir ecualizador", "10 bandas, graves y espacial") { showEqualizer() }
+            .show()
+    }
+
+    private fun estadisticasCsv(): String {
+        val counts = store.playCounts()
+        val byUri = (library + store.recents()).associateBy { it.uri }
+        return buildString {
+            append("titulo,artista,album,genero,anio,reproducciones\n")
+            counts.entries.sortedByDescending { it.value }.forEach { (uri, n) ->
+                val t = byUri[uri] ?: return@forEach
+                append(listOf(t.title, t.artist, t.album, t.genre, t.year.toString(), n.toString())
+                    .joinToString(",") { com.zakponeck.tumusicflow.core.ProTools.csvCell(it) }).append("\n")
+            }
+        }
+    }
+
+    private fun escribirRespaldoZip(uri: Uri) {
+        contentResolver.openOutputStream(uri)?.use { out ->
+            java.util.zip.ZipOutputStream(out).use { zip ->
+                fun add(name: String, text: String) {
+                    zip.putNextEntry(java.util.zip.ZipEntry(name)); zip.write(text.toByteArray()); zip.closeEntry()
+                }
+                add("backup.json", store.exportJson())
+                add("estadisticas.csv", estadisticasCsv())
+                add("listas.m3u", buildString {
+                    append("#EXTM3U\n")
+                    store.names().forEach { name ->
+                        append("#PLAYLIST:$name\n")
+                        store.tracks(name).forEach { t -> append("#EXTINF:${t.durationMs / 1000},${t.artist} - ${t.title}\n${t.uri}\n") }
+                    }
+                })
+                prefs.all.entries.filter { it.key.startsWith("letra_") && it.value is String }
+                    .take(2000).forEach { add("letras/${it.key.removePrefix("letra_")}.lrc", it.value as String) }
+            }
+        } ?: error("Sin salida")
+    }
+
+    private fun leerRespaldoZip(uri: Uri): Boolean {
+        var backup: String? = null; val letras = mutableMapOf<String, String>(); var total = 0L
+        contentResolver.openInputStream(uri)?.use { input ->
+            java.util.zip.ZipInputStream(input).use { zip ->
+                var e = zip.nextEntry
+                while (e != null) {
+                    require(com.zakponeck.tumusicflow.core.ProTools.safeZipEntry(e.name)) { "Entrada no permitida" }
+                    val bytes = zip.readBytes(); total += bytes.size
+                    require(total <= 30_000_000) { "ZIP demasiado grande" }
+                    when {
+                        e.name == "backup.json" -> backup = bytes.decodeToString()
+                        e.name.startsWith("letras/") -> letras[e.name.removePrefix("letras/").removeSuffix(".lrc")] =
+                            bytes.decodeToString().take(200_000)
+                    }
+                    e = zip.nextEntry
+                }
+            }
+        } ?: return false
+        val json = backup ?: return false
+        if (!store.importJson(json)) return false
+        val editor = prefs.edit()
+        letras.entries.take(2000).forEach { editor.putString("letra_" + it.key, it.value) }
+        editor.putBoolean("relink_pendiente", true).apply()
+        return true
+    }
+
+    private fun showAudioTools() {
+        val cur = PlayerController.current
+        if (cur == null || cur.isRadio || cur.isCloud) { toast("Reproduce una canción local primero"); return }
+        val dur = (cur.durationMs / 1000).toInt().coerceAtLeast(1)
+        val start = EditText(this).apply { hint = "Inicio en segundos"; setText("0"); inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        val end = EditText(this).apply { hint = "Fin en segundos"; setText(minOf(dur, 30).toString()); inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(8)); addView(start); addView(end) }
+        dlg().setTitle("✂ Audio: ${cur.title}").setView(col)
+            .setMessage("Crea una copia WAV en Descargas/TuMusicFlow. Convertir = canción completa; cortar/tono = tramo; normalizar = volumen parejo. MP3 no: Android no trae codificador libre.")
+            .setNegativeButton("Cancelar", null)
+            .setNeutralButton("Convertir completa") { _, _ -> exportarWav(cur, 0, dur, false, "convertida") }
+            .setPositiveButton("Cortar / tono") { _, _ ->
+                val range = com.zakponeck.tumusicflow.core.ProTools.validRange(
+                    start.text.toString().toIntOrNull() ?: 0, end.text.toString().toIntOrNull() ?: 30, dur)
+                if (range == null) toast("Tramo válido: 1 a 600 segundos")
+                else exportarWav(cur, range.first, range.second, true, "tono")
+            }.show()
+    }
+
+    private fun exportarWav(track: Track, startSec: Int, endSec: Int, normalize: Boolean, suffix: String) {
+        toast("Creando copia WAV…")
+        Thread {
+            val result = runCatching { decodeToWav(track, startSec, endSec, normalize, suffix) }
+            runOnUiThread {
+                result.onSuccess { toast("Guardado en Descargas/TuMusicFlow: $it 🎵"); loadLibrary() }
+                    .onFailure { toast("No pude crear el WAV: ${it.message ?: "formato no compatible"}") }
+            }
+        }.start()
+    }
+
+    private fun decodeToWav(track: Track, startSec: Int, endSec: Int, normalize: Boolean, suffix: String): String {
+        val extractor = android.media.MediaExtractor()
+        val temp = java.io.File(cacheDir, "pro-${System.currentTimeMillis()}.pcm")
+        try {
+            extractor.setDataSource(this, Uri.parse(track.uri), null)
+            var index = -1; var format: android.media.MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                if (f.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true) { index = i; format = f; break }
+            }
+            require(index >= 0 && format != null) { "Sin pista de audio" }
+            extractor.selectTrack(index); extractor.seekTo(startSec * 1_000_000L, android.media.MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: error("Sin formato")
+            val sampleRate = format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)
+            val channels = runCatching { format.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(2).coerceIn(1, 2)
+            val codec = android.media.MediaCodec.createDecoderByType(mime)
+            var peak = 1
+            try {
+                codec.configure(format, null, null, 0); codec.start()
+                val info = android.media.MediaCodec.BufferInfo(); var inputDone = false; var outputDone = false
+                temp.outputStream().buffered().use { pcm ->
+                    while (!outputDone) {
+                        if (!inputDone) {
+                            val idx = codec.dequeueInputBuffer(10_000)
+                            if (idx >= 0) {
+                                val buf = codec.getInputBuffer(idx)
+                                val time = extractor.sampleTime
+                                val size = if (buf == null || time < 0 || time > endSec * 1_000_000L) -1 else extractor.readSampleData(buf, 0)
+                                if (size < 0) { codec.queueInputBuffer(idx, 0, 0, 0, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true }
+                                else { codec.queueInputBuffer(idx, 0, size, time, 0); extractor.advance() }
+                            }
+                        }
+                        val outIdx = codec.dequeueOutputBuffer(info, 10_000)
+                        if (outIdx >= 0) {
+                            if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                            val buf = codec.getOutputBuffer(outIdx)
+                            if (buf != null && info.size > 0 && info.presentationTimeUs <= endSec * 1_000_000L) {
+                                val bytes = ByteArray(info.size); buf.position(info.offset); buf.get(bytes)
+                                for (i in bytes.indices step 2) {
+                                    val v = ((bytes[i + 1].toInt() shl 8) or (bytes[i].toInt() and 0xff)).toShort().toInt()
+                                    peak = maxOf(peak, kotlin.math.abs(v))
+                                }
+                                pcm.write(bytes)
+                            }
+                            codec.releaseOutputBuffer(outIdx, false)
+                        }
+                    }
+                }
+            } finally { runCatching { codec.stop() }; runCatching { codec.release() } }
+            require(temp.length() > 44) { "No se decodificó audio" }
+            val gain = if (normalize) com.zakponeck.tumusicflow.core.ProTools.normalizeGain(peak) else 1.0
+            val safe = track.title.replace(Regex("[^A-Za-z0-9áéíóúñ _-]"), "").trim().ifBlank { "cancion" }.take(60)
+            val name = "$safe-$suffix.wav"
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name); put(MediaStore.Downloads.MIME_TYPE, "audio/wav")
+                put(MediaStore.Downloads.RELATIVE_PATH, "Download/TuMusicFlow")
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Sin permiso de Descargas")
+            contentResolver.openOutputStream(uri)?.use { out ->
+                val dataSize = temp.length()
+                fun le(v: Long, n: Int) { repeat(n) { out.write(((v shr (it * 8)) and 0xff).toInt()) } }
+                out.write("RIFF".toByteArray()); le(36 + dataSize, 4); out.write("WAVEfmt ".toByteArray())
+                le(16, 4); le(1, 2); le(channels.toLong(), 2); le(sampleRate.toLong(), 4)
+                le((sampleRate * channels * 2).toLong(), 4); le((channels * 2).toLong(), 2); le(16, 2)
+                out.write("data".toByteArray()); le(dataSize, 4)
+                temp.inputStream().buffered().use { input ->
+                    val buf = ByteArray(8192); var read: Int
+                    while (input.read(buf).also { read = it } > 0) {
+                        if (gain != 1.0) for (i in 0 until read - 1 step 2) {
+                            val v = (((buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xff)).toShort().toInt() * gain)
+                                .toInt().coerceIn(-32768, 32767)
+                            buf[i] = (v and 0xff).toByte(); buf[i + 1] = ((v shr 8) and 0xff).toByte()
+                        }
+                        out.write(buf, 0, read)
+                    }
+                }
+            } ?: error("No se pudo escribir")
+            return name
+        } finally { extractor.release(); temp.delete() }
     }
 
     private fun toast(msg: String) = Toast.makeText(this, com.zakponeck.tumusicflow.ui.Idioma.t(msg), Toast.LENGTH_SHORT).show()

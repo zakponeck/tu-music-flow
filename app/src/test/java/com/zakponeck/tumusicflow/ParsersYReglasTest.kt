@@ -3,6 +3,7 @@ package com.zakponeck.tumusicflow
 import com.zakponeck.tumusicflow.core.ReglasYEstadisticas
 import com.zakponeck.tumusicflow.core.Busqueda
 import com.zakponeck.tumusicflow.core.PlaybackMath
+import com.zakponeck.tumusicflow.core.ProTools
 import com.zakponeck.tumusicflow.core.VideoLayout
 import com.zakponeck.tumusicflow.data.EpgParser
 import com.zakponeck.tumusicflow.data.Lyrics
@@ -156,4 +157,14 @@ class ParsersYReglasTest {
         assertTrue(!Busqueda.coincide(texto, Busqueda.normalizar("cancion inexistente")))
         assertTrue(!Busqueda.coincide(texto, ""))
     }
+    @Test fun paqueteProLogica() {
+        assertEquals("1990s", ProTools.decade(1998))
+        assertEquals(5 to 35, ProTools.validRange(5, 35, 200))
+        assertEquals(null, ProTools.validRange(0, 700, 900))
+        assertTrue(ProTools.safeZipEntry("letras/abc.lrc"))
+        assertTrue(!ProTools.safeZipEntry("../evil"))
+        assertTrue(ProTools.normalizeGain(15000) in 1.9..2.1)
+        assertTrue(ProTools.csvCell("A,B").startsWith("\""))
+    }
+
 }
