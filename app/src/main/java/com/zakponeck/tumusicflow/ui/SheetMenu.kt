@@ -71,27 +71,14 @@ class SheetMenu(
         return Typeface.create(base, if (bold) Typeface.BOLD else Typeface.NORMAL)
     }
 
-    /** Packs propios básicos: símbolos dibujados con texto, sin recursos de otra app. */
+    /** Packs propios básicos: símbolos dibujados con texto, sin recursos de otra app.
+     *  Los mapas viven en el companion: antes se creaban tres mapas nuevos por
+     *  cada fila de cada hoja, trabajo inútil al abrir menús largos. */
     private fun packedIcon(icon: String): String {
         if (iconPack == "clasico") return icon
-        val neon = mapOf("🏠" to "⌂", "🎵" to "♪", "🗂" to "▦", "⭐" to "★", "📻" to "◉",
-            "🎬" to "▶", "⏭" to "≫", "🎸" to "♫", "🎤" to "●", "💿" to "◎", "📁" to "▣",
-            "🔥" to "▲", "➕" to "+", "📥" to "↓", "🎚" to "≋", "🌙" to "☾", "📊" to "▥",
-            "🎙" to "◍", "🚗" to "▭", "📺" to "▢", "🎨" to "◆", "🧹" to "◇", "ℹ" to "i",
-            "⚙" to "⚙", "🔍" to "⌕", "🖼" to "▧", "☰" to "☰", "↕" to "↕", "🔠" to "A",
-            "👋" to "☺", "🔄" to "↻", "🏷" to "◇", "✏" to "✎", "🗑" to "×", "💔" to "♡",
-            "➖" to "−", "⬆" to "↑", "⬇" to "↓", "▶" to "▶", "⏮" to "≪", "🔀" to "⇄",
-            "🔁" to "↺", "🔂" to "①", "⏸" to "Ⅱ", "✓" to "✓", "○" to "○")
-        val retro = mapOf("🏠" to "⌂", "🎵" to "♫", "⭐" to "★", "📻" to "☼", "🎬" to "✦",
-            "🎸" to "♬", "🎤" to "♥", "💿" to "◉", "📁" to "✿", "🔥" to "☀", "🎨" to "✿",
-            "⚙" to "✧", "🔍" to "⌕", "🌙" to "☾", "📊" to "✦", "🚗" to "♞", "📺" to "▣")
-        val minimal = mapOf("🏠" to "⌂", "🎵" to "♪", "🗂" to "≡", "⭐" to "★", "📻" to "○",
-            "🎬" to "▷", "⏭" to "››", "🎸" to "♩", "🎤" to "○", "💿" to "◎", "📁" to "□",
-            "🔥" to "↑", "➕" to "+", "📥" to "↓", "🎚" to "≡", "🌙" to "☾", "📊" to "▥",
-            "🎨" to "◐", "🧹" to "◇", "ℹ" to "i", "⚙" to "⚙", "🔍" to "⌕")
         return when (iconPack) {
-            "neon" -> neon[icon] ?: icon; "retro" -> retro[icon] ?: neon[icon] ?: icon
-            "minimal" -> minimal[icon] ?: icon; else -> icon
+            "neon" -> NEON[icon] ?: icon; "retro" -> RETRO[icon] ?: NEON[icon] ?: icon
+            "minimal" -> MINIMAL[icon] ?: icon; else -> icon
         }
     }
 
@@ -454,5 +441,23 @@ class SheetMenu(
                 .setStartDelay(60L + minOf(i, 10) * 28L).setDuration(200).start()
         }
         return dialog
+    }
+
+    private companion object {
+        val NEON: Map<String, String> = mapOf("🏠" to "⌂", "🎵" to "♪", "🗂" to "▦", "⭐" to "★", "📻" to "◉",
+            "🎬" to "▶", "⏭" to "≫", "🎸" to "♫", "🎤" to "●", "💿" to "◎", "📁" to "▣",
+            "🔥" to "▲", "➕" to "+", "📥" to "↓", "🎚" to "≋", "🌙" to "☾", "📊" to "▥",
+            "🎙" to "◍", "🚗" to "▭", "📺" to "▢", "🎨" to "◆", "🧹" to "◇", "ℹ" to "i",
+            "⚙" to "⚙", "🔍" to "⌕", "🖼" to "▧", "☰" to "☰", "↕" to "↕", "🔠" to "A",
+            "👋" to "☺", "🔄" to "↻", "🏷" to "◇", "✏" to "✎", "🗑" to "×", "💔" to "♡",
+            "➖" to "−", "⬆" to "↑", "⬇" to "↓", "▶" to "▶", "⏮" to "≪", "🔀" to "⇄",
+            "🔁" to "↺", "🔂" to "①", "⏸" to "Ⅱ", "✓" to "✓", "○" to "○")
+        val RETRO: Map<String, String> = mapOf("🏠" to "⌂", "🎵" to "♫", "⭐" to "★", "📻" to "☼", "🎬" to "✦",
+            "🎸" to "♬", "🎤" to "♥", "💿" to "◉", "📁" to "✿", "🔥" to "☀", "🎨" to "✿",
+            "⚙" to "✧", "🔍" to "⌕", "🌙" to "☾", "📊" to "✦", "🚗" to "♞", "📺" to "▣")
+        val MINIMAL: Map<String, String> = mapOf("🏠" to "⌂", "🎵" to "♪", "🗂" to "≡", "⭐" to "★", "📻" to "○",
+            "🎬" to "▷", "⏭" to "››", "🎸" to "♩", "🎤" to "○", "💿" to "◎", "📁" to "□",
+            "🔥" to "↑", "➕" to "+", "📥" to "↓", "🎚" to "≡", "🌙" to "☾", "📊" to "▥",
+            "🎨" to "◐", "🧹" to "◇", "ℹ" to "i", "⚙" to "⚙", "🔍" to "⌕")
     }
 }

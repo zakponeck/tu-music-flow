@@ -1077,12 +1077,17 @@ class MainActivity : AppCompatActivity() {
         // IPTV/EPG fuera del hilo principal: arranque y scroll sin tirones.
         // loadIptvAsync marca «cargando» y refresca IPTV al terminar.
         loadIptvAsync()
-        Thread {
-            loadEpg()
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed && tab == Tab.IPTV) refresh()
-            }
-        }.start()
+        // EPG: si no abres en IPTV, espera a que la primera pantalla respire;
+        // la guía llega igual antes de que entres a tus canales.
+        mainHandler.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            Thread {
+                loadEpg()
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && tab == Tab.IPTV) refresh()
+                }
+            }.start()
+        }, if (tab == Tab.IPTV) 0L else 1_500L)
         setupAccessibility()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -4051,9 +4056,12 @@ class MainActivity : AppCompatActivity() {
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout())
+            // Teclado abierto (Buscar): su alto manda sobre la barra de
+            // navegación, si no tapa la lista y el mini reproductor.
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             if (pantallaCompleta) v.setPadding(0, 0, 0, 0)
             else v.setPadding(base + bars.left, base + bars.top,
-                base + bars.right, base + bars.bottom)
+                base + bars.right, base + maxOf(bars.bottom, ime))
             insets
         }
         ViewCompat.requestApplyInsets(root)
@@ -7233,9 +7241,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
         sh.item("➕", "Elegir hora…", "Usa tus favoritos si tienes 5 o más; si no, todo en aleatorio") {
+            // Selector propio en hojas Tu Music Flow, no el reloj del sistema.
             val ahora = java.util.Calendar.getInstance()
-            android.app.TimePickerDialog(this, { _, h, m -> programarAlarma(h, m) },
-                ahora.get(java.util.Calendar.HOUR_OF_DAY), ahora.get(java.util.Calendar.MINUTE), true).show()
+            val horaActual = ahora.get(java.util.Calendar.HOUR_OF_DAY)
+            val minutoActual = ahora.get(java.util.Calendar.MINUTE)
+            showChoiceSheet("⏰ Hora de la alarma", "Primero la hora, luego el minuto exacto",
+                (0..23).map { "%02d:00".format(it) }, horaActual) { h ->
+                showChoiceSheet("⏰ Minuto · %02d:…".format(h), "Minuto exacto en que suena",
+                    (0..59).map { "%02d:%02d".format(h, it) }, minutoActual) { m ->
+                    programarAlarma(h, m)
+                }
+            }
         }
         sh.show()
     }
@@ -9348,6 +9364,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showV113Menu() {
         sheet().title("✨ Novedades", "Todo sin Spotify · letras solo offline")
+            .item("✨", "Pulido v1.44.2", "Hora de alarma propia, teclado sin tapar, arranque y scroll") {
+                dlg().setTitle("✨ Pulido v1.44.2")
+                    .setMessage("• La alarma musical ya elige hora y minuto exacto en hojas propias Tu Music Flow, sin el reloj del sistema.\n• Con el teclado abierto en Buscar, ya no tapa la lista ni el mini reproductor.\n• Botones de diálogos propios con zona tocable de 48 dp.\n• Arranque más ligero: la guía IPTV espera un momento si no abres en IPTV.\n• Menús y scroll de biblioteca con menos trabajo repetido: más fluido en listas largas.\n\nSin Spotify, letras offline/manuales, IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")
+                    .setPositiveButton("Entendido", null).show()
+            }
             .item("✨", "Pulido v1.44.1", "Visualizador y portada con menos batería, color correcto") {
                 dlg().setTitle("✨ Pulido v1.44.1")
                     .setMessage("• El visualizador degradado ya no pierde tu color de acento al cambiar de estilo.\n• Con visualizador real ya no hay doble redibujo: menos batería y movimiento más fluido.\n• La animación sobre la portada va a unos 30 fps, suficiente y más ligera.\n• Ecualizador de 10 bandas con menos trabajo al arrastrar y descripción accesible.\n• Interruptores de las hojas con zona tocable de 48 dp.\n\nSin Spotify, letras offline/manuales, IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")
@@ -10919,6 +10940,9 @@ class MainActivity : AppCompatActivity() {
         var ultimoDato: String? = null
         var ultimoActual: Int? = null
         var ultimaDescripcion: String? = null
+        var descTitulo: String? = null; var descSubtitulo: String? = null
+        var descDato: String? = null; var descActual: Boolean? = null
+        var descSonando: Boolean? = null
         var ultimoColorTitulo: Int? = null
         var ultimoColorSuave: Int? = null
         var ultimaFuenteTitulo: Typeface? = null
@@ -11067,14 +11091,21 @@ class MainActivity : AppCompatActivity() {
             if (holder.ultimoSeleccionado != esActual) {
                 holder.ultimoSeleccionado = esActual; view.isSelected = esActual
             }
-            val descripcion = buildString {
-                append(row.title)
-                if (row.subtitle.isNotBlank()) append(". ").append(row.subtitle)
-                if (row.datoText.isNotBlank()) append(". ")
-                    .append(row.datoText.replace("\n", ", "))
-                if (esActual) append(if (currentPlaying) ". Sonando ahora" else ". En pausa")
-            }
-            if (holder.ultimaDescripcion != descripcion) {
+            // Solo reconstruir el texto accesible cuando cambia alguna parte:
+            // en scroll rapido eran miles de cadenas identicas por segundo.
+            if (holder.descTitulo != row.title || holder.descSubtitulo != row.subtitle ||
+                holder.descDato != row.datoText || holder.descActual != esActual ||
+                holder.descSonando != currentPlaying) {
+                holder.descTitulo = row.title; holder.descSubtitulo = row.subtitle
+                holder.descDato = row.datoText; holder.descActual = esActual
+                holder.descSonando = currentPlaying
+                val descripcion = buildString {
+                    append(row.title)
+                    if (row.subtitle.isNotBlank()) append(". ").append(row.subtitle)
+                    if (row.datoText.isNotBlank()) append(". ")
+                        .append(row.datoText.replace("\n", ", "))
+                    if (esActual) append(if (currentPlaying) ". Sonando ahora" else ". En pausa")
+                }
                 holder.ultimaDescripcion = descripcion
                 view.contentDescription = descripcion
             }

@@ -26,6 +26,8 @@
         <item name="android:textColor">@color/acento</item>
         <item name="android:textStyle">bold</item>
         <item name="android:background">@drawable/bg_chip</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">48dp</item>
     </style>
     <!-- Hojas inferiores propias (menús): suben desde abajo, fondo transparente para las esquinas redondeadas -->
     <style name="Anim_TuMusicFlow_Sheet">

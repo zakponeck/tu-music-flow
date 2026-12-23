@@ -11,8 +11,8 @@ android {
         applicationId = "com.zakponeck.tumusicflow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 84
-        versionName = "1.44.1"
+        versionCode = 85
+        versionName = "1.44.2"
     }
 
     // Dos sabores, mismo applicationId: normal (Cast + Drive con GMS, el de
