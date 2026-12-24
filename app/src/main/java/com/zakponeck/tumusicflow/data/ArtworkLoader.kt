@@ -156,7 +156,11 @@ object ArtworkLoader {
         open()?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= sizePx || bounds.outHeight / (sample * 2) >= sizePx) {
+        // Antes el OR aplastaba portadas anchas/altas: una de 4000x200 para
+        // 160 px quedaba en 250x12, franja borrosa. Ahora se reduce mientras
+        // el lado mayor siga grande sin dejar el menor por debajo de size/4.
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= sizePx &&
+            minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= sizePx / 4) {
             sample *= 2
             if (sample > 64) break
         }

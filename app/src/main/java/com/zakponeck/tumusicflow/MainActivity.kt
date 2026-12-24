@@ -1185,15 +1185,27 @@ class MainActivity : AppCompatActivity() {
         }
         saveLastQueue(force = true); mainHandler.removeCallbacks(ticker)
         if (::visualizador.isInitialized) visualizador.release()
-        if (::store.isInitialized && prefs.getBoolean("backup_auto", false)) {
+        if (::store.isInitialized && prefs.getBoolean("backup_auto", false) && !copiaAutoEnCurso) {
             val intervaloMs = when (prefs.getString("backup_auto_intervalo", "salir")) {
                 "diario" -> 86_400_000L; "semanal" -> 604_800_000L; else -> 0L
             }
             if (System.currentTimeMillis() - prefs.getLong("backup_auto_fecha", 0L) >= intervaloMs) {
-                runCatching {
-                    java.io.File(filesDir, "copia-automatica.json").writeText(store.exportJson())
-                    prefs.edit().putLong("backup_auto_fecha", System.currentTimeMillis()).apply()
-                }
+                // Exportar (listas de miles) y escribir el JSON en el hilo
+                // principal al pausar/salir se notaba como tirón y arriesgaba
+                // ANR con bibliotecas grandes: va en segundo plano, una sola
+                // vez a la vez, y la fecha solo avanza si la escritura sale.
+                copiaAutoEnCurso = true
+                val storeRef = store; val dirRef = filesDir; val prefsRef = prefs
+                Thread {
+                    val ok = runCatching {
+                        val destino = java.io.File(dirRef, "copia-automatica.json")
+                        val tmp = java.io.File(dirRef, "copia-automatica.json.tmp")
+                        tmp.writeText(storeRef.exportJson())
+                        if (!tmp.renameTo(destino)) { tmp.copyTo(destino, overwrite = true); tmp.delete() }
+                    }.isSuccess
+                    if (ok) prefsRef.edit().putLong("backup_auto_fecha", System.currentTimeMillis()).apply()
+                    copiaAutoEnCurso = false
+                }.start()
             }
         }
         super.onPause()
@@ -1273,6 +1285,7 @@ class MainActivity : AppCompatActivity() {
     private fun sinAcentos(text: String): String =
         com.zakponeck.tumusicflow.core.Busqueda.normalizar(text)
 
+    @Volatile private var copiaAutoEnCurso = false
     private var lastQueueSaveMs = 0L
     private var lastQueueSaveKey: String? = null
     /**
@@ -9364,6 +9377,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showV113Menu() {
         sheet().title("✨ Novedades", "Todo sin Spotify · letras solo offline")
+            .item("✨", "Pulido v1.44.3", "Salir sin tirón y portadas anchas sin aplastar") {
+                dlg().setTitle("✨ Pulido v1.44.3")
+                    .setMessage("• La copia automática ya se exporta y escribe en segundo plano al salir, sin congelar la pantalla con listas grandes.\n• Las portadas muy anchas o altas ya no se decodifican aplastadas a una franja borrosa.\n\nSin Spotify, letras offline/manuales, IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")
+                    .setPositiveButton("Entendido", null).show()
+            }
             .item("✨", "Pulido v1.44.2", "Hora de alarma propia, teclado sin tapar, arranque y scroll") {
                 dlg().setTitle("✨ Pulido v1.44.2")
                     .setMessage("• La alarma musical ya elige hora y minuto exacto en hojas propias Tu Music Flow, sin el reloj del sistema.\n• Con el teclado abierto en Buscar, ya no tapa la lista ni el mini reproductor.\n• Botones de diálogos propios con zona tocable de 48 dp.\n• Arranque más ligero: la guía IPTV espera un momento si no abres en IPTV.\n• Menús y scroll de biblioteca con menos trabajo repetido: más fluido en listas largas.\n\nSin Spotify, letras offline/manuales, IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")
