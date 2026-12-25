@@ -18,6 +18,7 @@
     <string name="error_reproducir">Could not play.</string>
     <string name="error_local">Could not play this local file. It may be damaged or unsupported; it is not your connection.</string>
     <string name="error_radio">Could not connect to this radio station. Check your connection or try another.</string>
+    <string name="error_stream">Could not connect to this online audio. Check your connection or try another episode.</string>
     <string name="radio_en_vivo">Live radio</string>
     <string name="notif_canal">Playback</string>
     <string name="widget_descripcion">Current song and Tu Music Flow controls</string>

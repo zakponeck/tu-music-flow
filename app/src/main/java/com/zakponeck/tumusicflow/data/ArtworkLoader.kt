@@ -102,6 +102,11 @@ object ArtworkLoader {
         if (track == null || track.isRadio || track.isCloud) {
             view.tag = null; view.setImageResource(R.drawable.ic_portada); return
         }
+        // Podcast/stream sin portada elegida por el usuario: no intentar
+        // abrir la URL del audio como imagen ni escanear carpetas.
+        if (track.isStreamHttp && !overrideFile(context, track).exists()) {
+            view.tag = null; view.setImageResource(R.drawable.ic_portada); return
+        }
         // Clave por URI de pista: artworkUri puede venir vacío y compartir
         // clave entre canciones mostraba portada ajena o placeholder atorado.
         // Bucket de tamano: lista y reproductor comparten decodificacion cercana.

@@ -191,13 +191,20 @@ class PlaybackService : Service() {
                 val loaded = loadArtwork(uri, artworkUri, override)
                 if (loaded != null) {
                     cachedArtKey = artKey; cachedArt = loaded
-                    // Solo actualiza si sigue sonando la misma pista.
-                    if (PlayerController.current?.uri == track?.uri) {
-                        // ExoPlayer solo se toca en main: usar valores capturados antes del hilo.
-                        updateMediaSession(title, artist, album, duration, position, playing, loaded)
-                        val updated = buildNotification(title, subtitle, playing, position, duration, loaded)
-                        runCatching {
-                            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, updated)
+                    // MediaSession/ExoPlayer solo en main y con estado fresco:
+                    // si pausaste mientras cargaba la portada, la notificación
+                    // no debe volver a mostrar "sonando" con posición vieja.
+                    gestureHandler.post {
+                        if (PlayerController.current?.uri == track?.uri) {
+                            val playingNow = PlayerController.isPlaying
+                            val positionNow = PlayerController.positionMs.toLong()
+                            val durationNow = PlayerController.durationMs.toLong()
+                                .takeIf { it > 0 } ?: duration
+                            updateMediaSession(title, artist, album, durationNow, positionNow, playingNow, loaded)
+                            val updated = buildNotification(title, subtitle, playingNow, positionNow, durationNow, loaded)
+                            runCatching {
+                                getSystemService(NotificationManager::class.java).notify(NOTIF_ID, updated)
+                            }
                         }
                     }
                 }
@@ -235,10 +242,10 @@ class PlaybackService : Service() {
         val session = mediaSession ?: return
         // Cola para Wear/Auto: reconstruir 100 items en cada refresh gastaba
         // CPU; solo cuando cambia la cola o la pista actual.
-        val queueKey = PlayerController.queue.size.toString() + "|" +
-            (PlayerController.current?.uri ?: "") + "|" +
-            (PlayerController.queue.firstOrNull()?.uri ?: "") + "|" +
-            (PlayerController.queue.lastOrNull()?.uri ?: "")
+        // Identidad de la lista: editar el centro de la cola también refresca
+        // Wear/Auto aunque tamaño, primera, última y actual no cambien.
+        val queueKey = System.identityHashCode(PlayerController.queue).toString() + "|" +
+            PlayerController.queue.size + "|" + (PlayerController.current?.uri ?: "")
         if (queueKey != lastQueueKey) {
             lastQueueKey = queueKey
             runCatching {
@@ -314,11 +321,13 @@ class PlaybackService : Service() {
                 }
             }.getOrNull()?.let { return it }
         }
-        if (Build.VERSION.SDK_INT >= 29 && uri != null) {
+        if (Build.VERSION.SDK_INT >= 29 && uri != null &&
+            (uri.startsWith("content://") || uri.startsWith("file:"))) {
             runCatching { contentResolver.loadThumbnail(Uri.parse(uri), Size(384, 384), null) }
                 .getOrNull()?.let { return it }
         }
-        if (artworkUri != null) {
+        if (!artworkUri.isNullOrBlank() &&
+            (artworkUri.startsWith("content://") || artworkUri.startsWith("file:"))) {
             runCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 contentResolver.openInputStream(Uri.parse(artworkUri))?.use { BitmapFactory.decodeStream(it, null, bounds) }

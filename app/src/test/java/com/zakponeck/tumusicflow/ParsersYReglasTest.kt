@@ -8,7 +8,10 @@ import com.zakponeck.tumusicflow.core.VideoLayout
 import com.zakponeck.tumusicflow.data.EpgParser
 import com.zakponeck.tumusicflow.data.Lyrics
 import com.zakponeck.tumusicflow.data.M3uParser
+import com.zakponeck.tumusicflow.data.BackupUrl
+import com.zakponeck.tumusicflow.data.TextoLimitado
 import com.zakponeck.tumusicflow.data.Track
+import com.zakponeck.tumusicflow.data.normalizado
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -191,5 +194,88 @@ class ParsersYReglasTest {
         assertTrue(ProTools.crossfadeSugerido(80,180,0,100) in 3..12)
         assertEquals(1, ProTools.capituloActual(listOf(0L to "A",60000L to "B"),70000))
         assertEquals("1.0 MB", ProTools.mb(1048576))
+    }
+
+    @Test fun copiaSinCredencialesNiTokensEnUrl() {
+        assertEquals("https://example.com/feed.xml?lang=es",
+            BackupUrl.sanitizar("https://usuario:clave@example.com/feed.xml?lang=es&token=abc123#frag"))
+        assertEquals("https://example.com/live/canal.m3u8",
+            BackupUrl.sanitizar("https://example.com/live/canal.m3u8?username=u&password=p&expires=99"))
+        assertEquals("https://example.com/a.mp3?x=1",
+            BackupUrl.sanitizar("https://example.com/a.mp3?x=1&access_token=zzz&sig=qq"))
+        // Texto con varias URLs (lista importada / feeds): todas saneadas.
+        val texto = BackupUrl.sanitizarTexto(
+            "#EXTINF:-1,Radio\nhttps://u:p@example.com/r.mp3?auth=secreto\nhttps://example.com/ok.mp3")
+        assertTrue(!texto.contains("secreto") && !texto.contains("u:p@"))
+        assertTrue(texto.contains("https://example.com/r.mp3"))
+        assertTrue(BackupUrl.esCanalIptv(isRadio = true, isVideo = true))
+        assertTrue(!BackupUrl.esCanalIptv(isRadio = true, isVideo = false))
+        // Lo que no es URL de red no se toca.
+        assertEquals("content://media/external/audio/123",
+            BackupUrl.sanitizar("content://media/external/audio/123"))
+    }
+
+    @Test fun lecturaConTopeRealNoEntraEntera() {
+        val ok = TextoLimitado.leer("hola".byteInputStream(), 10)
+        assertEquals("hola", ok)
+        val grande = ByteArray(100_000) { 'a'.code.toByte() }
+        assertEquals(null, TextoLimitado.leer(grande.inputStream(), 1_000))
+        assertEquals("", TextoLimitado.leerOEmpty(grande.inputStream(), 10))
+        assertEquals("", TextoLimitado.leerOEmpty(null, 10))
+    }
+
+    @Test fun podcastRssBuscableNoRadioEnVivo() {
+        val viejo = Track(id = "https://example.com/ep1.mp3", title = "Ep 1",
+            artist = "Pod", album = "Podcast RSS", uri = "https://example.com/ep1.mp3",
+            isRadio = true, folder = "Podcast RSS")
+        val corregido = viejo.normalizado()
+        assertTrue(!corregido.isRadio)
+        assertEquals("Podcast", corregido.genre)
+        assertTrue(corregido.isPodcastStream)
+        assertTrue(corregido.isStreamHttp)
+        assertEquals("", corregido.artworkUri)
+        // Una radio de verdad no se toca.
+        val radio = Track(id = "r", title = "Radio", uri = "https://example.com/r.mp3",
+            isRadio = true)
+        assertTrue(radio.normalizado().isRadio)
+        // Un canal IPTV tampoco.
+        val iptv = Track(id = "c", title = "Canal", uri = "https://example.com/c.m3u8",
+            isRadio = true, isVideo = true, folder = "Podcast RSS")
+        assertTrue(iptv.normalizado().isIptv)
+    }
+
+    @Test fun tickerSoloCuandoHaceFalta() {
+        // Pausa sin sueño: apagado aunque haya crossfade configurado.
+        assertTrue(!PlaybackMath.tickerNecesario(
+            sleepActivo = false, isPlaying = false, crossfadeSec = 5,
+            esRadio = false, esVideo = false, esStreamHttp = false,
+            repetirUna = false, abActivo = false))
+        // Sueño activo: encendido aunque esté en pausa.
+        assertTrue(PlaybackMath.tickerNecesario(
+            sleepActivo = true, isPlaying = false, crossfadeSec = 0,
+            esRadio = false, esVideo = false, esStreamHttp = false,
+            repetirUna = false, abActivo = false))
+        // Sonando local con crossfade: encendido; stream/podcast: apagado.
+        assertTrue(PlaybackMath.tickerNecesario(
+            sleepActivo = false, isPlaying = true, crossfadeSec = 5,
+            esRadio = false, esVideo = false, esStreamHttp = false,
+            repetirUna = false, abActivo = false))
+        assertTrue(!PlaybackMath.tickerNecesario(
+            sleepActivo = false, isPlaying = true, crossfadeSec = 5,
+            esRadio = false, esVideo = false, esStreamHttp = true,
+            repetirUna = false, abActivo = false))
+        // A–B sonando: encendido aunque no haya crossfade.
+        assertTrue(PlaybackMath.tickerNecesario(
+            sleepActivo = false, isPlaying = true, crossfadeSec = 0,
+            esRadio = false, esVideo = false, esStreamHttp = false,
+            repetirUna = false, abActivo = true))
+    }
+
+    @Test fun tituloM3uSinTokenVisible() {
+        val radio = M3uParser.parse("https://example.com/estacion.mp3?token=secreto123\n")
+        assertEquals("estacion.mp3", radio.single().title)
+        val iptv = M3uParser.parseIptv(
+            "https://example.com/canal.m3u8?password=secreto123\n", "x")
+        assertEquals("canal.m3u8", iptv.single().title)
     }
 }

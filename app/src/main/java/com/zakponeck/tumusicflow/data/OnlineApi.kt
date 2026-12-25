@@ -124,7 +124,7 @@ object OnlineApi {
                 out.write("\r\n--$boundary--\r\n".toByteArray())
             }
             val stream = if (c.responseCode in 200..299) c.inputStream else c.errorStream
-            val txt = stream?.bufferedReader()?.use { it.readText().take(MAX_JSON) }.orEmpty()
+            val txt = TextoLimitado.leerOEmpty(stream, MAX_JSON)
             val obj = JSONObject(txt)
             if (obj.optString("status") != "success") {
                 val err = obj.optJSONObject("error")

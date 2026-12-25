@@ -136,14 +136,21 @@ object MusicRepository {
             val exts = listOf("avi","wmv","mkv","webm","mov","m4v","flv","ogv","ts","m2ts")
             val sel = exts.joinToString(" OR ") { "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?" }
             val args = exts.map { "%.$it" }.toTypedArray()
-            val known = result.map { it.fileName.lowercase() }.toMutableSet()
+            // Mismo nombre en otra carpeta es otro video: clave con tamaño y carpeta.
+            val known = result.map {
+                it.fileName.lowercase() + "|" + it.sizeBytes + "|" + it.folder.lowercase()
+            }.toMutableSet()
             context.contentResolver.query(files, proj.toTypedArray(), sel, args, null)?.use { c ->
                 val cols = proj.associateWith { c.getColumnIndex(it) }
                 fun str(name: String): String { val i = cols[name] ?: -1; return if (i >= 0) c.getString(i).orEmpty() else "" }
                 fun lng(name: String): Long { val i = cols[name] ?: -1; return if (i >= 0 && !c.isNull(i)) c.getLong(i) else 0L }
                 while (c.moveToNext()) {
                     val name = str(MediaStore.Files.FileColumns.DISPLAY_NAME)
-                    if (name.isBlank() || !known.add(name.lowercase())) continue
+                    val carpeta = if (Build.VERSION.SDK_INT >= 29)
+                        str(MediaStore.Files.FileColumns.RELATIVE_PATH).trim().trim('/') else ""
+                    val clave = name.lowercase() + "|" +
+                        lng(MediaStore.Files.FileColumns.SIZE) + "|" + carpeta.lowercase()
+                    if (name.isBlank() || !known.add(clave)) continue
                     val id = lng(MediaStore.Files.FileColumns._ID)
                     result += Track(
                         id = "video-file-$id",
@@ -152,8 +159,7 @@ object MusicRepository {
                         uri = ContentUris.withAppendedId(files, id).toString(),
                         mimeType = str(MediaStore.Files.FileColumns.MIME_TYPE),
                         sizeBytes = lng(MediaStore.Files.FileColumns.SIZE),
-                        folder = if (Build.VERSION.SDK_INT >= 29)
-                            str(MediaStore.Files.FileColumns.RELATIVE_PATH).trim().trim('/') else "",
+                        folder = carpeta,
                         isVideo = true, fileName = name
                     )
                 }

@@ -49,22 +49,7 @@ class PlaylistStore(context: Context) {
                 val arr = root.getJSONArray(name)
                 val list = mutableListOf<Track>()
                 for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    list += Track(
-                        id = o.optString("id"),
-                        title = o.optString("title"),
-                        artist = o.optString("artist"),
-                        album = o.optString("album"),
-                        durationMs = o.optLong("durationMs"),
-                        uri = o.optString("uri"),
-                        isRadio = o.optBoolean("isRadio"),
-                        albumId = o.optLong("albumId"), mimeType = o.optString("mimeType"),
-                        sizeBytes = o.optLong("sizeBytes"), year = o.optInt("year"),
-                        trackNumber = o.optInt("trackNumber"), genre = o.optString("genre"),
-                        bitrate = o.optLong("bitrate"), folder = o.optString("folder"),
-                        isVideo = o.optBoolean("isVideo"), width = o.optInt("width"), height = o.optInt("height"), composer = o.optString("composer"),
-                        fileName = o.optString("fileName"), cloudProvider = o.optString("cloudProvider")
-                    )
+                    list += trackFromJson(arr.getJSONObject(i))
                 }
                 map[name] = list
               }
@@ -211,6 +196,20 @@ class PlaylistStore(context: Context) {
         return true
     }
 
+    private fun trackFromJson(o: JSONObject): Track = Track(
+        id = o.optString("id"), title = o.optString("title"),
+        artist = o.optString("artist"), album = o.optString("album"),
+        durationMs = o.optLong("durationMs"), uri = o.optString("uri"),
+        isRadio = o.optBoolean("isRadio"), albumId = o.optLong("albumId"),
+        mimeType = o.optString("mimeType"), sizeBytes = o.optLong("sizeBytes"),
+        year = o.optInt("year"), trackNumber = o.optInt("trackNumber"),
+        genre = o.optString("genre"), bitrate = o.optLong("bitrate"),
+        folder = o.optString("folder"), isVideo = o.optBoolean("isVideo"),
+        width = o.optInt("width"), height = o.optInt("height"),
+        composer = o.optString("composer"), fileName = o.optString("fileName"),
+        cloudProvider = o.optString("cloudProvider")
+    ).normalizado()
+
     private fun trackJson(t: Track): JSONObject = JSONObject()
         .put("id", t.id).put("title", t.title).put("artist", t.artist)
         .put("album", t.album).put("durationMs", t.durationMs).put("uri", t.uri)
@@ -347,13 +346,7 @@ fun recents(): List<Track> {
         val arr = JSONArray(raw)
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            out += Track(o.optString("id"), o.optString("title"), o.optString("artist"),
-                o.optString("album"), o.optLong("durationMs"), o.optString("uri"),
-                o.optBoolean("isRadio"), o.optLong("albumId"), o.optString("mimeType"),
-                o.optLong("sizeBytes"), o.optInt("year"), o.optInt("trackNumber"),
-                o.optString("genre"), o.optLong("bitrate"), o.optString("folder"),
-                o.optBoolean("isVideo"), o.optInt("width"), o.optInt("height"), o.optString("composer"),
-                o.optString("fileName"), o.optString("cloudProvider"))
+            out += trackFromJson(o)
         }
     }
     cachedRecents = out
@@ -380,26 +373,79 @@ fun recents(): List<Track> {
         else -> TIPOS_AJUSTE[k]
     }
 
+    /**
+     * Pista lista para salir en copia/sync: sin credenciales ni tokens en
+     * URI/id/logo. Los canales IPTV no viajan (su URL suele llevar usuario
+     * y contraseña): al restaurar se reimporta la lista propia.
+     */
+    private fun trackJsonExportable(o: JSONObject): JSONObject? {
+        if (BackupUrl.esCanalIptv(o.optBoolean("isRadio"), o.optBoolean("isVideo"))) return null
+        val copia = JSONObject(o.toString())
+        for (campo in listOf("id", "uri", "album", "title", "artist", "folder", "fileName")) {
+            val valor = copia.optString(campo)
+            if (valor.contains("://")) copia.put(campo, BackupUrl.sanitizarTexto(valor))
+        }
+        return copia
+    }
+
+    private fun playlistsExportables(raw: String?): String = runCatching {
+        val root = JSONObject(raw ?: "{}")
+        val out = JSONObject()
+        root.keys().forEach { name ->
+            val arr = root.optJSONArray(name) ?: return@forEach
+            val limpias = JSONArray()
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { trackJsonExportable(it) }?.let { limpias.put(it) }
+            }
+            out.put(name, limpias)
+        }
+        out.toString()
+    }.getOrDefault("{}")
+
+    private fun recentsExportables(raw: String?): String = runCatching {
+        val arr = JSONArray(raw ?: "[]")
+        val out = JSONArray()
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { trackJsonExportable(it) }?.let { out.put(it) }
+        }
+        out.toString()
+    }.getOrDefault("[]")
+
+    private fun countsExportables(raw: String?): String = runCatching {
+        val obj = JSONObject(raw ?: "{}")
+        val out = JSONObject()
+        obj.keys().forEach { uri ->
+            val limpia = BackupUrl.sanitizar(uri)
+            out.put(limpia, out.optInt(limpia) + obj.optInt(uri))
+        }
+        out.toString()
+    }.getOrDefault("{}")
+
     fun exportJson(): String {
         val settings = JSONObject()
         val sp = appContext.getSharedPreferences("tu_music_flow_settings", Context.MODE_PRIVATE)
         for ((k, v) in sp.all) {
             if (esSecreto(k) || tipoAjuste(k) == null) continue
+            // La última cola es estado del teléfono y puede llevar URLs IPTV
+            // o de nube con token: no viaja en copia/sync.
+            if (k.startsWith("ultima_cola_")) continue
             val entry = when (v) {
                 is Boolean -> JSONObject().put("t", "b").put("v", v)
                 is Int -> JSONObject().put("t", "i").put("v", v)
                 is Long -> JSONObject().put("t", "l").put("v", v)
                 is Float -> JSONObject().put("t", "f").put("v", v.toDouble())
-                is String -> JSONObject().put("t", "s").put("v", v)
+                // Feeds RSS y radios importadas: URLs sin credenciales/token.
+                is String -> JSONObject().put("t", "s")
+                    .put("v", if (v.contains("://")) BackupUrl.sanitizarTexto(v) else v)
                 else -> null
             }
             if (entry != null) settings.put(k, entry)
         }
         return JSONObject()
             .put("app", "Tu Music Flow").put("version", 2)
-            .put("playlists", prefs.getString(KEY, "{}"))
-            .put("recents", prefs.getString(RECENTS_KEY, "[]"))
-            .put("counts", prefs.getString(COUNTS_KEY, "{}"))
+            .put("playlists", playlistsExportables(prefs.getString(KEY, "{}")))
+            .put("recents", recentsExportables(prefs.getString(RECENTS_KEY, "[]")))
+            .put("counts", countsExportables(prefs.getString(COUNTS_KEY, "{}")))
             .put("descriptions", prefs.getString(DESCRIPTIONS_KEY, "{}"))
             .put("listenByMonth", prefs.getString("listen_by_month_json", "{}"))
             .put("playsByYear", prefs.getString("plays_by_year_json", "{}"))

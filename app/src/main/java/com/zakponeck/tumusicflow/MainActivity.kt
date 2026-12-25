@@ -174,6 +174,7 @@ class MainActivity : AppCompatActivity() {
     private var iptvCargando = false
     private var iptvCargaSeq = 0
     private var iptvCargaTerminada = false
+    private var bibliotecaCargada = false
     private val categoryTracksCache = mutableMapOf<String, List<Track>>()
     private val categorySummaryCache = mutableMapOf<Category, List<Triple<String, Int, Track?>>>()
     private var resumenCacheKey: String? = null
@@ -406,7 +407,12 @@ class MainActivity : AppCompatActivity() {
         }?.sortedBy { it.name.lowercase() }.orEmpty()
 
     private fun loadIptv(): List<Track> = iptvFiles().flatMap { f ->
-        runCatching { M3uParser.parseIptv(f.readText(), f.nameWithoutExtension) }.getOrDefault(emptyList())
+        runCatching {
+            val texto = f.inputStream().use {
+                com.zakponeck.tumusicflow.data.TextoLimitado.leer(it, 10_000_000)
+            } ?: return@runCatching emptyList()
+            M3uParser.parseIptv(texto, f.nameWithoutExtension)
+        }.getOrDefault(emptyList())
     }
 
     /**
@@ -425,6 +431,9 @@ class MainActivity : AppCompatActivity() {
                 if (isFinishing || isDestroyed || seq != iptvCargaSeq) return@runOnUiThread
                 iptv = canales; iptvCargando = false; iptvCargaTerminada = true
                 iptvRowsKey = null
+                // Si la última cola traía canales IPTV, ahora sí se puede
+                // restaurar completa (antes se perdían o se corría el índice).
+                if (bibliotecaCargada) restoreLastQueue()
                 if (tab == Tab.IPTV) refresh()
                 despues?.invoke()
             }
@@ -448,7 +457,10 @@ class MainActivity : AppCompatActivity() {
     private fun loadEpg() {
         val f = java.io.File(filesDir, "iptv/epg.xml")
         epg = if (f.exists()) runCatching {
-            com.zakponeck.tumusicflow.data.EpgParser.parse(f.readText())
+            val texto = f.inputStream().use {
+                com.zakponeck.tumusicflow.data.TextoLimitado.leer(it, 20_000_000)
+            } ?: return@runCatching emptyMap()
+            com.zakponeck.tumusicflow.data.EpgParser.parse(texto)
         }.getOrDefault(emptyMap()) else emptyMap()
     }
     private val importEpg = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -1070,7 +1082,11 @@ class MainActivity : AppCompatActivity() {
         }
         PlayerController.onSleepEnd = { runOnUiThread { toast("Temporizador de sueño: reproducción pausada 🌙") } }
         PlayerController.onError = { track -> runOnUiThread {
-            toast(getString(if (track?.isRadio == true) R.string.error_radio else R.string.error_local))
+            toast(getString(when {
+                track?.isRadio == true -> R.string.error_radio
+                track?.isStreamHttp == true -> R.string.error_stream
+                else -> R.string.error_local
+            }))
         } }
 
         applyTheme()
@@ -1297,8 +1313,11 @@ class MainActivity : AppCompatActivity() {
         val queue = PlayerController.queue
         if (queue.isEmpty()) return
         val now = System.currentTimeMillis()
-        val key = queue.size.toString() + "|" + PlayerController.index + "|" +
-            (PlayerController.current?.uri ?: "")
+        // Identidad de la lista: editar el centro de la cola (mover, quitar,
+        // agregar siguiente) crea otra lista aunque tamaño/índice/actual no
+        // cambien; antes ese cambio podía no guardarse si la app moría.
+        val key = System.identityHashCode(queue).toString() + "|" + queue.size + "|" +
+            PlayerController.index + "|" + (PlayerController.current?.uri ?: "")
         if (!force && key == lastQueueSaveKey &&
             (!PlayerController.isPlaying || now - lastQueueSaveMs < 30_000L)) return
         if (!force && key != lastQueueSaveKey && now - lastQueueSaveMs < 2_000L) return
@@ -1317,9 +1336,12 @@ class MainActivity : AppCompatActivity() {
         val uris = prefs.getString("ultima_cola_uris", "").orEmpty()
             .split("\n").filter { it.isNotBlank() }
         if (uris.isEmpty()) return
-        val byUri = (library + videos + radio + store.recents() +
+        val byUri = (library + videos + radio + iptv + store.recents() +
             store.names().flatMap { store.tracks(it) }).associateBy { it.uri }
         val tracks = uris.mapNotNull { byUri[it] }
+        // Cola con canales aún cargando: esperar a loadIptvAsync en vez de
+        // restaurar a medias y dar la cola por restaurada.
+        if (!iptvCargaTerminada && iptvFiles().isNotEmpty() && tracks.size < uris.size) return
         if (tracks.isEmpty()) return
         queueRestored = true
         PlayerController.shuffle = prefs.getBoolean("ultima_cola_aleatorio", false)
@@ -2062,7 +2084,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (gen != cargaBibliotecaGen || isFinishing || isDestroyed) return@runOnUiThread
                 if (relinked > 0) toast("Se re-vincularon $relinked canciones de la copia con tus archivos 🔗")
-                library = filtradas; videos = loadedVideos; libraryVersion++; categorySummaryCache.clear(); categoryTracksCache.clear(); sortedCacheKey = null; libraryRowsKey = null; resumenCacheKey = null
+                library = filtradas; videos = loadedVideos; bibliotecaCargada = true; libraryVersion++; categorySummaryCache.clear(); categoryTracksCache.clear(); sortedCacheKey = null; libraryRowsKey = null; resumenCacheKey = null
                 lastLibraryLoadMs = System.currentTimeMillis()
                 ArtworkLoader.clearMisses()
                 restoreLastQueue()
@@ -5672,7 +5694,7 @@ class MainActivity : AppCompatActivity() {
             }
             c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val stream = if (c.responseCode in 200..299) c.inputStream else c.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText().take(200_000) }.orEmpty()
+            val text = com.zakponeck.tumusicflow.data.TextoLimitado.leerOEmpty(stream, 200_000)
             c.disconnect()
             if (text.isBlank()) null else org.json.JSONObject(text)
         }.getOrNull()
@@ -8230,9 +8252,16 @@ class MainActivity : AppCompatActivity() {
     }
     private val importTema = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        val text = runCatching { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
-        if (text != null && aplicarTemaJson(text)) { toast("Tema importado 🎨"); applyTheme(); refresh() }
-        else toast("Ese archivo no es un tema de Tu Music Flow")
+        // Fuera del hilo principal y con tope: un archivo enorme elegido
+        // por error no congela ni tumba la app.
+        Thread {
+            val text = leerTextoLimitado(uri, 200_000)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (text != null && aplicarTemaJson(text)) { toast("Tema importado 🎨"); applyTheme(); refresh() }
+                else toast("Ese archivo no es un tema de Tu Music Flow (máx. 200 KB)")
+            }
+        }.start()
     }
     private val vozLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val dichos = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
@@ -8666,8 +8695,11 @@ class MainActivity : AppCompatActivity() {
                                     if (audio.startsWith("http")) {
                                         val durMs = duration.split(":").mapNotNull { it.toLongOrNull() }
                                             .fold(0L) { acc, v -> acc * 60 + v } * 1000
+                                        // Episodio = audio en línea buscable, no radio en vivo:
+                                        // así funcionan barra, capítulos, posición guardada y saltos.
                                         episodes += Track(id = audio, title = title.ifBlank { "Episodio" }, artist = feedTitle,
-                                            album = "Podcast RSS", durationMs = durMs, uri = audio, isRadio = true,
+                                            album = "Podcast RSS", durationMs = durMs, uri = audio, isRadio = false,
+                                            genre = "Podcast",
                                             folder = "Podcast RSS", fileName = audio.substringAfterLast('/').substringBefore('?'))
                                         if (chaptersUrl.isNotBlank()) prefs.edit().putString(
                                             "total_podcast_chapters_" + Integer.toHexString(audio.hashCode()), chaptersUrl).apply()
@@ -8689,8 +8721,20 @@ class MainActivity : AppCompatActivity() {
                     savePodcastFeeds(feeds)
                     val sh = sheet().title("🎙 $feedTitle", "${episodes.size} episodios · toca para reproducir")
                     episodes.forEach { ep ->
-                        sh.item("▶", ep.title, if (ep.durationMs > 0) formatTime(ep.durationMs) else "Streaming") {
+                        val pos = prefs.getInt("pos_" + Integer.toHexString(ep.uri.hashCode()), 0)
+                        val detalle = listOf(
+                            if (ep.durationMs > 0) formatTime(ep.durationMs) else "Streaming",
+                            if (pos > 5_000) "ibas en ${formatTime(pos.toLong())}" else ""
+                        ).filter { it.isNotBlank() }.joinToString(" · ")
+                        sh.item("▶", ep.title, detalle) {
                             playAndOpen(episodes, episodes.indexOf(ep))
+                            // Continuar donde ibas (si no estabas ya al final).
+                            if (pos > 5_000 && (ep.durationMs <= 0 || pos < ep.durationMs - 10_000)) {
+                                val u = ep.uri
+                                mainHandler.postDelayed({
+                                    if (PlayerController.current?.uri == u) PlayerController.seekTo(pos)
+                                }, 700)
+                            }
                         }
                     }
                     sh.section("Offline")
@@ -9377,6 +9421,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showV113Menu() {
         sheet().title("✨ Novedades", "Todo sin Spotify · letras solo offline")
+            .item("✨", "Arreglo v1.44.4", "Podcast buscable, copia sin tokens, menos batería") {
+                dlg().setTitle("✨ Arreglo v1.44.4")
+                    .setMessage("• Los episodios de podcast RSS ya se pueden buscar con la barra, saltar capítulos y guardar dónde ibas: antes se trataban como radio en vivo y no dejaban adelantar.\n• La copia de seguridad y la sincronización ya no llevan contraseñas ni tokens en las URLs, y los canales IPTV no viajan en la copia (reimporta tu lista al restaurar).\n• Si la última cola traía canales IPTV, ahora se restaura completa con su índice.\n• Menos batería: el reproductor ya no despierta cada 2 segundos en pausa sin temporizador.\n• Una respuesta gigante de nube, capítulos RSS, Sender o un tema importado ya no puede tumbar la app por memoria.\n\nSin Spotify, letras offline/manuales, IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")
+                    .setPositiveButton("Entendido", null).show()
+            }
             .item("✨", "Pulido v1.44.3", "Salir sin tirón y portadas anchas sin aplastar") {
                 dlg().setTitle("✨ Pulido v1.44.3")
                     .setMessage("• La copia automática ya se exporta y escribe en segundo plano al salir, sin congelar la pantalla con listas grandes.\n• Las portadas muy anchas o altas ya no se decodifican aplastadas a una franja borrosa.\n\nSin Spotify, letras offline/manuales, IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")
@@ -10132,7 +10181,10 @@ class MainActivity : AppCompatActivity() {
                         val conn = java.net.URL(chaptersUrl).openConnection() as java.net.HttpURLConnection
                         conn.connectTimeout = 15000; conn.readTimeout = 30000
                         if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
-                        val json = conn.inputStream.bufferedReader().readText(); conn.disconnect()
+                        val json = conn.inputStream.use {
+                            com.zakponeck.tumusicflow.data.TextoLimitado.leer(it, 2_000_000)
+                        } ?: error("Capítulos RSS demasiado grandes")
+                        conn.disconnect()
                         com.zakponeck.tumusicflow.core.ProTools.parseChaptersJson(json)
                     }
                     runOnUiThread {
@@ -10351,7 +10403,10 @@ class MainActivity : AppCompatActivity() {
                 val conn = java.net.URL("http://$dir/$ruta?pin=$pin").openConnection() as java.net.HttpURLConnection
                 conn.connectTimeout = 15000; conn.readTimeout = 30000
                 if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode} (revisa PIN)")
-                val texto = conn.inputStream.bufferedReader().readText(); conn.disconnect()
+                val texto = conn.inputStream.use {
+                    com.zakponeck.tumusicflow.data.TextoLimitado.leer(it, 10_000_000)
+                } ?: error("Respuesta Sender demasiado grande")
+                conn.disconnect()
                 if (lista) importarListaSender(texto) else fusionarFavoritosJson(texto)
             }
             runOnUiThread {

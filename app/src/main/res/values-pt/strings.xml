@@ -18,6 +18,7 @@
     <string name="error_reproducir">Não foi possível reproduzir.</string>
     <string name="error_local">Arquivo local danificado ou não suportado; não é sua conexão.</string>
     <string name="error_radio">Não conectou à estação. Verifique sua conexão.</string>
+    <string name="error_stream">Não conectou a este áudio online. Verifique sua conexão ou tente outro episódio.</string>
     <string name="radio_en_vivo">Rádio ao vivo</string>
     <string name="notif_canal">Reprodução</string>
     <string name="widget_descripcion">Música atual e controles</string>

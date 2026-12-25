@@ -74,7 +74,8 @@ object M3uParser {
                     // Solo streams http(s): un .m3u importado no debe apuntar a archivos locales.
                     if (!(line.startsWith("http://", true) || line.startsWith("https://", true)) ||
                         line.length > 2000 || tracks.size >= 2000) { pendingTitle = null; continue }
-                    val title = (pendingTitle ?: line.substringAfterLast('/').ifBlank { line }).take(200)
+                    val title = (pendingTitle ?: line.substringBefore('?').substringBefore('#')
+                        .substringAfterLast('/').ifBlank { "Radio" }).take(200)
                     tracks += Track(
                         id = line,
                         title = title,
@@ -115,7 +116,10 @@ object M3uParser {
                         line.startsWith("rtsp://", true)
                     if (ok && line.length <= 4000) {
                         out += Track(
-                            id = line, title = title.ifBlank { line.substringAfterLast('/').ifBlank { "Canal" } },
+                            id = line, title = title.ifBlank {
+                                line.substringBefore('?').substringBefore('#')
+                                    .substringAfterLast('/').ifBlank { "Canal" }
+                            },
                             artist = group, album = logo, genre = tvgId, uri = line,
                             isRadio = true, isVideo = true,
                             mimeType = if (line.contains(".m3u8", true)) "application/x-mpegURL" else "video/*",

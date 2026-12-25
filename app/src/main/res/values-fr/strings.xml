@@ -18,6 +18,7 @@
     <string name="error_reproducir">Lecture impossible.</string>
     <string name="error_local">Fichier endommagé ou non pris en charge; pas votre connexion.</string>
     <string name="error_radio">Station injoignable. Vérifiez votre connexion.</string>
+    <string name="error_stream">Audio en ligne injoignable. Vérifiez votre connexion ou essayez un autre épisode.</string>
     <string name="radio_en_vivo">Radio en direct</string>
     <string name="notif_canal">Lecture</string>
     <string name="widget_descripcion">Chanson actuelle et contrôles</string>

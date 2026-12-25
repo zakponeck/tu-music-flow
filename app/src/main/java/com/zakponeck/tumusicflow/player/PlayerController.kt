@@ -111,6 +111,7 @@ object PlayerController {
                 Repeat.ONE -> Player.REPEAT_MODE_ONE
             }
             player?.repeatMode = mode; standby?.repeatMode = mode
+            programarTicker()
         }
 
     // Ajustes de reproducción (los guarda MainActivity en preferencias)
@@ -148,6 +149,9 @@ object PlayerController {
     /** ReplayGain leído de la etiqueta de la pista actual, en dB. */
     var replayGainDb: Float? = null; private set
     var replayGainPeak: Float? = null; private set
+    // ReplayGain de la pista que entra en crossfade (llega antes de promoverla).
+    private var pendingReplayGainDb: Float? = null
+    private var pendingReplayGainPeak: Float? = null
     var sleepEndsAtMs: Long = 0L; private set
     /** Segundos de fundido bajando volumen antes de pausar por sueño. */
     var sleepFadeSec: Int = 10
@@ -211,7 +215,7 @@ object PlayerController {
     private var abUri: String? = null
     private var abA = -1
     private var abB = -1
-    fun setAB(uri: String?, a: Int, b: Int) { abUri = uri; abA = a; abB = b }
+    fun setAB(uri: String?, a: Int, b: Int) { abUri = uri; abA = a; abB = b; programarTicker() }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -219,8 +223,26 @@ object PlayerController {
             checkCrossfade()
             val t = current
             if (t != null && t.uri == abUri && abA >= 0 && abB > abA && isPlaying && positionMs >= abB) seekTo(abA)
-            handler.postDelayed(this, siguienteEsperaTicker())
+            programarTicker()
         }
+    }
+
+    /**
+     * Batería: el temporizador solo vive si hay algo que vigilar (sueño,
+     * crossfade local o A–B sonando). En pausa sin sueño se apaga del todo;
+     * antes despertaba cada 2 s para siempre.
+     */
+    private fun programarTicker() {
+        handler.removeCallbacks(ticker)
+        val t = current
+        val necesario = PlaybackMath.tickerNecesario(
+            sleepActivo = sleepEndsAtMs > 0L, isPlaying = isPlaying,
+            crossfadeSec = crossfadeSec, esRadio = t?.isRadio == true,
+            esVideo = t?.isVideo == true, esStreamHttp = t?.isStreamHttp == true,
+            repetirUna = repeat == Repeat.ONE,
+            abActivo = t != null && t.uri == abUri && abA >= 0 && abB > abA
+        )
+        if (necesario) handler.postDelayed(ticker, siguienteEsperaTicker())
     }
 
     /**
@@ -240,13 +262,15 @@ object PlayerController {
             }
         }
         if (isPlaying && crossfadeSec > 0 && current?.isRadio != true &&
-            current?.isVideo != true && repeat != Repeat.ONE) {
+            current?.isVideo != true && current?.isStreamHttp != true && repeat != Repeat.ONE) {
             val dur = durationMs
             if (dur > 0) {
                 val hastaFundido = dur - positionMs - crossfadeSec * 1_000L
+                // A 2× la posición avanza el doble: esperar en tiempo real.
+                val hastaReal = (hastaFundido / speed.coerceAtLeast(0.5f)).toLong()
                 val esperaCrossfade = when {
                     hastaFundido <= 0L -> 250L
-                    else -> minOf(5_000L, hastaFundido.coerceAtLeast(250L))
+                    else -> minOf(5_000L, hastaReal.coerceAtLeast(250L))
                 }
                 espera = minOf(espera, esperaCrossfade)
             }
@@ -254,9 +278,10 @@ object PlayerController {
         val t = current
         if (isPlaying && t != null && t.uri == abUri && abA >= 0 && abB > abA) {
             val hastaB = abB - positionMs
+            val hastaRealB = ((hastaB - 1_000L) / speed.coerceAtLeast(0.5f)).toLong()
             val esperaAb = when {
                 hastaB <= 1_000L -> 250L
-                else -> minOf(5_000L, (hastaB - 1_000L).coerceAtLeast(250L))
+                else -> minOf(5_000L, hastaRealB.coerceAtLeast(250L))
             }
             espera = minOf(espera, esperaAb)
         }
@@ -274,6 +299,7 @@ object PlayerController {
         reverbPreset = reverb
         normalize = normalizeValue
         if (crossfadeSec == 0) cancelCrossfade(restoreVolume = true)
+        programarTicker()
     }
 
     private var sleepAtEndFlag = false
@@ -291,6 +317,7 @@ object PlayerController {
         sleepEndsAtMs = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
         // Si se cancela durante el fundido final, devolver el volumen (antes se quedaba bajo).
         if (minutes <= 0 && !crossfading) player?.volume = 1f
+        programarTicker()
         onChanged?.invoke()
     }
 
@@ -305,6 +332,7 @@ object PlayerController {
                 player?.pause()
                 player?.volume = 1f
                 onSleepEnd?.invoke()
+                programarTicker()
                 onChanged?.invoke()
             }
             remaining < sleepFadeSec * 1000L && player?.isPlaying == true && !crossfading -> {
@@ -426,11 +454,13 @@ object PlayerController {
             applyWakeMode()
             current?.let { appContext?.let { ctx -> PlaybackService.start(ctx, it) } }
             applyNormalize(); applyAudioFx(bassStrength.toInt(), virtualizerStrength.toInt())
+            programarTicker()
             onChanged?.invoke()
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (owner !== player) return
             appContext?.let { PlaybackService.refresh(it) }
+            programarTicker()
             onChanged?.invoke()
         }
         override fun onPlaybackStateChanged(state: Int) {
@@ -444,9 +474,9 @@ object PlayerController {
             if (owner === player) appContext?.let { PlaybackService.refresh(it) }
         }
         override fun onMetadata(metadata: Metadata) {
-            if (owner !== player) return
+            if (owner !== player && owner !== standby) return
             val track = current ?: return
-            if (!track.isRadio) {
+            if (!track.isRadio || owner === standby) {
                 var foundGain: Float? = null
                 var foundPeak: Float? = null
                 for (i in 0 until metadata.length()) {
@@ -466,7 +496,13 @@ object PlayerController {
                         ?: numberAfter("replaygain_album_peak")
                 }
                 if (foundGain != null || foundPeak != null) {
-                    replayGainDb = foundGain; replayGainPeak = foundPeak; applyNormalize()
+                    if (owner === standby) {
+                        // La que entra en crossfade: guardar para al promoverla,
+                        // no aplicar la ganancia de la pista saliente a la nueva.
+                        pendingReplayGainDb = foundGain; pendingReplayGainPeak = foundPeak
+                    } else {
+                        replayGainDb = foundGain; replayGainPeak = foundPeak; applyNormalize()
+                    }
                 }
                 return
             }
@@ -504,8 +540,9 @@ object PlayerController {
         override fun onPlayerError(error: PlaybackException) {
             if (owner !== player) { cancelCrossfade(restoreVolume = true); return }
             val track = current
-            // Radio: reintenta sola hasta 3 veces con espera creciente.
-            if (track?.isRadio == true && radioRetries < 3) {
+            // Radio y audio en línea (podcast/nube): reintenta solo hasta
+            // 3 veces con espera creciente ante un corte de red.
+            if ((track?.isRadio == true || track?.isStreamHttp == true) && radioRetries < 3) {
                 radioRetries++
                 val attempt = radioRetries
                 handler.postDelayed({
@@ -526,10 +563,11 @@ object PlayerController {
     }
 
     private fun applyWakeMode() {
-        // Wake lock según fuente: red para radio, local para archivos.
+        // Wake lock según fuente: red para radio/podcast/nube, local para archivos.
         runCatching {
             player?.setWakeMode(
-                if (current?.isRadio == true) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL
+                if (current?.isRadio == true || current?.isStreamHttp == true)
+                    C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL
             )
         }
     }
@@ -641,8 +679,7 @@ object PlayerController {
         exo.addListener(listenerFor(exo))
         player = exo
         playerRadioBuffer = radioBuffer
-        handler.removeCallbacks(ticker)
-        handler.post(ticker)
+        programarTicker()
         return exo
     }
 
@@ -731,6 +768,7 @@ object PlayerController {
             radioNowPlaying = null; radioNowPlayingStation = current?.title
         }
         replayGainDb = null; replayGainPeak = null
+        pendingReplayGainDb = null; pendingReplayGainPeak = null
         crossfadeForIndex = -1
         lastErrorUri = null
         radioRetries = 0
@@ -791,7 +829,9 @@ object PlayerController {
         val exo = player ?: return
         val track = current ?: return
         if (crossfadeSec <= 0 || crossfading || !exo.isPlaying) return
-        if (track.isRadio || track.isVideo || repeat == Repeat.ONE) return
+        // Sin crossfade en streams: precargar otro episodio/canción de nube
+        // gastaba datos y podía cortar la que suena.
+        if (track.isRadio || track.isVideo || track.isStreamHttp || repeat == Repeat.ONE) return
         val duration = durationMs
         if (duration <= 0) return
         val remaining = duration - positionMs
@@ -801,7 +841,7 @@ object PlayerController {
         val nextIndex = exo.nextMediaItemIndex
         if (nextIndex == C.INDEX_UNSET || nextIndex !in queue.indices) return
         val nextTrack = queue[nextIndex]
-        if (nextTrack.isRadio || nextTrack.isVideo) return
+        if (nextTrack.isRadio || nextTrack.isVideo || nextTrack.isStreamHttp) return
         val ctx = appContext ?: return
         crossfadeForIndex = index
         crossfading = true
@@ -854,15 +894,23 @@ object PlayerController {
         crossfadeForIndex = -1
         next.volume = 1f
         runCatching { old?.stop(); old?.release() }
+        // ReplayGain de la pista entrante (o ninguno), nunca el de la saliente.
+        replayGainDb = pendingReplayGainDb; replayGainPeak = pendingReplayGainPeak
+        pendingReplayGainDb = null; pendingReplayGainPeak = null
+        radioRetries = 0
         // La sesión de audio cambió: ecualizador/normalización se recrean.
+        runCatching { equalizer?.release() }; equalizer = null
         eqSession = 0; loudSession = 0; fxSession = 0
+        applyWakeMode()
         applyNormalize(); applyAudioFx(bassStrength.toInt(), virtualizerStrength.toInt())
+        programarTicker()
         current?.let { appContext?.let { ctx -> PlaybackService.start(ctx, it) } }
         onChanged?.invoke()
     }
 
     private fun cancelCrossfade(restoreVolume: Boolean) {
         rampGeneration++
+        pendingReplayGainDb = null; pendingReplayGainPeak = null
         if (standby != null) {
             runCatching { standby?.stop(); standby?.release() }
             standby = null

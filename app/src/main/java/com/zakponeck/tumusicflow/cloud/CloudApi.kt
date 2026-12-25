@@ -3,6 +3,7 @@ package com.zakponeck.tumusicflow.cloud
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import com.zakponeck.tumusicflow.data.TextoLimitado
 import com.zakponeck.tumusicflow.data.Track
 import org.json.JSONArray
 import org.json.JSONObject
@@ -67,13 +68,8 @@ object CloudApi {
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val body = stream?.use { input ->
-            val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16 * 1024)
-            while (true) {
-                val n = input.read(buf); if (n < 0) break
-                if (out.size() + n > 16 * 1024 * 1024) throw IllegalStateException("Respuesta de nube demasiado grande")
-                out.write(buf, 0, n)
-            }
-            out.toString(Charsets.UTF_8.name())
+            TextoLimitado.leer(input, 16 * 1024 * 1024)
+                ?: throw IllegalStateException("Respuesta de nube demasiado grande")
         }.orEmpty()
         conn.disconnect()
         return Resp(code, body)
@@ -372,8 +368,9 @@ object CloudApi {
                 conn.doOutput = true
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
                 val code = conn.responseCode
-                val text = (if (code in 200..299 || code == 207) conn.inputStream else conn.errorStream)
-                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val text = TextoLimitado.leerOEmpty(
+                    if (code in 200..299 || code == 207) conn.inputStream else conn.errorStream,
+                    16 * 1024 * 1024)
                 conn.disconnect()
                 if (code !in 200..299 && code != 207) throw IllegalStateException("WebDAV: HTTP $code")
                 text
@@ -496,9 +493,14 @@ object CloudApi {
         headers.forEach { (k,v) -> conn.setRequestProperty(k,v) }
         if (body != null) { conn.doOutput = true; conn.setRequestProperty("Content-Type", contentType); conn.outputStream.use { it.write(body) } }
         val code = conn.responseCode
-        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
-            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        conn.disconnect(); return Resp(code, text)
+        // Tope alineado con la importación de copia (20 MB): una sync
+        // corrupta o gigante no debe tumbar la app por memoria.
+        val leido = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.use { TextoLimitado.leer(it, 20_000_000) }
+        conn.disconnect()
+        if (leido == null && code in 200..299)
+            throw IllegalStateException("Copia de nube demasiado grande")
+        return Resp(code, leido.orEmpty())
     }
 
     private const val SYNC_NAME = "tu-music-flow-sync.json"

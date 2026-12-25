@@ -29,11 +29,19 @@ data class Track(
         uri.contains("graph.microsoft.com/") || uri.contains("api.box.com/")
     /** Canal IPTV importado por el usuario: video en vivo (sin fuentes incluidas). */
     val isIptv: Boolean get() = isVideo && isRadio
+    /** Audio/video por red (podcast RSS, nube, radio): necesita wifi despierto. */
+    val isStreamHttp: Boolean get() =
+        uri.startsWith("http://", true) || uri.startsWith("https://", true)
+    /** Episodio de podcast: audio en línea buscable, NO radio en vivo. */
+    val isPodcastStream: Boolean get() = !isVideo && isStreamHttp &&
+        (album == "Podcast RSS" || folder == "Podcast RSS" ||
+            genre.contains("podcast", true))
     val isFlac: Boolean get() = mimeType.contains("flac", true) || uri.endsWith(".flac", true)
     val formatLabel: String get() = when {
         isIptv -> if (uri.contains(".m3u8", true)) "IPTV · HLS" else "IPTV"
         isCloud -> fileName.substringAfterLast('.', "").uppercase().ifBlank { "Nube" }
         isRadio -> "Radio"
+        genre.contains("podcast", true) -> "Podcast"
         isVideo -> {
             val ext = fileName.substringAfterLast('.', "").uppercase()
             when {
@@ -62,6 +70,23 @@ data class Track(
         artist.isNotBlank() -> artist + if (isFlac) " · FLAC" else ""
         else -> "Artista desconocido" + if (isFlac) " · FLAC" else ""
     }
-    val artworkUri: String get() = if (!isRadio && !isCloud && albumId > 0)
-        "content://media/external/audio/albumart/$albumId" else uri
+    val artworkUri: String get() = when {
+        !isRadio && !isCloud && albumId > 0 ->
+            "content://media/external/audio/albumart/$albumId"
+        // Solo fuentes locales: una URL http de podcast/nube no es portada y
+        // abrirla como imagen solo gastaba red y fallaba.
+        uri.startsWith("content://") || uri.startsWith("file:") -> uri
+        else -> ""
+    }
 }
+
+/**
+ * Episodios RSS guardados por versiones anteriores quedaron marcados como
+ * radio en vivo: no se podía buscar dentro, ni guardar posición, ni saltar
+ * capítulos. Al cargarlos se corrigen a audio en línea buscable.
+ */
+fun Track.normalizado(): Track =
+    if (isRadio && !isVideo && (album == "Podcast RSS" || folder == "Podcast RSS" ||
+            genre.contains("podcast", true)))
+        copy(isRadio = false, genre = genre.ifBlank { "Podcast" })
+    else this

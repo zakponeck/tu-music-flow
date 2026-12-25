@@ -18,6 +18,7 @@
     <string name="error_reproducir">Nie można odtworzyć.</string>
     <string name="error_local">Plik uszkodzony lub nieobsługiwany; to nie połączenie.</string>
     <string name="error_radio">Nie połączono ze stacją. Sprawdź połączenie.</string>
+    <string name="error_stream">Nie połączono z tym audio online. Sprawdź połączenie lub spróbuj innego odcinka.</string>
     <string name="radio_en_vivo">Radio na żywo</string>
     <string name="notif_canal">Odtwarzanie</string>
     <string name="widget_descripcion">Bieżący utwór i sterowanie</string>

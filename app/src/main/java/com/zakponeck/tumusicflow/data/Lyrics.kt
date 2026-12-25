@@ -70,7 +70,8 @@ object Lyrics {
      * preferentemente en la misma carpeta de la canción. No usa internet.
      */
     fun findLocal(context: Context, track: Track): String? {
-        if (track.isRadio || track.isVideo) return null
+        // Solo biblioteca local: un episodio RSS no tiene .lrc junto al archivo.
+        if (track.isRadio || track.isVideo || track.isStreamHttp) return null
         val candidates = listOf(
             "${track.title}.lrc",
             "${track.artist} - ${track.title}.lrc",
