@@ -52,6 +52,45 @@ class SheetMenu(
     private val dialog = Dialog(context, R.style.Theme_TuMusicFlow_Sheet)
     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val animated = mutableListOf<View>()
+    /** Una sola acción por hoja: doble toque o dos filas a la vez no disparan dos. */
+    private var accionDisparada = false
+    /** Ya se avisó a la compuerta que esta hoja empezó a cerrarse. */
+    private var cierreNotificado = false
+    /** dismiss() antes de que la apertura encolada ocurra: ya no debe abrirse. */
+    private var aperturaCancelada = false
+    /** Aviso extra al cerrar, sin pisar el listener de la compuerta. */
+    private var alCerrarExtra: (() -> Unit)? = null
+
+    /** Registra un aviso al cerrar la hoja (no reemplaza la compuerta). */
+    fun onClose(accion: () -> Unit): SheetMenu { alCerrarExtra = accion; return this }
+    private val handler = Handler(Looper.getMainLooper())
+
+    /**
+     * Cierra la hoja y encadena [accion] a que el cierre TERMINE (animación
+     * de salida acabada), no al siguiente frame. Abrir la siguiente hoja o
+     * diálogo mientras la actual aún salía era la causa de los cierres al
+     * tocar menús en cadena.
+     */
+    private fun cerrarYDespues(accion: () -> Unit) {
+        if (accionDisparada) return
+        accionDisparada = true
+        if (!cierreNotificado) {
+            cierreNotificado = true
+            CompuertaHojas.gate.empiezaCierre {
+                val a = context as? Activity
+                if (a == null || (!a.isFinishing && !a.isDestroyed)) accion()
+            }
+            programarFinCierre()
+        }
+        dialog.dismiss()
+    }
+
+    /** Cuando la animación de salida acaba, la compuerta suelta lo encolado. */
+    private fun programarFinCierre() {
+        handler.postDelayed({
+            CompuertaHojas.gate.alTerminarCierre().forEach { it() }
+        }, CompuertaHojas.CIERRE_MS)
+    }
 
     private fun dp(v: Int) = (v * context.resources.displayMetrics.density).toInt()
     private fun withAlpha(color: Int, alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
@@ -82,8 +121,12 @@ class SheetMenu(
         }
     }
 
-    /** Cierra la hoja (para encadenar otra hoja o un diálogo). */
-    fun dismiss() = dialog.dismiss()
+    /** Cierra la hoja (para encadenar otra hoja o un diálogo). Si su apertura
+     *  aún estaba en cola esperando otro cierre, se cancela y no aparece. */
+    fun dismiss() {
+        aperturaCancelada = true
+        if (dialog.isShowing) dialog.dismiss()
+    }
 
     fun title(title: String, subtitle: String? = null): SheetMenu {
         val col = LinearLayout(context).apply {
@@ -276,16 +319,11 @@ class SheetMenu(
             text = trailing; setTextColor(cSoft); textSize = Diseno.TEXTO_CUERPO * textScale
             typeface = typeface(); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.END; setPadding(dp(10), 0, 0, 0)
         })
-        var clicked = false
         row.setOnClickListener {
-            if (clicked) return@setOnClickListener
-            clicked = true
             row.animate().cancel()
-            dialog.dismiss()
-            // No usar row.post: al cerrar el diálogo la fila se desprende de la
-            // ventana y Android puede no ejecutar nunca ese runnable, por lo que
-            // la navegación se perdía. El Handler principal siempre lo entrega.
-            Handler(Looper.getMainLooper()).post { val a = context as? Activity; if (a == null || (!a.isFinishing && !a.isDestroyed)) onClick() }
+            // La acción espera a que la hoja termine de cerrarse; la guardia
+            // de hoja impide que un segundo toque (esta u otra fila) la repita.
+            cerrarYDespues(onClick)
         }
         body.addView(row); animated += row
         return this
@@ -300,7 +338,6 @@ class SheetMenu(
                 setPadding(dp(16), dp(4), dp(16), dp(4))
             }
             pair.forEach { (icon, label, action) ->
-                var clicked = false
                 val card = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                     minimumHeight = dp(76); isClickable = true; isFocusable = true
@@ -314,11 +351,7 @@ class SheetMenu(
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
                         marginStart = dp(4); marginEnd = dp(4)
                     }
-                    setOnClickListener {
-                        if (clicked) return@setOnClickListener
-                        clicked = true; dialog.dismiss()
-                        Handler(Looper.getMainLooper()).post { val a = context as? Activity; if (a == null || (!a.isFinishing && !a.isDestroyed)) action() }
-                    }
+                    setOnClickListener { cerrarYDespues(action) }
                 }
                 card.addView(TextView(context).apply {
                     text = packedIcon(icon); textSize = 22f * textScale; gravity = Gravity.CENTER
@@ -380,8 +413,27 @@ class SheetMenu(
     }
 
     fun show(): Dialog {
+        // Si otra hoja/diálogo se está cerrando, esta apertura espera en cola
+        // a que el cierre termine en vez de abrir encima de la salida.
+        if (!CompuertaHojas.gate.pedir { if (!aperturaCancelada) mostrarAhora() }) return dialog
+        mostrarAhora()
+        return dialog
+    }
+
+    private fun mostrarAhora() {
+        if (aperturaCancelada || dialog.isShowing) return
         val activity = context as? Activity
-        if (activity != null && (activity.isFinishing || activity.isDestroyed)) return dialog
+        if (activity != null && (activity.isFinishing || activity.isDestroyed)) return
+        dialog.setOnDismissListener {
+            // Cierre por fuera, asa o Atrás: también pasa por la compuerta,
+            // para que lo siguiente no abra durante la animación de salida.
+            if (!cierreNotificado) {
+                cierreNotificado = true
+                CompuertaHojas.gate.empiezaCierre()
+                programarFinCierre()
+            }
+            alCerrarExtra?.invoke()
+        }
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val r = dp(Diseno.RADIO_HOJA).toFloat()
@@ -433,14 +485,13 @@ class SheetMenu(
         }
         dialog.setCanceledOnTouchOutside(true)
         root.post { ViewCompat.requestApplyInsets(root) }
-        runCatching { dialog.show() }.getOrElse { return dialog }
+        runCatching { dialog.show() }.getOrElse { return }
         // Entrada escalonada de las filas (máximo 10 para no alargar la animación).
         animated.forEachIndexed { i, v ->
             v.alpha = 0f; v.translationY = dp(14).toFloat()
             v.animate().alpha(1f).translationY(0f)
                 .setStartDelay(60L + minOf(i, 10) * 28L).setDuration(200).start()
         }
-        return dialog
     }
 
     private companion object {

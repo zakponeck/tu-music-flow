@@ -76,6 +76,7 @@ import com.zakponeck.tumusicflow.ui.Diseno
 import com.zakponeck.tumusicflow.player.PlaybackService
 import com.zakponeck.tumusicflow.player.Eq10
 import com.zakponeck.tumusicflow.player.PlayerController
+import com.zakponeck.tumusicflow.ui.CompuertaHojas
 import com.zakponeck.tumusicflow.ui.SheetMenu
 import com.zakponeck.tumusicflow.ui.VisualizerView
 import com.zakponeck.tumusicflow.widget.MusicWidgetProvider
@@ -197,6 +198,8 @@ class MainActivity : AppCompatActivity() {
     private var focoRunnable: Runnable? = null
     private var focoPrev: Pair<Int, Int>? = null
     private lateinit var panelReproductor: View
+    /** Último swipe del mini reproductor, para no abrir el grande tras deslizar. */
+    private var miniSwipeAt = 0L
     private lateinit var saludo: TextView
     private lateinit var resumen: TextView
     private lateinit var seccionInicio: TextView
@@ -946,7 +949,10 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnCompartirGrande).setOnClickListener {
             PlayerController.current?.let { showShareTrack(it) } ?: toast("Elige una canción primero")
         }
-        panelReproductor.setOnClickListener { openFullPlayer() }
+        panelReproductor.setOnClickListener {
+            // Tras un swipe no abrir también el reproductor grande.
+            if (System.currentTimeMillis() - miniSwipeAt > 400) openFullPlayer()
+        }
         findViewById<Button>(R.id.btnCerrarGrande).setOnClickListener { closeFullPlayer() }
         // ⛶ directo a pantalla completa (video o música); opciones en btnVideoPantalla.
         findViewById<Button>(R.id.btnPantallaCompleta).setOnClickListener { toggleFullscreen() }
@@ -1115,6 +1121,7 @@ class MainActivity : AppCompatActivity() {
         })
         applyWindowInsets()
         setupSwipeTabs()
+        setupMiniSwipe()
         runCatching {
             ContextCompat.registerReceiver(this, volumenReceiver,
                 android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"), ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -4123,6 +4130,42 @@ class MainActivity : AppCompatActivity() {
         panelInicio.setOnTouchListener(listener)
     }
 
+    /**
+     * Swipe en toda la zona segura del mini reproductor (portada, título y
+     * datos; los botones y el progreso conservan su toque porque son hijos
+     * que consumen el suyo): izquierda = siguiente, derecha = anterior,
+     * arriba = abrir el reproductor grande. La zona ya queda por encima de
+     * la barra de navegación gracias a los insets de la raíz, con gestos o
+     * con 3 botones, así el gesto no pelea con el del sistema.
+     */
+    private fun setupMiniSwipe() {
+        var downX = 0f; var downY = 0f
+        panelReproductor.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; false }
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - downX; val dy = event.y - downY
+                    val densidad = resources.displayMetrics.density
+                    val umbralX = 56 * densidad; val umbralY = 48 * densidad
+                    when {
+                        kotlin.math.abs(dx) > umbralX && kotlin.math.abs(dy) < umbralX * 0.7f -> {
+                            miniSwipeAt = System.currentTimeMillis()
+                            if (dx < 0) PlayerController.next() else PlayerController.previous()
+                            true
+                        }
+                        dy < -umbralY && kotlin.math.abs(dx) < umbralY -> {
+                            miniSwipeAt = System.currentTimeMillis()
+                            openFullPlayer()
+                            true
+                        }
+                        else -> false // toque normal: el clic abre el grande
+                    }
+                }
+                else -> false
+            }
+        }
+    }
+
     private fun swipeTab(direction: Int) {
         if (direction < 0 && (openPlaylist != null || categoryValue != null || category != null)) {
             goBack(); return
@@ -4338,14 +4381,82 @@ class MainActivity : AppCompatActivity() {
      */
     private inner class DlgBuilder(act: MainActivity) :
         AlertDialog.Builder(act, R.style.Theme_TuMusicFlow_Dialog) {
+        /** Una sola acción por diálogo y encadenada al cierre, igual que las
+         *  hojas: antes el botón abría la siguiente hoja/diálogo mientras
+         *  este aún se estaba cerrando. */
+        private var accionDisparada = false
+        private var cierreNotificado = false
+        private var extraDismiss: android.content.DialogInterface.OnDismissListener? = null
+
+        /** No pisa el listener de la compuerta: se guarda y se llama junto a él. */
+        override fun setOnDismissListener(
+            listener: android.content.DialogInterface.OnDismissListener?
+        ): AlertDialog.Builder { extraDismiss = listener; return this }
+
+        private fun envolver(
+            listener: android.content.DialogInterface.OnClickListener?
+        ): android.content.DialogInterface.OnClickListener =
+            android.content.DialogInterface.OnClickListener { d, which ->
+                if (accionDisparada) return@OnClickListener
+                accionDisparada = true
+                if (!cierreNotificado) {
+                    cierreNotificado = true
+                    CompuertaHojas.gate.empiezaCierre {
+                        if (!isFinishing && !isDestroyed) listener?.onClick(d, which)
+                    }
+                    mainHandler.postDelayed({
+                        CompuertaHojas.gate.alTerminarCierre().forEach { it() }
+                    }, CompuertaHojas.CIERRE_DIALOGO_MS)
+                }
+            }
+
+        override fun setPositiveButton(
+            text: CharSequence?, listener: android.content.DialogInterface.OnClickListener?
+        ): AlertDialog.Builder = super.setPositiveButton(text, envolver(listener))
+
+        override fun setNegativeButton(
+            text: CharSequence?, listener: android.content.DialogInterface.OnClickListener?
+        ): AlertDialog.Builder = super.setNegativeButton(text, envolver(listener))
+
+        override fun setNeutralButton(
+            text: CharSequence?, listener: android.content.DialogInterface.OnClickListener?
+        ): AlertDialog.Builder = super.setNeutralButton(text, envolver(listener))
+
+        override fun setItems(
+            items: Array<out CharSequence>?,
+            listener: android.content.DialogInterface.OnClickListener?
+        ): AlertDialog.Builder = super.setItems(items, envolver(listener))
+
+        override fun setSingleChoiceItems(
+            items: Array<out CharSequence>?, checkedItem: Int,
+            listener: android.content.DialogInterface.OnClickListener?
+        ): AlertDialog.Builder = super.setSingleChoiceItems(items, checkedItem, envolver(listener))
+
         override fun create(): AlertDialog {
             val d = super.create()
             d.setOnShowListener { repintar(d) }
+            d.setOnDismissListener {
+                // Cierre por fuera/Atrás sin botón: también pasa por la
+                // compuerta para no abrir lo siguiente durante la salida.
+                if (!cierreNotificado) {
+                    cierreNotificado = true
+                    CompuertaHojas.gate.empiezaCierre()
+                    mainHandler.postDelayed({
+                        CompuertaHojas.gate.alTerminarCierre().forEach { it() }
+                    }, CompuertaHojas.CIERRE_DIALOGO_MS)
+                }
+                extraDismiss?.onDismiss(it)
+            }
             return d
         }
         override fun show(): AlertDialog {
-            val d = super.show()
-            repintar(d)
+            val d = create()
+            // Si una hoja se está cerrando, el diálogo espera en cola.
+            if (CompuertaHojas.gate.pedir {
+                    if (!isFinishing && !isDestroyed) { d.show(); repintar(d) }
+                }) {
+                d.show(); repintar(d)
+            }
             return d
         }
         private fun repintar(d: AlertDialog) {
@@ -4389,6 +4500,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dlg(): AlertDialog.Builder = DlgBuilder(this)
+
+    /** Ejecuta [accion] cuando termine el cierre en curso de hoja/diálogo;
+     *  si nada se está cerrando, corre de inmediato. Llamar DESPUÉS de
+     *  dismiss() para que el cierre ya esté notificado a la compuerta. */
+    private fun trasCerrar(accion: () -> Unit) {
+        if (CompuertaHojas.gate.pedir(accion)) accion()
+    }
 
     /**
      * Android 13+: sin POST_NOTIFICATIONS la notificación del reproductor no
@@ -4946,7 +5064,7 @@ class MainActivity : AppCompatActivity() {
                     layoutParams = android.widget.LinearLayout.LayoutParams(-1, -2)
                         .apply { setMargins(0, dp(4), 0, dp(4)) }
                     setOnClickListener {
-                        dialog.dismiss(); mainHandler.post { e.action() }
+                        dialog.dismiss(); trasCerrar { e.action() }
                     }
                 }
                 row.addView(TextView(this).apply {
@@ -5835,7 +5953,7 @@ class MainActivity : AppCompatActivity() {
                             .putString("lastfm_user", nombre)
                             .putBoolean("lastfm_on", true).remove("lastfm_auth_token").apply()
                         toast("Last.fm conectado${if (nombre.isNotBlank()) " como $nombre" else ""} 📻")
-                        dlgRef[0]?.dismiss(); showLastFm()
+                        dlgRef[0]?.dismiss(); trasCerrar { showLastFm() }
                     }
                 }
             }.start()
@@ -5844,7 +5962,7 @@ class MainActivity : AppCompatActivity() {
             val on = !prefs.getBoolean("lastfm_on", false)
             prefs.edit().putBoolean("lastfm_on", on).apply()
             toast(if (on) "Scrobble Last.fm encendido" else "Scrobble Last.fm apagado")
-            dlgRef[0]?.dismiss(); showLastFm()
+            dlgRef[0]?.dismiss(); trasCerrar { showLastFm() }
         })
         col.addView(boton("Borrar key, secret y sesión") {
             prefs.edit().remove("lastfm_api_key").remove("lastfm_shared_secret")
@@ -6098,15 +6216,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         render()
-        val dialog = dlg().setTitle("🎤 ${track.title}")
-            .setMessage(if (synced) "Letra sincronizada · $source" else "Letra completa · $source")
-            .setView(scroll)
-            .setNegativeButton("Cerrar", null)
-            .setNeutralButton("Cambiar .lrc") { _, _ ->
-                pendienteLetra = track
-                importLyrics.launch(arrayOf("*/*"))
-            }
-            .create()
+        lateinit var dialog: AlertDialog
         val updater = object : Runnable {
             override fun run() {
                 if (!dialog.isShowing) return
@@ -6114,8 +6224,17 @@ class MainActivity : AppCompatActivity() {
                 mainHandler.postDelayed(this, 500)
             }
         }
+        dialog = dlg().setTitle("🎤 ${track.title}")
+            .setMessage(if (synced) "Letra sincronizada · $source" else "Letra completa · $source")
+            .setView(scroll)
+            .setNegativeButton("Cerrar", null)
+            .setNeutralButton("Cambiar .lrc") { _, _ ->
+                pendienteLetra = track
+                importLyrics.launch(arrayOf("*/*"))
+            }
+            .setOnDismissListener { mainHandler.removeCallbacks(updater) }
+            .create()
         dialog.setOnShowListener { if (synced) mainHandler.post(updater) }
-        dialog.setOnDismissListener { mainHandler.removeCallbacks(updater) }
         dialog.show()
     }
 
@@ -7085,7 +7204,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         // Al cerrar se recarga la biblioteca con el nuevo filtro.
-        sh.show().setOnDismissListener { loadLibrary() }
+        sh.onClose { loadLibrary() }.show()
     }
 
     private fun calificaciones(): org.json.JSONObject =
@@ -9421,6 +9540,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showV113Menu() {
         sheet().title("✨ Novedades", "Todo sin Spotify · letras solo offline")
+            .item("✨", "Arreglo v1.44.5", "Menús en cadena sin cierres y swipe en el mini") {
+                dlg().setTitle("✨ Arreglo v1.44.5")
+                    .setMessage("• Arreglada la causa de cierres al tocar menús en cadena: antes la siguiente hoja o diálogo intentaba abrir mientras la actual aún se estaba cerrando. Ahora cada acción espera a que el cierre termine, y un doble toque rápido ya no dispara la opción dos veces. Aplica a todas las hojas, la cuadrícula de accesos y los diálogos.\n• Swipe en el mini reproductor: desliza a la izquierda para la siguiente canción, a la derecha para la anterior y hacia arriba para abrir el reproductor grande, en toda su zona segura sin pelear con la barra de navegación. El toque normal y los botones siguen igual.\n\nSin Spotify, letras offline/manuales, IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")
+                    .setPositiveButton("Entendido", null).show()
+            }
             .item("✨", "Arreglo v1.44.4", "Podcast buscable, copia sin tokens, menos batería") {
                 dlg().setTitle("✨ Arreglo v1.44.4")
                     .setMessage("• Los episodios de podcast RSS ya se pueden buscar con la barra, saltar capítulos y guardar dónde ibas: antes se trataban como radio en vivo y no dejaban adelantar.\n• La copia de seguridad y la sincronización ya no llevan contraseñas ni tokens en las URLs, y los canales IPTV no viajan en la copia (reimporta tu lista al restaurar).\n• Si la última cola traía canales IPTV, ahora se restaura completa con su índice.\n• Menos batería: el reproductor ya no despierta cada 2 segundos en pausa sin temporizador.\n• Una respuesta gigante de nube, capítulos RSS, Sender o un tema importado ya no puede tumbar la app por memoria.\n\nSin Spotify, letras offline/manuales, IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")
