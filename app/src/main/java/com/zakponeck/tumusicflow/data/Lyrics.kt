@@ -115,12 +115,10 @@ object Lyrics {
         val uri = best?.second ?: return null
         return runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
-                val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
-                while (out.size() <= 512 * 1024) {
-                    val n = input.read(buf); if (n < 0) break
-                    out.write(buf, 0, minOf(n, 512 * 1024 - out.size()))
-                }
-                out.toString(Charsets.UTF_8.name())
+                // Tope real: un .lrc gigante no se lee entero ni se recorta
+                // a medias (antes, lleno el tope, seguía leyendo y tirando
+                // hasta el final del archivo).
+                TextoLimitado.leer(input, 512 * 1024)
             }
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }

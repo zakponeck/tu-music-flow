@@ -1250,6 +1250,12 @@ class MainActivity : AppCompatActivity() {
         saveLastQueue(force = true)
         // Ningún delayed (ticker, recarga, fundidos) debe retener la Activity muerta.
         mainHandler.removeCallbacksAndMessages(null)
+        // La compuerta de hojas es global: si una hoja/diálogo se estaba
+        // cerrando justo al destruirse la pantalla, su delayed de soltar
+        // la cola acaba de borrarse arriba y la compuerta quedaría
+        // «cerrando» para siempre: en la siguiente apertura ningún menú
+        // volvería a abrir. Se olvida la cola de la pantalla muerta.
+        CompuertaHojas.gate.limpiar()
         if (::visualizador.isInitialized) visualizador.release()
         // No fugar la Activity: el controlador es objeto global.
         PlayerController.onChanged = null
@@ -3776,15 +3782,10 @@ class MainActivity : AppCompatActivity() {
     }.getOrNull().orEmpty().ifBlank { uri.lastPathSegment.orEmpty().substringAfterLast('/') }
 
     private fun readPlaylistText(uri: Uri): String? = runCatching {
+        // Tope exacto durante la lectura: antes se recortaba en silencio
+        // a ~5 MB y la lista importada quedaba a medias sin avisar.
         val bytes = contentResolver.openInputStream(uri)?.use { input ->
-            val out = java.io.ByteArrayOutputStream()
-            val buf = ByteArray(8192)
-            while (out.size() <= 5_000_000) {
-                val read = input.read(buf)
-                if (read <= 0) break
-                out.write(buf, 0, read)
-            }
-            out.toByteArray()
+            com.zakponeck.tumusicflow.data.TextoLimitado.leerBytes(input, 5_000_000)
         } ?: return@runCatching null
         when {
             bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
@@ -4241,7 +4242,7 @@ class MainActivity : AppCompatActivity() {
             MenuEntry("🎨", "Personalizar reproductor") { showPlayerCustomize() },
             MenuEntry("👁", "Vista previa de apariencia") { showAppearancePreview() },
             MenuEntry("🔍", "Buscar ajustes") { showSettingsSearch() },
-            MenuEntry("✨", "Novedades", "EQ paramétrico, DJ, RSS, voz, temas…") { showV113Menu() }))
+            MenuEntry("✨", "Novedades", "Arreglos y pulido de cada versión") { showV113Menu() }))
     )
 
     private fun showMainMenu() {
@@ -4343,7 +4344,7 @@ class MainActivity : AppCompatActivity() {
                 PlayerController.current?.let { showTrackData(it) } ?: toast("Elige una canción primero")
             }
             .section("App")
-            .item("✨", "Novedades v1.13.0", "EQ paramétrico, DJ, RSS, voz, temas…") { showV113Menu() }
+            .item("✨", "Novedades", "Arreglos y pulido de cada versión") { showV113Menu() }
             .item("🔍", "Buscar ajustes", "Escribe tema, letras, iconos, copia…") { showSettingsSearch() }
             .item("👁", "Vista previa de apariencia", "Inicio, biblioteca, álbum, artista…") { showAppearancePreview() }
             .item("⚙", "Personalización", "Tema, inicio, caché") { showSettings() }
@@ -4391,7 +4392,20 @@ class MainActivity : AppCompatActivity() {
         /** No pisa el listener de la compuerta: se guarda y se llama junto a él. */
         override fun setOnDismissListener(
             listener: android.content.DialogInterface.OnDismissListener?
-        ): AlertDialog.Builder { extraDismiss = listener; return this }
+        ): DlgBuilder { extraDismiss = listener; return this }
+
+        // La cadena conserva el tipo propio: si setTitle/setMessage/setView
+        // devolvieran AlertDialog.Builder, el .show() final sería el del
+        // sistema y se perdería la compuerta sin que se notara al compilar.
+        override fun setTitle(title: CharSequence?): DlgBuilder {
+            super.setTitle(title); return this
+        }
+        override fun setMessage(message: CharSequence?): DlgBuilder {
+            super.setMessage(message); return this
+        }
+        override fun setView(view: View?): DlgBuilder {
+            super.setView(view); return this
+        }
 
         private fun envolver(
             listener: android.content.DialogInterface.OnClickListener?
@@ -4412,25 +4426,25 @@ class MainActivity : AppCompatActivity() {
 
         override fun setPositiveButton(
             text: CharSequence?, listener: android.content.DialogInterface.OnClickListener?
-        ): AlertDialog.Builder = super.setPositiveButton(text, envolver(listener))
+        ): DlgBuilder { super.setPositiveButton(text, envolver(listener)); return this }
 
         override fun setNegativeButton(
             text: CharSequence?, listener: android.content.DialogInterface.OnClickListener?
-        ): AlertDialog.Builder = super.setNegativeButton(text, envolver(listener))
+        ): DlgBuilder { super.setNegativeButton(text, envolver(listener)); return this }
 
         override fun setNeutralButton(
             text: CharSequence?, listener: android.content.DialogInterface.OnClickListener?
-        ): AlertDialog.Builder = super.setNeutralButton(text, envolver(listener))
+        ): DlgBuilder { super.setNeutralButton(text, envolver(listener)); return this }
 
         override fun setItems(
             items: Array<out CharSequence>?,
             listener: android.content.DialogInterface.OnClickListener?
-        ): AlertDialog.Builder = super.setItems(items, envolver(listener))
+        ): DlgBuilder { super.setItems(items, envolver(listener)); return this }
 
         override fun setSingleChoiceItems(
             items: Array<out CharSequence>?, checkedItem: Int,
             listener: android.content.DialogInterface.OnClickListener?
-        ): AlertDialog.Builder = super.setSingleChoiceItems(items, checkedItem, envolver(listener))
+        ): DlgBuilder { super.setSingleChoiceItems(items, checkedItem, envolver(listener)); return this }
 
         override fun create(): AlertDialog {
             val d = super.create()
@@ -4451,13 +4465,24 @@ class MainActivity : AppCompatActivity() {
         }
         override fun show(): AlertDialog {
             val d = create()
-            // Si una hoja se está cerrando, el diálogo espera en cola.
-            if (CompuertaHojas.gate.pedir {
-                    if (!isFinishing && !isDestroyed) { d.show(); repintar(d) }
-                }) {
-                d.show(); repintar(d)
-            }
+            mostrar(d)
             return d
+        }
+        /**
+         * Muestra un diálogo ya creado con [create] por la misma compuerta
+         * que [show]. Antes esos dos sitios llamaban dialog.show() directo:
+         * abrían encima de una hoja aún cerrándose, y el de letras además
+         * pisaba el OnShowListener de repintado temático (botones sin
+         * 48 dp ni paleta del tema). [alMostrar] se suma al repintado,
+         * no lo reemplaza.
+         */
+        fun mostrar(d: AlertDialog, alMostrar: (() -> Unit)? = null) {
+            d.setOnShowListener { repintar(d); alMostrar?.invoke() }
+            if (CompuertaHojas.gate.pedir {
+                    if (!isFinishing && !isDestroyed) d.show()
+                }) {
+                if (!isFinishing && !isDestroyed) d.show()
+            }
         }
         private fun repintar(d: AlertDialog) {
             val p = palette()
@@ -4499,7 +4524,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun dlg(): AlertDialog.Builder = DlgBuilder(this)
+    private fun dlg(): DlgBuilder = DlgBuilder(this)
 
     /** Ejecuta [accion] cuando termine el cierre en curso de hoja/diálogo;
      *  si nada se está cerrando, corre de inmediato. Llamar DESPUÉS de
@@ -5084,9 +5109,10 @@ class MainActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
-        dialog = dlg().setTitle("🔍 Buscar ajustes").setView(rootCol)
-            .setNegativeButton("Cerrar", null).create()
-        render(); dialog.show()
+        val builderBuscar = dlg().setTitle("🔍 Buscar ajustes").setView(rootCol)
+            .setNegativeButton("Cerrar", null)
+        dialog = builderBuscar.create()
+        render(); builderBuscar.mostrar(dialog)
     }
 
     /** Vista previa en vivo con la paleta, iconos y textos actuales. */
@@ -6224,7 +6250,7 @@ class MainActivity : AppCompatActivity() {
                 mainHandler.postDelayed(this, 500)
             }
         }
-        dialog = dlg().setTitle("🎤 ${track.title}")
+        val builderLetra = dlg().setTitle("🎤 ${track.title}")
             .setMessage(if (synced) "Letra sincronizada · $source" else "Letra completa · $source")
             .setView(scroll)
             .setNegativeButton("Cerrar", null)
@@ -6233,9 +6259,8 @@ class MainActivity : AppCompatActivity() {
                 importLyrics.launch(arrayOf("*/*"))
             }
             .setOnDismissListener { mainHandler.removeCallbacks(updater) }
-            .create()
-        dialog.setOnShowListener { if (synced) mainHandler.post(updater) }
-        dialog.show()
+        dialog = builderLetra.create()
+        builderLetra.mostrar(dialog) { if (synced) mainHandler.post(updater) }
     }
 
     /** Estadísticas locales: conteos existentes + tiempo escuchado desde v1.1.0. */
@@ -9539,7 +9564,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showV113Menu() {
-        sheet().title("✨ Novedades", "Todo sin Spotify · letras solo offline")
+        sheet().title("✨ Novedades", "Sin Spotify · letras offline/manuales (LRCLIB solo si lo activas y tocas buscar)")
+            .item("✨", "Pulido v1.44.6", "Menús que ya no se quedan encolados y respaldo ZIP seguro") {
+                dlg().setTitle("✨ Pulido v1.44.6")
+                    .setMessage("• Si la pantalla se cerraba justo mientras un menú se estaba cerrando, la compuerta de menús podía quedar bloqueada y ningún menú volvía a abrir al regresar. Ya se limpia al cerrar la pantalla.\n• Buscar ajustes y la letra sincronizada ahora abren por la misma compuerta que el resto de diálogos (antes abrían encima de la hoja anterior) y la letra recupera el diseño propio con botones de 48 dp.\n• Un respaldo ZIP con una entrada gigante ya no puede tumbar la app por memoria: el tope de 30 MB se aplica mientras se lee, no después. Igual con listas importadas de más de 5 MB (antes se recortaban en silencio) y archivos .lrc gigantes.\n\nSin Spotify, letras offline/manuales (LRCLIB solo opt-in manual), IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")
+                    .setPositiveButton("Entendido", null).show()
+            }
             .item("✨", "Arreglo v1.44.5", "Menús en cadena sin cierres y swipe en el mini") {
                 dlg().setTitle("✨ Arreglo v1.44.5")
                     .setMessage("• Arreglada la causa de cierres al tocar menús en cadena: antes la siguiente hoja o diálogo intentaba abrir mientras la actual aún se estaba cerrando. Ahora cada acción espera a que el cierre termine, y un doble toque rápido ya no dispara la opción dos veces. Aplica a todas las hojas, la cuadrícula de accesos y los diálogos.\n• Swipe en el mini reproductor: desliza a la izquierda para la siguiente canción, a la derecha para la anterior y hacia arriba para abrir el reproductor grande, en toda su zona segura sin pelear con la barra de navegación. El toque normal y los botones siguen igual.\n\nSin Spotify, letras offline/manuales, IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")
@@ -10997,8 +11027,13 @@ class MainActivity : AppCompatActivity() {
                 var e = zip.nextEntry
                 while (e != null) {
                     require(com.zakponeck.tumusicflow.core.ProTools.safeZipEntry(e.name)) { "Entrada no permitida" }
-                    val bytes = zip.readBytes(); total += bytes.size
-                    require(total <= 30_000_000) { "ZIP demasiado grande" }
+                    // Tope DURANTE la lectura de cada entrada: readBytes()
+                    // metía la entrada entera en memoria y el límite de
+                    // 30 MB se miraba después (bomba ZIP = cierre).
+                    val bytes = com.zakponeck.tumusicflow.data.TextoLimitado
+                        .leerBytes(zip, (30_000_000L - total).toInt())
+                        ?: error("ZIP demasiado grande")
+                    total += bytes.size
                     when {
                         e.name == "backup.json" -> backup = bytes.decodeToString()
                         e.name.startsWith("letras/") -> letras[e.name.removePrefix("letras/").removeSuffix(".lrc")] =

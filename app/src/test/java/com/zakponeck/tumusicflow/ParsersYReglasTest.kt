@@ -222,6 +222,11 @@ class ParsersYReglasTest {
         assertEquals(null, TextoLimitado.leer(grande.inputStream(), 1_000))
         assertEquals("", TextoLimitado.leerOEmpty(grande.inputStream(), 10))
         assertEquals("", TextoLimitado.leerOEmpty(null, 10))
+        // leerBytes: tope durante la lectura (entradas ZIP de respaldo).
+        assertEquals("hola", String(TextoLimitado.leerBytes("hola".byteInputStream(), 10)!!))
+        assertEquals(null, TextoLimitado.leerBytes(grande.inputStream(), 1_000))
+        assertEquals(null, TextoLimitado.leerBytes("hola".byteInputStream(), -1))
+        assertEquals(0, TextoLimitado.leerBytes("".byteInputStream(), 0)!!.size)
     }
 
     @Test fun podcastRssBuscableNoRadioEnVivo() {
