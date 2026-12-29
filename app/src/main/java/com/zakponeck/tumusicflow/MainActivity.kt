@@ -9565,6 +9565,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showV113Menu() {
         sheet().title("✨ Novedades", "Sin Spotify · letras offline/manuales (LRCLIB solo si lo activas y tocas buscar)")
+            .item("✨", "Pulido v1.44.7", "Karaoke en estribillos repetidos y valores importados seguros") {
+                dlg().setTitle("✨ Pulido v1.44.7")
+                    .setMessage("• Letra karaoke local: si el estribillo se repite con dos tiempos en la misma línea .lrc, las palabras ahora se resaltan en cada vuelta con su propio tiempo (antes la segunda vuelta usaba los tiempos de la primera).\n• Un sello inválido tipo [00:99] en tu .lrc ya no aparece como texto de la letra.\n• Valores extremos o invertidos en un tema/EQ importado ya no pueden cerrar la app al aplicarlos.\n\nSin Spotify ni FFmpeg, letras offline/manuales (LRCLIB solo opt-in manual), IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")
+                    .setPositiveButton("Entendido", null).show()
+            }
             .item("✨", "Pulido v1.44.6", "Menús que ya no se quedan encolados y respaldo ZIP seguro") {
                 dlg().setTitle("✨ Pulido v1.44.6")
                     .setMessage("• Si la pantalla se cerraba justo mientras un menú se estaba cerrando, la compuerta de menús podía quedar bloqueada y ningún menú volvía a abrir al regresar. Ya se limpia al cerrar la pantalla.\n• Buscar ajustes y la letra sincronizada ahora abren por la misma compuerta que el resto de diálogos (antes abrían encima de la hoja anterior) y la letra recupera el diseño propio con botones de 48 dp.\n• Un respaldo ZIP con una entrada gigante ya no puede tumbar la app por memoria: el tope de 30 MB se aplica mientras se lee, no después. Igual con listas importadas de más de 5 MB (antes se recortaban en silencio) y archivos .lrc gigantes.\n\nSin Spotify, letras offline/manuales (LRCLIB solo opt-in manual), IPTV solo con tus listas y 23 radios. 👑 zakponeck · vargvikernes05@gmail.com")

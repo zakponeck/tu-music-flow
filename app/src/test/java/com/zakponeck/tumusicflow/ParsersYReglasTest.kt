@@ -144,6 +144,8 @@ class ParsersYReglasTest {
         assertEquals(500, PlaybackMath.notificationProgress(30_000L, 60_000L))
         assertEquals(null, PlaybackMath.notificationProgress(10L, 0L))
         assertEquals(1f, PlaybackMath.finiteFloat(Float.NaN, 1f, 0.5f, 2f))
+        assertEquals(2f, PlaybackMath.finiteFloat(5f, 1f, 2f, 0.5f))
+        assertEquals(0.5f, PlaybackMath.finiteFloat(Float.NaN, Float.NaN, 0.5f, 2f))
         assertEquals(2f, PlaybackMath.finiteFloat(Float.POSITIVE_INFINITY, 1f, 0.5f, 2f))
     }
 
@@ -282,5 +284,19 @@ class ParsersYReglasTest {
         val iptv = M3uParser.parseIptv(
             "https://example.com/canal.m3u8?password=secreto123\n", "x")
         assertEquals("canal.m3u8", iptv.single().title)
+    }
+
+    @Test fun karaokeEstribilloRepetidoDesplazaPalabras() {
+        val lines = Lyrics.parse("[00:10.00][01:10.00]<00:10.50>hola <00:11.00>mundo")
+        assertEquals(2, lines.size)
+        assertEquals(10_500L, lines[0].words[0].timeMs)
+        assertEquals(70_500L, lines[1].words[0].timeMs)
+        assertEquals(71_000L, lines[1].words[1].timeMs)
+    }
+
+    @Test fun selloInvalidoNoSeMuestraComoLetra() {
+        val lines = Lyrics.parse("[00:99.00]Texto sin tiempo válido")
+        assertEquals(1, lines.size)
+        assertEquals("Texto sin tiempo válido", lines[0].text)
     }
 }

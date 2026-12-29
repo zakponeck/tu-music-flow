@@ -37,10 +37,17 @@ object PlaybackMath {
         return crossfadeSec > 0 && !esRadio && !esVideo && !esStreamHttp && !repetirUna
     }
 
-    fun finiteFloat(value: Float, fallback: Float, min: Float, max: Float): Float = when {
-        value.isNaN() -> fallback.coerceIn(min, max)
-        value == Float.POSITIVE_INFINITY -> max
-        value == Float.NEGATIVE_INFINITY -> min
-        else -> value.coerceIn(min, max)
+    fun finiteFloat(value: Float, fallback: Float, min: Float, max: Float): Float {
+        // Límites importados (tema/EQ) pueden venir invertidos o NaN:
+        // coerceIn con min>max cierra la app, así que se ordenan antes.
+        val lo = when { min.isNaN() -> 0f; max.isNaN() -> min; else -> minOf(min, max) }
+        val hi = when { max.isNaN() -> lo; min.isNaN() -> max; else -> maxOf(min, max) }
+        val fb = if (fallback.isNaN()) lo else fallback
+        return when {
+            value.isNaN() -> fb.coerceIn(lo, hi)
+            value == Float.POSITIVE_INFINITY -> hi
+            value == Float.NEGATIVE_INFINITY -> lo
+            else -> value.coerceIn(lo, hi)
+        }
     }
 }

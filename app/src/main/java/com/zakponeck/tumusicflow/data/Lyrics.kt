@@ -37,7 +37,8 @@ object Lyrics {
                     words += LyricWord(((w.groupValues[1].toLong()*60L + w.groupValues[2].toLong())*1000L + frac + offset).coerceAtLeast(0L), word)
                 }
             }
-            matches.filter { it.groupValues[2].toLong() < 60L }.forEach { m ->
+            val valid = matches.filter { it.groupValues[2].toLong() < 60L }
+            fun stampMs(m: MatchResult): Long {
                 val min = m.groupValues[1].toLongOrNull() ?: 0L
                 val sec = m.groupValues[2].toLongOrNull() ?: 0L
                 val fracRaw = m.groupValues[3]
@@ -47,7 +48,17 @@ object Lyrics {
                     2 -> fracRaw.toLong() * 10L
                     else -> fracRaw.take(3).toLong()
                 }
-                out += LyricLine(((min * 60L + sec) * 1000L + frac + offset).coerceAtLeast(0L), text, words)
+                return ((min * 60L + sec) * 1000L + frac + offset).coerceAtLeast(0L)
+            }
+            val firstMs = valid.firstOrNull()?.let { stampMs(it) } ?: 0L
+            valid.forEach { m ->
+                val lineMs = stampMs(m)
+                // Estribillo repetido [00:10][01:10]<00:10.5>palabra: las
+                // palabras karaoke se desplazan con cada repetición, antes
+                // la segunda vuelta resaltaba con los tiempos de la primera.
+                val shifted = if (lineMs == firstMs || words.isEmpty()) words
+                    else words.map { it.copy(timeMs = (it.timeMs + (lineMs - firstMs)).coerceAtLeast(0L)) }
+                out += LyricLine(lineMs, text, shifted)
             }
         }
         if (out.isNotEmpty()) return out.sortedBy { it.timeMs }
@@ -56,7 +67,8 @@ object Lyrics {
         // marcadores de sección como [Coro] o [Verso 1], que antes se perdían.
         val meta = Regex("""^\[(ti|ar|al|au|by|offset|length|re|ve|id|hash|sign):.*]$""", RegexOption.IGNORE_CASE)
         return clean.lineSequence()
-            .map { it.trim() }
+            // Sellos inválidos tipo [00:99] no se muestran como texto de la letra.
+            .map { it.replace(stamp, "").replace(wordStamp, "").trim() }
             .filter { it.isNotBlank() && !meta.matches(it) }
             .mapIndexed { i, text -> LyricLine(i.toLong(), text) }
             .toList()
